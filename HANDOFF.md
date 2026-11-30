@@ -6,7 +6,7 @@
 
 - 프로젝트 루트: 이 파일이 있는 디렉터리. 현재 WSL은 `/home/marce/investment-os`.
 - 완료: systemd Gateway 자동 시작·단일 인스턴스, Telegram DM 왕복과 CLI→Telegram 세션 인수인계. Telegram 기존 도구 유지.
-- 다음: 별도 웹앱을 만들지 말고 기존 Hermes Webapp의 로컬 인증과 프로젝트 접근을 검증한다. Telegram 연결을 끊는 Gateway 변경은 현재 대화 안에서 하지 않는다. 이후 복구·이관 점검은 [05 운영 문서](docs/05_LOCAL_OPS_AND_VPS.md)를 따른다.
+- 다음: 기본 Hermes Webapp 번들 빌드 완료, `webapp.enabled=true` 저장(루프백 `127.0.0.1:9120`, 공개 URL 없음). 기존 Gateway는 계속 실행 중이므로 아직 반영되지 않았다. 별도 로컬 WSL 터미널에서 `hermes gateway restart` → `hermes webapp` 순으로 실행한다. 일회용 링크는 그 기기에서만 열고 채팅에 공유하지 않는다. 이후 인증 전 세션 접근 차단, 인증 후 프로젝트 파일 읽기, Telegram 재연결을 검증한다. 복구·이관 점검은 [05 운영 문서](docs/05_LOCAL_OPS_AND_VPS.md)를 따른다.
 - 보류: 새 시장 조사·시나리오·복기·백테스트·시장 Cron은 사용자가 재개를 요청할 때까지 하지 않는다. 과거 Git 기록과 정본은 보존한다. 계좌·주문·유료 서비스·원격 이전은 별도 승인 전 금지.
 
 ## 채널 전환
