@@ -1,6 +1,13 @@
 # 외부 도구 채택 메모
 
-2026-11-30 KST · 공개 문서/코드 확인과 실제 접속은 구분. 설치·서비스 생성·로그인·주문 테스트는 안 했다. MVP에는 모두 미사용.
+2026-11-30 최초 검토, 2026-12-01 KIS 문서 MCP 연결 확인. 아래 표는 공개 문서/코드 검토와 실제 API 연결을 구분한다.
+
+## 검증 완료 · KIS Code Assistant MCP (문서 검색만)
+
+- 한국투자증권 [공식 Code Assistant MCP](https://github.com/koreainvestment/open-trading-api/tree/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/MCP/KIS%20Code%20Assistant%20MCP)의 npm 패키지 `@koreainvestment/kis-code-assistant-mcp@0.1.1`을 공식 레지스트리 SHA-512로 검증했다. 사용자 로컬 `~/.local/share/investment-os/kis-code-assistant-0.1.1`에 설치했다. 기존 Hermes의 uv와 Ubuntu Python 3.12를 사용해 배포된 `uv.lock`을 `uv sync --frozen --no-install-project --no-default-groups --python /usr/bin/python3.12`로 적용했다. Hermes 공용 Python 환경은 변경하지 않았다. 최초 wheel-only 설치에서 wheel 없는 배포물 `pyperclip`이 막혀 lock의 소스 배포본으로 설치했다.
+- Hermes Native stdio MCP `kis-code`를 등록했다. 서버 도구 9개 중 `search_etfetn_api`, `search_domestic_stock_api`만 노출; 소스 다운로드 도구·resources·prompts·sampling은 제외했다. 공개 카탈로그 검색이며 이 두 도구는 계좌/시세 서버를 호출하거나 주문을 실행하지 않는다. 상시 네트워크 서비스나 별도 포트가 없다.
+- 핸드셰이크와 두 도구 호출로 `ETF/ETN 현재가`와 `국내주식기간별시세(일/주/월/년)`의 메타데이터 반환을 확인. `hermes mcp test kis-code` 성공. 현재 세션은 `/reload-mcp` 또는 새 세션에서 도구를 갱신한다. 운영 Gateway를 재시작하지 않았다.
+- 실제 시세·계좌 연결, 외부 금융 인증정보, Trading MCP·Backtester·주문 실행은 범위 밖. 기존 AlgoLab 검토는 아래 기록을 재사용. 이관 때는 동일 버전/lock을 새 호스트에서 다시 설치하고 절대 경로를 갱신한다. 롤백은 `hermes mcp remove kis-code` 후 세션 도구 갱신부터 한다.
 
 | 후보 | 공식·원본 근거와 로컬 판정 |
 | --- | --- |
