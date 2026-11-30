@@ -4,7 +4,7 @@
 
 - 정본: [투자 운영 02](docs/02_INVESTMENT_PLAYBOOK.md) · [인프라 03](docs/03_INFRASTRUCTURE_SPEC.md)
 - 시작/진행 상태: [연구 저널](research/README.md)
-- 결정 및 이관: [독립 검토](docs/04_CANONICAL_REVIEW.md) · [운영/이관](docs/05_LOCAL_OPS_AND_VPS.md) · [외부 도구 채택 판단](docs/06_EXTERNAL_TOOLS.md)
+- 결정 및 이관: [독립 검토](docs/04_CANONICAL_REVIEW.md) · [운영/이관](docs/05_LOCAL_OPS_AND_VPS.md) · [외부 도구 채택 판단](docs/06_EXTERNAL_TOOLS.md) · [Hermes 운영 설정](docs/07_HERMES_OPERATING_PROFILE.md)
 
 ```sh
 cd /home/marce/investment-os
