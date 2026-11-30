@@ -7,6 +7,7 @@
 - 적용: WSL2 PID 1은 systemd. `hermes-gateway.service`를 사용자 유닛으로 설치하고 `default.target`에 활성화, linger `yes` 확인. 기존 수동 Gateway는 현재 대화를 끊지 않으려고 유지했고 새 유닛은 아직 `inactive`다. 같은 WSL 실행 중에 `hermes gateway start`를 중복 호출하지 않는다. systemd 사용자 매니저는 독립 `/usr/bin/true` 유닛을 실행해 검증했다.
 - 적용: Windows 작업 스케줄러 `Hermes-WSL-KeepAlive`를 해당 계정 로그인 트리거, 제한 권한, 중복 무시, 실행시간 무제한으로 등록했다. 실행 명령은 `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity`. 작업을 수동 호출하여 Windows `Running`과 WSL keepalive 프로세스를 확인했다. 작업 자체는 Gateway를 두 번 띄우지 않는다.
 - 재부팅 후 인수: 같은 Windows 계정에 로그인하고, WSL에서 `systemctl --user is-active hermes-gateway.service`, `hermes gateway status`, `hermes cron status`로 새 유닛이 자동 활성화됐고 Gateway가 하나인지 확인한다. 실제 로그인 트리거와 전체 복구는 재부팅 전엔 검증하지 않았다. Windows 절전/전원 종료 중에는 서비스가 응답하지 않는다. Windows 전원과 독립적인 운용은 별도 승인 후 단일 Linux VPS가 필요하다. 이관 절차와 롤백은 05 참조.
+- 2026-12-01 07:34 KST WSL 재기동 검증: 부팅 저널의 `Started hermes-gateway.service`, 서비스 cgroup의 단일 PID 320, 정상 Cron heartbeat로 systemd 자동 기동을 확인했다. Windows 커널의 부팅 시각은 갱신되지 않아 전체 Windows 콜드 부팅은 검증 대상에 남는다. Windows keepalive는 한 차례 중단되어 수동으로 다시 시작했고 `Running`과 WSL `/bin/sleep infinity`를 확인했다. 이 세션에서는 `/run/user/1000`에 두 tmpfs 마운트가 관측되고 사용자 버스 소켓 경로에 접근할 수 없어 `systemctl --user`가 실패한다. 이 오류만 보고 두 번째 수동 Gateway를 시작하지 않는다. 저널, Gateway 프로세스의 cgroup, Cron을 함께 확인한다.
 - 안정 운용으로 넘어갈 때 소스 문서의 `gateway.systemd_watchdog_seconds: 120`은 후보: systemd Gateway 이벤트 루프 감지용이지 Telegram/모델/네트워크 종단 상태의 증거가 아니다. 설치판에서 키와 유닛 지원을 확인하고 별도 유지보수 창에서만 적용한다. 평상시 로그 회전·디스크·heartbeat를 점검하고, 실패를 정상/무변화로 숨기지 않는다. 호스트가 죽었을 때 자체 경보는 전달할 수 없으므로 독립 헬스체크가 필요한 시점에 따로 검토한다.
 
 ## P0. 인터페이스와 권한
