@@ -1,6 +1,6 @@
 # Hermes 운영 설정 · 투자 OS 구축 전 체크리스트
 
-2026-11-30 KST · 적용 지침, 미적용 제안 포함. 투자 정책과 승인 경계는 02·03이 정본이다. 적용 완료: WSL–Windows Aside 연결 및 Gateway 재부팅 전 자동 시작 준비. Telegram 도구를 그대로 유지했으며, 채널 페어링·Webapp·모델·브라우저 정책·Cron은 바꾸지 않았다.
+2026-11-30 KST · 적용 지침, 미적용 제안 포함. 투자 정책과 승인 경계는 02·03이 정본이다. 적용 완료: WSL–Windows Aside 연결 및 Gateway 재부팅 전 자동 시작 준비. Telegram 도구는 그대로 유지했다. Telegram은 사용자가 별도로 연결했고 현재 연결 상태를 확인했다. Webapp·모델·브라우저 정책·Cron은 바꾸지 않았다.
 
 ## P0. 중단/복구 가능한 상시 구동
 
@@ -8,6 +8,7 @@
 - 적용: Windows 작업 스케줄러 `Hermes-WSL-KeepAlive`를 해당 계정 로그인 트리거, 제한 권한, 중복 무시, 실행시간 무제한으로 등록했다. 실행 명령은 `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity`. 작업을 수동 호출하여 Windows `Running`과 WSL keepalive 프로세스를 확인했다. 작업 자체는 Gateway를 두 번 띄우지 않는다.
 - 재부팅 후 인수: 같은 Windows 계정에 로그인하고, WSL에서 `systemctl --user is-active hermes-gateway.service`, `hermes gateway status`, `hermes cron status`로 새 유닛이 자동 활성화됐고 Gateway가 하나인지 확인한다. 실제 로그인 트리거와 전체 복구는 재부팅 전엔 검증하지 않았다. Windows 절전/전원 종료 중에는 서비스가 응답하지 않는다. Windows 전원과 독립적인 운용은 별도 승인 후 단일 Linux VPS가 필요하다. 이관 절차와 롤백은 05 참조.
 - 2026-12-01 07:34 KST WSL 재기동 검증: 부팅 저널의 `Started hermes-gateway.service`, 서비스 cgroup의 단일 PID 320, 정상 Cron heartbeat로 systemd 자동 기동을 확인했다. Windows 커널의 부팅 시각은 갱신되지 않아 전체 Windows 콜드 부팅은 검증 대상에 남는다. Windows keepalive는 한 차례 중단되어 수동으로 다시 시작했고 `Running`과 WSL `/bin/sleep infinity`를 확인했다. 이 세션에서는 `/run/user/1000`에 두 tmpfs 마운트가 관측되고 사용자 버스 소켓 경로에 접근할 수 없어 `systemctl --user`가 실패한다. 이 오류만 보고 두 번째 수동 Gateway를 시작하지 않는다. 저널, Gateway 프로세스의 cgroup, Cron을 함께 확인한다.
+- WSL 2.5.9.0 진단: 사용자 매니저와 Gateway는 살아 있지만 `/run/user/1000`의 WSLg 쪽 tmpfs가 하부 tmpfs 및 사용자 소켓을 가린다. [Microsoft WSL #10205](https://github.com/microsoft/WSL/issues/10205)와 [수정 PR #13101](https://github.com/microsoft/WSL/pull/13101)이 같은 이중 마운트를 설명하며 수정 포함 버전은 2.6.0이다. 기본 권장 복구는 별도 Windows 유지보수 창에서 안정판 `wsl --update`, WSL 종료, 기존 `Hermes-WSL-KeepAlive` 작업 재시작이다. 그 뒤 새 WSL 터미널에서 `systemctl --user is-active hermes-gateway.service`, `hermes gateway list`, `hermes cron status` 및 Telegram DM을 확인. 현재 연결을 끊는 업데이트/종료는 실행하지 않았다. GUI 비활성화·추가 서비스·권한 확장 없이 먼저 검증한다.
 - 안정 운용으로 넘어갈 때 소스 문서의 `gateway.systemd_watchdog_seconds: 120`은 후보: systemd Gateway 이벤트 루프 감지용이지 Telegram/모델/네트워크 종단 상태의 증거가 아니다. 설치판에서 키와 유닛 지원을 확인하고 별도 유지보수 창에서만 적용한다. 평상시 로그 회전·디스크·heartbeat를 점검하고, 실패를 정상/무변화로 숨기지 않는다. 호스트가 죽었을 때 자체 경보는 전달할 수 없으므로 독립 헬스체크가 필요한 시점에 따로 검토한다.
 
 ## P0. 인터페이스와 권한
@@ -15,7 +16,7 @@
 | 채널 | 정상 용도 | 처음 부여할 권한 / 인수 테스트 |
 | --- | --- | --- |
 | Webapp / CLI | 심층 연구, 시나리오 검토, Git 기록, 유지보수 | `investment-os` 작업 폴더 명시. Webapp 현재 꺼짐; 필요 시 내장 Webapp, 127.0.0.1 바인딩, SSH 터널 또는 인증된 사설 경로만. `hermes dashboard password`의 숨김 프롬프트로 인증 설정; 실제 다이얼 경로에서 미인증 및 인증을 각각 검증. 공개 IP에 직접 노출하지 않는다. |
-| Telegram 개인 DM | 브리핑·알림 및 소유자의 Hermes 원격 조작 | 사용자 결정: 기존 도구를 제거하지 않는다. 현재 봇 토큰과 소유자 ID가 없어 미연결. 연결 시 봇 소유자 숫자 ID만 `TELEGRAM_ALLOWED_USERS`, `gateway.allow_all_users=false`, 공개/그룹/관찰 없음. 본인·미허용 계정으로 시험. Telegram에서의 지시는 계좌·주문·배포 승인 경계를 우회하지 않는다. |
+| Telegram 개인 DM | 브리핑·알림 및 소유자의 Hermes 원격 조작 | 사용자 결정: 기존 도구를 제거하지 않는다. 2026-12-01 봇 토큰·사용자 허용 목록이 구성됐고 Gateway 런타임에서 `connected`를 확인했다. `gateway.allow_all_users=false`; 그룹 허용 목록 미설정. 허용된 사용자 DM의 실제 조작과 미허용 계정 거부는 별도 확인. Telegram에서의 지시는 계좌·주문·배포 승인 경계를 우회하지 않는다. |
 | Cron | 반복해 가치가 입증된 점검 | 원칙은 no-agent + 허용/보유 데이터 + 로컬 출력. 결과가 유효한 정상건만 침묵 가능. 외부 발송·모델 사용·정책 변경은 별도 결정. 지금 등록하지 않는다. |
 
 - `hermes tools list --platform telegram`에서 `terminal`, `file`, `browser`, `aside`, `memory`, `delegation`, `cronjob` 활성 재확인. 별도 제한을 추가하거나 제거하지 않았다. 소유자의 세션에서 필요한 도구가 작동하는지 페어링 후 다시 확인하고, 알 수 없는 발신자와 그룹은 거부한다. 민감한 변경과 위험한 명령은 기존 승인 경계를 적용하며 토큰을 채팅에 넣지 않는다. Gateway나 Windows 자체가 죽었을 때 Telegram은 복구 경로가 될 수 없으므로 로컬 CLI를 유지한다.
