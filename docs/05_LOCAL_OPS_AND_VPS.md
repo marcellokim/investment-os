@@ -24,6 +24,11 @@
 - 추천 이유: 4GB는 초기 가정, 운영을 재현하고 사용량을 측정하기에 적합한 시작점. 차이가 예시에서 월 $1이고 기존 AWS 경험을 재사용하는 이점이 있어 Lightsail 우선. 자동 백업과 스냅샷 예시의 보존 정책은 동일하지 않으므로 실제 저장량·복원 확인 후 선택. 비용이 핵심 기준이면 Vultr가 대안. EC2는 IP/EBS/스냅샷을 별도 관리해야 하는 후보로 이번 연구 목적에서 선정하지 않았으며 서울 총액 견적을 주장하지 않는다. 브라우저/Lean 상시 동작을 전제로 8GB를 미리 사지 않는다. 데이터/모델 추가비는 권리와 사용량이 결정될 때 계상, 브로커 KIS의 클라우드 IP 정책은 미확정.
 - 공식 근거: [AWS Lightsail 요금](https://aws.amazon.com/lightsail/pricing/), [AWS Lightsail 리전](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-regions-and-availability-zones-in-amazon-lightsail.html), [Vultr 플랜 API](https://api.vultr.com/v2/plans?type=vc2&per_page=100), [Vultr 서울 가용 API](https://api.vultr.com/v2/regions/icn/availability?type=vc2), [Vultr IPv4](https://docs.vultr.com/products/compute/instances/cloud-compute/provisioning), [Vultr 백업](https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups), [EC2 요금](https://aws.amazon.com/ec2/pricing/on-demand/).
 
+## 로컬 복원 리허설 · 2026-12-01 KST
+
+- 운영 Gateway와 분리된 임시 HOME/HERMES_HOME에서 Hermes 내장 `backup` → ZIP CRC → `import`를 실행했다. 합성 설정·스킬 1개·프로젝트 등록·세션 메시지를 읽어 검증했고, 별도 Git 번들로 실제 저장소 `f7da540`을 클론해 동일 커밋과 `git fsck`를 확인했다. 테스트 프로필에는 토큰·실제 세션·계좌 정보가 없었으며, 임시 파일은 종료 시 제거했다.
+- 운영 Gateway PID가 그대로이고 systemd/Cron이 정상임을 확인했다. 이 결과는 복원 절차 검증이지 운영 프로필 백업본 확보나 실제 메시징 자격증명 복원 검증은 아니다. 운영본 보존 정책을 정할 때 실제 백업을 암호화하고 다른 저장 위치에 둔다. 복원본의 Gateway·Telegram·Cron은 운영 전환 전까지 기동하지 않는다.
+
 ## 이관 절차 · 승인 전 실행 금지
 
 1. 저장소와 런타임을 따로 이관. Git 번들/클론으로 연구 기록과 정책을 검증한다. 런타임은 설치 버전·프로필·작업 경로, 키를 뺀 설정 인벤토리, Skills·Memory·세션·프로젝트·Cron 상태로 나눈다. 기존 Hermes 백업에는 모든 프로필과 인증정보가 들어갈 수 있으므로 자동 생성·업로드하지 않는다. 승인 시 필요한 범위만 암호화/최소 권한으로 옮기고 가능하면 새 호스트에서 비밀을 재발급. `hermes backup` 및 `hermes import <zip>`는 CLI에 존재한다. `--messaging-off`는 `--keep-host`와 함께 쓸 때만 보장되고 Cron까지 끄는 것으로 보지 않는다. 공식: https://hermes-agent.nousresearch.com/docs/user-guide/backup-and-transfer .
