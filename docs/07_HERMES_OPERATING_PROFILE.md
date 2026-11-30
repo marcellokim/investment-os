@@ -1,12 +1,12 @@
 # Hermes 운영 설정 · 투자 OS 구축 전 체크리스트
 
-2026-11-30 KST · 적용 지침, 미적용 제안 포함. 투자 정책과 승인 경계는 02·03이 정본이다. 이번에 실제 바꾼 운영 설정은 WSL에서 기존 Windows Aside CLI를 찾도록 `~/.local/bin/aside` 링크를 만든 것뿐이다. 자동 시작, Telegram, Webapp, 모델, 계정/브라우저 정책 및 Cron은 바꾸지 않았다.
+2026-11-30 KST · 적용 지침, 미적용 제안 포함. 투자 정책과 승인 경계는 02·03이 정본이다. 적용 완료: WSL–Windows Aside 연결 및 Gateway 재부팅 전 자동 시작 준비. Telegram 도구를 그대로 유지했으며, 채널 페어링·Webapp·모델·브라우저 정책·Cron은 바꾸지 않았다.
 
 ## P0. 중단/복구 가능한 상시 구동
 
-- 현재 WSL2의 PID 1은 systemd지만 Gateway는 수동 프로세스이고 사용자 linger는 `no`다. 이 상태를 24/7로 간주하면 안 된다. WSL 내내 켜져 있어야 하며 Windows 절전·전원 종료·`wsl --shutdown` 중에는 작동하지 않는다.
-- WSL에서 유지하려면 대화가 없는 전환 창에 수동 Gateway를 정상 종료하고 기본 내장 `hermes gateway install` 사용자 유닛을 설치한다. 이 설치판은 `--no-start-now`와 `--start-on-login`을 지원하므로 설치와 시작을 분리할 수 있다. 사용자 서비스가 필요한 경우 `sudo loginctl enable-linger "$USER"`는 **사람이** 승인·실행. 구 인스턴스가 꺼진 뒤 `hermes gateway start`. `hermes gateway status` 및 `systemctl --user`로 자동 시작과 유닛을 확인한다. `--force`부터 사용하지 않는다.
-- Windows 작업 스케줄러에는 해당 Windows 계정 로그인 시 `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity` 1개만 둔다. 이 프로세스가 WSL을 깨우고 Linux의 Hermes 유닛이 실제 Gateway를 책임진다. Windows에서 또 다른 Hermes Gateway를 만들지 않는다. Windows 재부팅/로그아웃 뒤 실제 시작, 복귀, 단일 Gateway, Cron heartbeat를 확인해야 완료다. 무인 부팅/Windows 전원과 독립적인 운용은 별도 승인 후 단일 Linux VPS로 이관한다. VPN/로컬 접속 점검, 복원, 단일 활성 인스턴스 전환은 05 참조.
+- 적용: WSL2 PID 1은 systemd. `hermes-gateway.service`를 사용자 유닛으로 설치하고 `default.target`에 활성화, linger `yes` 확인. 기존 수동 Gateway는 현재 대화를 끊지 않으려고 유지했고 새 유닛은 아직 `inactive`다. 같은 WSL 실행 중에 `hermes gateway start`를 중복 호출하지 않는다. systemd 사용자 매니저는 독립 `/usr/bin/true` 유닛을 실행해 검증했다.
+- 적용: Windows 작업 스케줄러 `Hermes-WSL-KeepAlive`를 해당 계정 로그인 트리거, 제한 권한, 중복 무시, 실행시간 무제한으로 등록했다. 실행 명령은 `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity`. 작업을 수동 호출하여 Windows `Running`과 WSL keepalive 프로세스를 확인했다. 작업 자체는 Gateway를 두 번 띄우지 않는다.
+- 재부팅 후 인수: 같은 Windows 계정에 로그인하고, WSL에서 `systemctl --user is-active hermes-gateway.service`, `hermes gateway status`, `hermes cron status`로 새 유닛이 자동 활성화됐고 Gateway가 하나인지 확인한다. 실제 로그인 트리거와 전체 복구는 재부팅 전엔 검증하지 않았다. Windows 절전/전원 종료 중에는 서비스가 응답하지 않는다. Windows 전원과 독립적인 운용은 별도 승인 후 단일 Linux VPS가 필요하다. 이관 절차와 롤백은 05 참조.
 - 안정 운용으로 넘어갈 때 소스 문서의 `gateway.systemd_watchdog_seconds: 120`은 후보: systemd Gateway 이벤트 루프 감지용이지 Telegram/모델/네트워크 종단 상태의 증거가 아니다. 설치판에서 키와 유닛 지원을 확인하고 별도 유지보수 창에서만 적용한다. 평상시 로그 회전·디스크·heartbeat를 점검하고, 실패를 정상/무변화로 숨기지 않는다. 호스트가 죽었을 때 자체 경보는 전달할 수 없으므로 독립 헬스체크가 필요한 시점에 따로 검토한다.
 
 ## P0. 인터페이스와 권한
@@ -14,10 +14,10 @@
 | 채널 | 정상 용도 | 처음 부여할 권한 / 인수 테스트 |
 | --- | --- | --- |
 | Webapp / CLI | 심층 연구, 시나리오 검토, Git 기록, 유지보수 | `investment-os` 작업 폴더 명시. Webapp 현재 꺼짐; 필요 시 내장 Webapp, 127.0.0.1 바인딩, SSH 터널 또는 인증된 사설 경로만. `hermes dashboard password`의 숨김 프롬프트로 인증 설정; 실제 다이얼 경로에서 미인증 및 인증을 각각 검증. 공개 IP에 직접 노출하지 않는다. |
-| Telegram 개인 DM | 짧은 읽기 브리핑, 결측·만료·장애 통지, 사람 의견 | 현재 미연결. 봇 소유자 숫자 ID만 `TELEGRAM_ALLOWED_USERS`, `gateway.allow_all_users=false`, 공개/그룹/관찰 없음. 페어링 전 도구 설정을 축소하고 본인·미허용 계정으로 시험한다. Telegram 답장은 거래·배포 승인이 아니다. |
+| Telegram 개인 DM | 브리핑·알림 및 소유자의 Hermes 원격 조작 | 사용자 결정: 기존 도구를 제거하지 않는다. 현재 봇 토큰과 소유자 ID가 없어 미연결. 연결 시 봇 소유자 숫자 ID만 `TELEGRAM_ALLOWED_USERS`, `gateway.allow_all_users=false`, 공개/그룹/관찰 없음. 본인·미허용 계정으로 시험. Telegram에서의 지시는 계좌·주문·배포 승인 경계를 우회하지 않는다. |
 | Cron | 반복해 가치가 입증된 점검 | 원칙은 no-agent + 허용/보유 데이터 + 로컬 출력. 결과가 유효한 정상건만 침묵 가능. 외부 발송·모델 사용·정책 변경은 별도 결정. 지금 등록하지 않는다. |
 
-- 중요: 설치판에서 Telegram 플랫폼에 `terminal`, `file`, `browser`, `aside`, `memory`, `delegation`, `cronjob` 등이 현재 **활성**인 것을 확인했다. 봇 연결 전에 `hermes tools list --platform telegram`으로 목록을 확인하고 `hermes tools disable --platform telegram <이름>`으로 `terminal`, `file`, `browser`, `aside`, `memory`, `delegation`, `cronjob` 및 실행/쓰기/외부 전송 도구를 제거한다. 일반 `file`은 읽기 전용 도구 모음이 아니다. Telegram에서 프로젝트 전체 파일 접근을 다시 열지 말고, 필요하면 사전 작성한 공개 요약만 승인된 전달 경로로 보낸다. 새 Telegram 세션에서 도구를 다시 검사. 대시보드의 설정·키 관리 기능은 사용자 전용; DM과 같은 권한을 주지 않는다.
+- `hermes tools list --platform telegram`에서 `terminal`, `file`, `browser`, `aside`, `memory`, `delegation`, `cronjob` 활성 재확인. 별도 제한을 추가하거나 제거하지 않았다. 소유자의 세션에서 필요한 도구가 작동하는지 페어링 후 다시 확인하고, 알 수 없는 발신자와 그룹은 거부한다. 민감한 변경과 위험한 명령은 기존 승인 경계를 적용하며 토큰을 채팅에 넣지 않는다. Gateway나 Windows 자체가 죽었을 때 Telegram은 복구 경로가 될 수 없으므로 로컬 CLI를 유지한다.
 - 운영 권한이 필요한 CLI/Web과 알림 채널의 역할 분리. Hermes 프로필은 설정/세션 분리이지 OS 격리 아님. 실제 다른 권한이 필요하면 비특권 OS 사용자/격리 환경으로 분리하고, 연구 쪽에 sudo, docker 그룹, 주문 키, 승인 저장소 쓰기 권한을 두지 않는다. 프로필 간 로그인 공유 여부는 실제 검사한다. 실거래 서비스는 별도 승인 전 구성하지 않는다.
 
 ## P0. 승인·기록·데이터 경계
