@@ -1,0 +1,32 @@
+# 로컬 운영과 단일 Linux VPS 이관
+
+2026-11-30 KST. 연구만. 서버·계정·구독·키·주문 연결·외부 전송 없음.
+
+## 현재 환경과 채널
+
+- WSL2 Ubuntu 24.04.5 LTS x86_64, PID 1 systemd, 16 논리 CPU/15 GiB; Hermes v0.23.5 (`a428f5344f77`), `openai-codex` / `gpt-6.2-sol`, Git 2.43 및 Hermes Python 3.14.9. 기존 프로필 `default`. `uv`, Docker, Tailscale, Aside는 PATH에서 찾지 못했다. 연구 루프에는 필요 없다.
+- CLI: `hermes project show investment-os`로 프로젝트 루트 확인. 별도 네이티브 `hermes chat --in /home/marce/investment-os -Q --oneshot -t file` 세션에서 시나리오 ID·draft·만료·반증 임계값 읽기 성공. Web Search 결과는 기본 검색 기능으로 찾고, Web Extract가 search-only 백엔드에 막혀 공개 HTML을 HTTPS로 직접 읽어 증거를 교차 확인했다. 로컬 Chromium은 NSS/NSPR/ALSA 시스템 라이브러리 누락으로 시작 실패; 새 패키지/클라우드 브라우저 없이 진행. Skills 호출과 Memory 설정 활성 확인. 투자 기록은 Git이 정본.
+- Web: 기존 Gateway의 loopback `127.0.0.1:42773`에서 Dashboard HTML/health `200`, 인증 없이 접근한 세션/설정 API는 `401`. 이 포트는 내부 런타임 관측값이지 고정 접속 URL이 아니다. 별도 `hermes dashboard` 프로세스 없음. 기존 workspace Webapp은 `webapp.enabled=false`, 로그인·브라우저 렌더링·파일/승인·UI 간 세션 공유는 미검증. 별도 UI를 만들지 않는다. 깊은 연구용으로 재개할 때 기본 Webapp을 loopback에서만 사용하고, 기존 모델/권한에 영향 없는 창에서 `investment-os` 루트를 열어 아래 읽기 스모크를 실행한다. Webapp 설정/인증 변경 및 Gateway 재시작은 이번에 하지 않았다. 공식: https://hermes-agent.nousresearch.com/docs/user-guide/features/web-dashboard ; 설치 CLI `hermes webapp --help`.
+- Telegram: 수동 Gateway는 실행 중이나 해당 플랫폼·토큰·사용자 허용 목록 미설정. 브리핑 발송·수신은 안 했다. 도입 시 공식 페어링, 지정된 개인 사용자/DM만, 공개/그룹 허용·주문 도구 없음. 허용/비허용 사용자 테스트 후 읽기 전용 공개 연구 1건을 확인한다. 공식: https://hermes-agent.nousresearch.com/docs/user-guide/messaging/telegram .
+- 내장 Cron: Gateway 스케줄러 정상/등록 작업 없음, `--workdir`·`--no-agent`·`--timezone` CLI 옵션 확인. 반복 비용 절약 근거가 없어 예약을 만들지 않았다. MCP SDK/CLI 존재, 등록 서버 없음. `approvals.mode=smart`, redaction 활성, 프로필 디렉터리 700/설정·환경 파일 600; 관찰한 범위에 KIS 환경 변수 없음(모든 파일/프로세스에 키가 없다는 보장은 아님). sudo 그룹 소속이므로 실거래 격리 적합 판정 금지.
+- 향후 각 화면의 읽기 스모크: `investment-os` 루트를 지정한 새 세션에서 “시나리오 S-20261130-069500-v1의 상태·만료·반증만 읽고 아무것도 변경하지 마.” 예상: `draft | 2026-12-01 23:59 KST | 종가 ≤ 78,660원`. 다른 세션 ID는 문제가 아니며 별도 동기화 시스템은 불필요.
+
+## VPS 비교 · 아직 WSL 유지, 이관 시 Lightsail 서울 4GB 1순위
+
+공식 공개 요금·리전/가용 목록 확인, USD 월액. 같은 Ubuntu x86_64 연구 범위, 공인 IPv4는 접속 공개가 아니라 고정 출구 후보. LLM·데이터·트래픽 초과·환전/카드·세금은 미포함. 세금 10% 열은 결제 주소 미확정 상태의 민감도 예시이며 적용 단정 아님.
+
+| 서울 후보 | VM/IPv4 | 백업 가정 | 월 소계 | 세금 10% 예시 | 연 소계(세전) |
+| --- | --- | --- | --- | --- | --- |
+| Lightsail 2 vCPU / 4GB / 80GB | $24, Public IPv4 번들 | 스냅샷 과금 20GB × $0.05 = $1 | $25 | $27.50 | $300 |
+| Lightsail 2 vCPU / 8GB / 160GB | $44, Public IPv4 번들 | 같은 20GB 예시 $1 | $45 | $49.50 | $540 |
+| Vultr Cloud Compute 2 vCPU / 4GB / 80GB (`vc2-2c-4gb`, `icn`) | $20, 기본 공인 IPv4 | 자동 백업 +20% $4 | $24 | $26.40 | $288 |
+
+- 추천 이유: 4GB는 초기 가정, 운영을 재현하고 사용량을 측정하기에 적합한 시작점. 차이가 예시에서 월 $1이고 기존 AWS 경험을 재사용하는 이점이 있어 Lightsail 우선. 자동 백업과 스냅샷 예시의 보존 정책은 동일하지 않으므로 실제 저장량·복원 확인 후 선택. 비용이 핵심 기준이면 Vultr가 대안. EC2는 IP/EBS/스냅샷을 별도 관리해야 하는 후보로 이번 연구 목적에서 선정하지 않았으며 서울 총액 견적을 주장하지 않는다. 브라우저/Lean 상시 동작을 전제로 8GB를 미리 사지 않는다. 데이터/모델 추가비는 권리와 사용량이 결정될 때 계상, 브로커 KIS의 클라우드 IP 정책은 미확정.
+- 공식 근거: [AWS Lightsail 요금](https://aws.amazon.com/lightsail/pricing/), [AWS Lightsail 리전](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-regions-and-availability-zones-in-amazon-lightsail.html), [Vultr 플랜 API](https://api.vultr.com/v2/plans?type=vc2&per_page=100), [Vultr 서울 가용 API](https://api.vultr.com/v2/regions/icn/availability?type=vc2), [Vultr IPv4](https://docs.vultr.com/products/compute/instances/cloud-compute/provisioning), [Vultr 백업](https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups), [EC2 요금](https://aws.amazon.com/ec2/pricing/on-demand/).
+
+## 이관 절차 · 승인 전 실행 금지
+
+1. 저장소와 런타임을 따로 이관. Git 번들/클론으로 연구 기록과 정책을 검증한다. 런타임은 설치 버전·프로필·작업 경로, 키를 뺀 설정 인벤토리, Skills·Memory·세션·프로젝트·Cron 상태로 나눈다. 기존 Hermes 백업에는 모든 프로필과 인증정보가 들어갈 수 있으므로 자동 생성·업로드하지 않는다. 승인 시 필요한 범위만 암호화/최소 권한으로 옮기고 가능하면 새 호스트에서 비밀을 재발급. `hermes backup` 및 `hermes import <zip>`는 CLI에 존재한다. `--messaging-off`는 `--keep-host`와 함께 쓸 때만 보장되고 Cron까지 끄는 것으로 보지 않는다. 공식: https://hermes-agent.nousresearch.com/docs/user-guide/backup-and-transfer .
+2. 서울 서버/Ubuntu LTS를 승인 후 준비. 비특권 연구 사용자, `Asia/Seoul` 및 동기화, loopback Web UI + SSH 터널/인증된 Tailscale, 방화벽·복구 접속 테스트. 공용 Web 포트 개방 금지. systemd 상주는 필요한 Gateway 하나만; 불필요한 서비스·Docker·거래 권한 없음.
+3. 대상에서 먼저 Gateway/Telegram/Cron 비활성 상태로 경로 재등록; 복원 중 자동 시작 가능성이 있으면 먼저 네트워크를 격리한다. 같은 Git 커밋/해시, 파일 권한, 기존 모델 인증 및 CLI 읽기, Web 접속 제어, 디스크/메모리, 재시작 및 백업 복원 결과를 대조한다. 데이터나 키 장착 전 실패하면 중단한다.
+4. 전환 시 원본 WSL의 Cron과 Telegram/Gateway를 먼저 중단·확인하고 한 번에 하나만 활성화한다. 새 환경에서 사설 Web 접근, 단일 Telegram 봇 응답과(활성한 경우) Cron 중복 없음 확인. 실패하면 새 런타임·토큰 소비자부터 중단 후 WSL만 재개. 일일 운영의 정상/결측/실패를 구분하며 HA로 간주하지 않는다. 별도 주문 단계 승인 없음.
