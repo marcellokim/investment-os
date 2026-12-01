@@ -9,7 +9,7 @@
 - 다음: 기본 Hermes Webapp 번들 빌드 완료, `webapp.enabled=true` 저장(루프백 `127.0.0.1:9120`, 공개 URL 없음). 기존 Gateway는 계속 실행 중이므로 아직 반영되지 않았다. 별도 로컬 WSL 터미널에서 `hermes gateway restart` → `hermes webapp` 순으로 실행한다. 일회용 링크는 그 기기에서만 열고 채팅에 공유하지 않는다. 이후 인증 전 세션 접근 차단, 인증 후 프로젝트 파일 읽기, Telegram 재연결을 검증한다. 복구·이관 점검은 [05 운영 문서](docs/05_LOCAL_OPS_AND_VPS.md)를 따른다.
 - 외부 연동: [06 외부 도구](docs/06_EXTERNAL_TOOLS.md). KIS 공식 문서 MCP 4개 검증, REST/WebSocket은 무인증 도달성만 확인. TradingView 공식 MCP는 등록했고 사용자 브라우저 OAuth 대기(비활성), 인증 후 읽기 도구만 검증/활성화. 실계좌 키·주문 연결은 하지 않는다. AlgoLab의 기존 검토를 재사용한다.
 - 인수 기준: [08 인프라 체크리스트](docs/08_INFRA_ACCEPTANCE.md). `python3 -m ops.doctor`로 Gateway·Telegram·Webapp 접근 경계·KIS 문서·TradingView 설정을 읽기 전용으로 점검한다.
-- 전략 토론: [알바트로스·한유백 공개 원문 근거집](research/investor-methods/README.md)부터 읽는다. 두 사람의 방법을 복제하지 않고 우리에게 맞는 판단 기준을 토론한다. 시장 관찰·기존 사례 복기·백테스트·시장 Cron은 별도 요청까지 보류한다. 계좌·주문·유료 서비스·원격 이전은 별도 승인 전 금지.
+- 전략 방향: 주력은 **스윙매매**, 시장·국가·자산군 일괄 제한 없음. 상세 정책은 [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)을 따른다. 시장 관찰·기존 사례 복기·백테스트·시장 Cron은 별도 요청까지 보류한다. 계좌·주문·유료 서비스·원격 이전은 별도 승인 전 금지.
 
 ## 채널 전환
 
