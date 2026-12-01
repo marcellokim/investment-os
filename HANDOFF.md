@@ -8,6 +8,7 @@
 - 완료: systemd Gateway 자동 시작·단일 인스턴스, Telegram DM 왕복과 CLI→Telegram 세션 인수인계. Telegram 기존 도구 유지. [복원 리허설](docs/05_LOCAL_OPS_AND_VPS.md#로컬-복원-리허설--2026-12-01-kst): 임시 프로필의 설정·스킬·세션·프로젝트와 실제 Git 저장소 복원 검증. 운영 프로필과 비밀은 복사하지 않았다.
 - 다음: 기본 Hermes Webapp 번들 빌드 완료, `webapp.enabled=true` 저장(루프백 `127.0.0.1:9120`, 공개 URL 없음). 기존 Gateway는 계속 실행 중이므로 아직 반영되지 않았다. 별도 로컬 WSL 터미널에서 `hermes gateway restart` → `hermes webapp` 순으로 실행한다. 일회용 링크는 그 기기에서만 열고 채팅에 공유하지 않는다. 이후 인증 전 세션 접근 차단, 인증 후 프로젝트 파일 읽기, Telegram 재연결을 검증한다. 복구·이관 점검은 [05 운영 문서](docs/05_LOCAL_OPS_AND_VPS.md)를 따른다.
 - 외부 연동: [06 외부 도구](docs/06_EXTERNAL_TOOLS.md). KIS 공식 문서 MCP 4개 검증, REST/WebSocket은 무인증 도달성만 확인. TradingView 공식 MCP는 등록했고 사용자 브라우저 OAuth 대기(비활성), 인증 후 읽기 도구만 검증/활성화. 실계좌 키·주문 연결은 하지 않는다. AlgoLab의 기존 검토를 재사용한다.
+- 인수 기준: [08 인프라 체크리스트](docs/08_INFRA_ACCEPTANCE.md). `python3 -m ops.doctor`로 Gateway·Telegram·Webapp 접근 경계·KIS 문서·TradingView 설정을 읽기 전용으로 점검한다.
 - 보류: 새 시장 조사·시나리오·복기·백테스트·시장 Cron은 사용자가 재개를 요청할 때까지 하지 않는다. 과거 Git 기록과 정본은 보존한다. 계좌·주문·유료 서비스·원격 이전은 별도 승인 전 금지.
 
 ## 채널 전환
