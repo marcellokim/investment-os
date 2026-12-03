@@ -1,21 +1,60 @@
-# Investment OS — 이어서 작업하기
+# Investment OS — Codex에서 이어서 작업하기
 
-이 파일은 채널 전환용 시작점이다. 명세는 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md), 운영 상태는 [07 운영 문서](docs/07_HERMES_OPERATING_PROFILE.md)를 참조한다. 채팅 자체를 별도 데이터베이스로 복제하지 않는다.
+Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. WSL의 `/home/marce/investment-os`에서 Codex를 사용한다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
 
-## 이어갈 작업 — 인프라와 투자 철학 비교
+2026-12-03 KST 기준 재개 브랜치는 `work/kis-mnf-mcp`다. 시작할 때 `git status --short --branch`로 작업 상태를 확인한다. `CODEX_HANDOFF.md`는 초기 채널 전환 기록이다.
+
+## 현재 작업
+
+- **GitHub 연결:** WSL 사용자 PATH의 `gh`는 `marcellokim` 계정으로 인증돼 있다. 로컬 `origin`은 [비공개 `marcellokim/investment-os`](https://github.com/marcellokim/investment-os)다. 이 저장소의 `.git/config`에만 `gh` HTTPS 인증을 설정했다. `main`과 활성 작업 브랜치 `work/kis-mnf-mcp`의 이력은 각각 유지한다. KIS 공식 XLSX 사본과 Windows 파일 메타데이터는 로컬에 둔다.
+
+- **C4와 구현 기준:** [C4와 구현 현황](docs/11_INVESTMENT_OS_C4.md)에 시스템 컨텍스트, 현재 실행 구조, 장전 브리핑의 목표 흐름과 인수 기준을 둔다. 기존 계획과 시점이 고정된 자료를 연결해 Codex에서 장전 브리핑 한 번으로 재현하는 것이 다음 범위다. 워크트리 기본 회귀 148개 중 147개 통과, 제외된 Qlib 시험은 별도 환경의 시나리오 9개에 포함해 통과했다.
+
+- **MNF 문서 검수:** [직장인 스윙 상세 운영 절차](research/investor-methods/mnf-office-worker-operating-manual.md), [시나리오 판단·제안 규칙](research/investor-methods/mnf-scenario-judgment-rules.md), [게시글별 검수 원장](research/investor-methods/mnf-article-review.md). 182편을 ID로 정리했다. 본문 근거 172편 중 이번에 직접 대조한 글은 38편이다. 적용 조건·금지·예외를 192개 규칙으로 연결했다. 원문의 C등급 제한 허용과 현 제품의 신규 차단은 별도 판단으로 기록했다. 전체 검수에는 게시글 전체 목록과 이용 권한이 확인된 본문 묶음 또는 접근 경로가 필요하다.
+
+- **시장 기본 규칙과 AI 판단 문서:** [시장 기본 규칙](research/investor-methods/mnf-market-rules.md) 87개에 제도·계산·입력/기록 검사를 정리했다. [Codex 판단 지침](research/investor-methods/mnf-ai-market-judgment.md)은 단순 판단 28개, 조건부 판단 31개, CIO 결정 2개를 다룬다. 먼저 사실과 적용 조건을 확인한 뒤 필요한 해석을 제시한다. 기존 MNF 검수 범위와 공식 거래소·공시 자료를 사용한 문서 작업이다.
+
+- **MNF 직장인 스윙 제품 흐름:** [원문 대조·운용표·Codex 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
+
+- **시나리오 제품 첫 납품:** [WSL 실행 및 인수 기록](research/scenarios/README.md). 불변 자료 판본에서 추세·평균회귀·Qlib을 동일 Lean 조건으로 실행했다. 재량의 결과 가림 복기와 가짜 브로커 부분체결·타임아웃·재시작을 검증했다. 다음 확인은 이용권한이 확인된 KRX 원가격·FDR·pykrx의 한국 소표본 결합이다. FDR 4종목·2지수는 원본과 Qlib `.bin`을 대조했고, 공식 KRX 키와 pykrx 접근이 없는 세션에서 통합은 보류했다.
+
+- **우선순위 · 입력 계층:** [MNF 입력 원장](research/investor-methods/mnf-input-sources.md)에 본문 15개에서 추출한 입력, 공식 원천, 실제 증거와 가입 절차를 정리했다. 같은 기준일·범위의 입력을 기존 경로에서 얻을 수 있으면 재사용한다. KIS 현재 동종군·ECB 환율·DART 공개 정정 원문을 확인했고, OpenDART는 사용자가 `dart-verify` 성공을 확인했다.
+- **KRX 인수 완료 · 2026-12-02 표본:** 사용자 로컬 `krx-verify`에서 유가증권·코스닥 일별매매정보가 모두 `ok`였다. 같은 날짜의 고정 FinanceDataReader 파일과 양 시장의 종목 수, 상승·하락·보합·미거래·결측 수, 거래대금이 일치했다. KRX 공식 갱신 일정은 다음 영업일 08:00 KST이며 표본의 실제 최초 게시·정정 시각은 미확인이다. KIS 일별 지수 거래대금과 KRX 종목 합계의 집계 범위 대조는 남았다. [실데이터 인수 기록](research/investor-methods/mnf-input-sources.md#실데이터-인수)
+- **스윙 운용:** 활성 신규 시나리오는 한 번에 하나다. 시장 허가 → 업종·테마 → 후보 압축 → 진입 계획 → 보유 → 청산 또는 미진입 종료 → 복기를 단계별로 연결한다. [시장 허가 리플레이](research/mnf_workflow.py)는 구현됐고 관련 테스트 17개를 통과했다. 최근 KIS 일봉으로 후보 초안을 만들고, 선택 종목의 시나리오 근거를 초안 ID에 연결하는 MCP를 검증했다. 다일 상태 갱신·보유·종료 자동 연결은 후속 범위다.
+- **MNF 독해:** 「시장의 구조」 6-3 「돈의 이동과 상대적 매력도」까지 본문을 확인했다. 다른 카테고리의 입력 관련 글은 [입력 원장](research/investor-methods/mnf-input-sources.md)에 기록했다. 「시장의 구조」 연재는 [독해 원장](research/investor-methods/mnf-aside-reading.md)에서 이어간다.
+- **KIS·MNF 도구:** Codex에 직접 등록된 KIS 문서·시세·연구·전략 MCP와 `mnf-observation`을 사용한다. 기존 일봉·Lean 결과와 후보 초안은 로컬 자료를 참조한다. 최신 MNF 도구의 Codex 경로별 호출 범위 및 실시간 WebSocket은 별도 검증 대상이다. [기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)
+
+- **실데이터 리허설:** KIS에서 다시 조회한 일봉으로 후보를 압축하고 기아 1건을 관찰했다. 시장 허가 근거가 부족해 진입 보류를 유지했고, 다음 두 세션을 별도 복기에 기록했다. 최근 완료 일봉과 시장 폭·거래대금·업종의 장중 스냅샷은 후속 KIS 조회에서 검증했다. 장중 스냅샷과 확정봉은 판단에 섞지 않는다. [사전 기록](research/2025-03-27-mnf-krx/scenario-v1.md) · [복기와 AlgoLab 대조](research/2025-03-27-mnf-krx/review-2026-12-03.md)
+
+- **공개 구현 적용:** AlgoLab 공개 사례 52건의 판단과 대표 오픈소스의 적용을 [기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)에 기록했다.
+- **로컬 회귀:** `"$HOME/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python" -B -m unittest discover -s tests -q`로 135개 통과했다.
+
+## 운영 전환 · 2026-12-03 KST
+
+- Hermes Gateway는 중지하고 자동 시작을 해제했다. Hermes Telegram·Webapp·예약 경로는 퇴역했다. Codex에서 `hermes-tools` 등록과 실행 중이던 해당 프로세스를 제거했다. Hermes 로컬 세션과 설정 및 아래 검증 기록은 보존한다.
+- KIS 시장 조회 소켓은 활성 상태다. TradingView, 반복 시장 관찰, live WS 및 계좌·주문은 별도 승인 또는 검증 대기다. Codex Remote Control 페어링은 확인하지 않았다.
+- WSL의 Codex 전역 훅에서 Caveman 기본 모드와 Ponytail `full`의 자동 적용 및 훅 4개 신뢰를 확인했다. 새 Codex 스레드는 프로젝트의 `AGENTS.md`를 시작점으로 쓴다.
+- 확인 명령은 `systemctl --user show hermes-gateway.service -p ActiveState -p UnitFileState -p MainPID`, `systemctl is-active kis-investment-market.socket`, `codex mcp list`다. [이전 운영 기록](docs/07_HERMES_OPERATING_PROFILE.md) · [초기 전환 기록](CODEX_HANDOFF.md)
+
+## 전환 전 검증 기록
+
+다음은 이전 채널의 당시 기록이다. Telegram 재로드나 Hermes 재가동 절차는 현재 작업에 적용하지 않는다.
+
+- 승인된 실행 범위: [.hermes/plans/2026-12-02_083716-kis-algolab-product.md](.hermes/plans/2026-12-02_083716-kis-algolab-product.md), 로컬 브랜치 `work/kis-mnf-mcp`. 실계좌·주문·유료 서비스·원격 배포 및 Cron/Heartbeat 운영 활성화는 아직 하지 않았다. 기존 staged 파일을 보존한다.
+- A1–A5: 소유자 WSL 업데이트 후 해시·health를 대조했다. Telegram `/reload-mcp`로 13개 도구를 재발견했고 기존 DM에서 **실제 일봉 저장 → Lean 실행 → 결과 조회**를 MCP로 검증했다. `005930`/KOSPI 동일 58거래일, 평가 38일, 실주문 0·내부 모의 1. DM 결과 `r-135e7415029f076443f70f81e4ecbb54`. 키 재등록·Gateway 재시작 없음. Webapp·Cron·Heartbeat·live WS는 별도 인수 대상이다.
+- A3/A4 및 C1/C2: [기능·증거 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)에 재현 기록을 추가했다. 고정 Lean 엔진에서 합성 63일 중 평가 43일의 양 시계열 날짜 일치와 모의 주문 0을 결과 JSON으로 검증했다. MNF 6단계 무주문 리플레이 및 반례 13개를 통과했다. 실제 일봉·전략 채택·운영 채널 검증과 별개다.
+- C3–C6: KRX WebSocket 파서와 구독 복구 루프를 주입 소켓으로 검증했다. 문서의 `ws://`에 실전 접속키를 보내지 않으며 `get_monitor_health`는 `blocked`. `mnf-observation` MCP 3개를 등록해 합성 6단계·실제 저장 일봉 관찰·WS 준비 상태를 로컬에서 검증했다. Cron 로컬 1회 MCP 호출 및 격리 Heartbeat/실제 결과 조회도 확인했다. 운영 반복 Cron·Heartbeat와 live WS는 미활성이다. 자세한 증거는 [10 기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md#mnf운영-채널-후속-구현--2026-12-02-kst). 기존 DM에서 새 MNF 도구 이용 시 `/reload-mcp` 한 번이 남았다.
+- 후보 압축 리허설 (MNF-F01~F03 일부): [공통 규칙 실행 기록](research/investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설). KIS 실데이터 3종목×58봉을 `create_mnf_screen_draft`로 계산·저장하고, 격리 stdio에서 `get_mnf_screen_draft`로 같은 결과를 확인했다. 리뷰에서 발견한 저장 중단 경계는 잠금 하의 원자적 rename으로 바꾸고, 비교 기간에는 관측 봉과 달력 검증 여부를 명시했다. 회귀 110개 및 실제 KIS 재실행·재조회 확인: `mnf-screen-075666eb67d9c3e7c77acb5229eceb5d403d69b5bd0f4d993920bb5a23b1fdb0`. Hermes 허용 목록에도 두 도구를 추가했다. 현재 Telegram 세션 인수는 아직이며 `/reload-mcp` 뒤 도구 호출로 확인한다. 신규 진입 허가, 최신 일봉 스캔, 시장 폭·거래대금·업종 조회는 이 검증 범위에 없다.
+
+- 전환 전 MNF 학습 상태: [읽기 원장](research/investor-methods/mnf-aside-reading.md) 기준 「시장의 구조」 6-2 본문까지 확인했다. 다음은 6-3 「돈의 이동과 상대적 매력도」(`224257761499`). Aside는 현재 Telegram Codex 런타임에서 Windows CLI 실행 시 WSL 소켓 오류가 나며, 공개 웹 조회로도 6-3 본문을 확인하지 못했다. 로컬 입력용 Cron `ece157472555`는 사용자 요청으로 삭제했고 재생성하지 않았다. Aside에서 공개 글을 한 편씩 열어 본문 끝까지 확인한 결과만 원장에 반영한다.
 
 - 프로젝트 루트: 이 파일이 있는 디렉터리. 현재 WSL은 `/home/marce/investment-os`.
 - 완료: systemd Gateway 자동 시작·단일 인스턴스, Telegram DM 왕복과 CLI→Telegram 세션 인수인계. Telegram 기존 도구 유지. [복원 리허설](docs/05_LOCAL_OPS_AND_VPS.md#로컬-복원-리허설--2026-12-01-kst): 임시 프로필의 설정·스킬·세션·프로젝트와 실제 Git 저장소 복원 검증. 운영 프로필과 비밀은 복사하지 않았다.
-- Webapp: 2026-12-01 로컬 루프백 `127.0.0.1:9120`에서 HTTP 200과 Gateway 활성 상태를 확인했다. 컴퓨터에서 `hermes webapp`으로 연다. 이 확인은 인증 후 세션 접근 검증과는 별개다. 일회용 링크는 그 기기에서만 열고 채팅에 공유하지 않는다. 복구·이관 점검은 [05 운영 문서](docs/05_LOCAL_OPS_AND_VPS.md)를 따른다.
-- 외부 연동: [06 외부 도구](docs/06_EXTERNAL_TOOLS.md). KIS 공식 문서 MCP 4개 검증, REST/WebSocket은 무인증 도달성만 확인. TradingView 공식 MCP는 등록했고 사용자 브라우저 OAuth 대기(비활성), 인증 후 읽기 도구만 검증/활성화. 실계좌 키·주문 연결은 하지 않는다. AlgoLab의 기존 검토를 재사용한다.
+- Webapp: 2026-12-01 루프백 `127.0.0.1:9120`에서 일회용 로그인 교환과 동일 세션·프로젝트 파일의 인증 접근을 HTTP로 확인했다. 컴퓨터에서 `hermes webapp`으로 열면 된다. 사용자 브라우저에서의 화면 표시는 아직 확인하지 않았다. 일회용 링크는 그 기기에서만 열고 채팅에 공유하지 않는다. 복구·이관 점검은 [05 운영 문서](docs/05_LOCAL_OPS_AND_VPS.md)를 따른다.
+- 외부 연동: [KIS 로컬 설치·검증 기록](docs/09_KIS_LOCAL_SETUP.md) · [외부 도구](docs/06_EXTERNAL_TOOLS.md). KIS 공식 문서 MCP 4개 활성, Trading MCP는 전용 환경에서 무인증 stdio 발견만 확인(운영 프로필 미등록). KIS AI Extensions는 공식 npm을 별도 참조 체크아웃에 설치하고 Hermes 연구 스킬만 등록했다. 실계좌 키는 사용자가 로컬 숨김 입력으로 1회 등록했으며 별도 조회 서비스만 암호화 자격증명을 사용한다. 사용자가 2026-12-01 KST `005930` 실전 REST 시세 한 건을 성공했다고 결과를 제공했다. Hermes에는 공식 전략/지표·YAML용 `kis-strategy` MCP를 활성 등록했고 기존 Telegram 대화는 `/reload-mcp`가 필요하다. TradingView는 사용자 결정으로 도입 보류(비활성 유지, OAuth·결제 안 함). KIS 우선. [AlgoLab 사례 50건](research/algolab-case-review.md)은 설계 참고다. Hermes 운영 설정에 현재가 도구를 활성화했다. 기존 대화에서의 조회, 계좌·주문은 별도다.
+- KIS 실행 환경: 공식 Strategy Builder·Backtester 설치 및 격리 루프백 UI/API 확인. 2026-12-02 KST Docker rootless의 고정 Lean 이미지에서 합성 일봉 4건과 결과 JSON을 검증했다. [09 실행 환경](docs/09_KIS_LOCAL_SETUP.md#kis-연구-앱-실행-환경) 참조. 실제 일봉·전략 검증·주문은 별도다.
+- KIS 운영 목표: WSL 명령은 초기 관리자 적용·진단용이다. 일봉/Lean 샘플은 기존 키를 조회 서비스에만 두고 Telegram에서 허용된 MCP로 실행할 수 있다. Hermes 공용 환경에 실전 키를 넣거나 주문 가능 MCP를 연결하지 않는다.
 - 인수 기준: [08 인프라 체크리스트](docs/08_INFRA_ACCEPTANCE.md). `python3 -m ops.doctor`로 Gateway·Telegram·Webapp 접근 경계·KIS 문서·TradingView 설정을 읽기 전용으로 점검한다.
-- 전략 방향: 주력은 **스윙매매**, 시장·국가·자산군 일괄 제한 없음. 상세 정책은 [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)을 따른다. 시장 관찰·기존 사례 복기·백테스트·시장 Cron은 별도 요청까지 보류한다. 계좌·주문·유료 서비스·원격 이전은 별도 승인 전 금지.
+- 전략 방향: 주력은 **스윙매매**, 시장·국가·자산군 일괄 제한 없음. 상세 정책은 [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)을 따른다. 위 계획에 지정한 샘플과 무주문 검증만 재개한다. 정기 시장 Cron·실전 WS 연결·계좌·주문·유료 서비스·원격 이전은 별도 승인/검증 전 비활성이다.
 - 현재 연구: [MNF 전체 범위·진척과 비판 검토 기준](research/investor-methods/mnf-corpus-study.md)에서 이어간다. MNF를 가설·반례의 출처로 쓰되 그대로 채택하지 않는다. 표시 전체 6,681편은 열람 완료 건수가 아니다. [스윙 네 역할](research/investor-methods/mnf-swing-system-assessment.md)과 [시스템매매 적용안](research/investor-methods/mnf-system-trading-assessment.md)은 제안이고 새 매매 규칙은 아직 미채택이다.
-
-## 채널 전환
-
-- 같은 대화: 현재 CLI 응답이 끝난 다음 입력창에 `/handoff telegram`. 홈은 본인 허용 DM으로 이미 확인했다. 새 토픽이 생기면 그 토픽에서 답하고, 토픽을 열 수 없으면 홈 DM에서 이어간다. 이 명령은 세션을 옮기므로 현재 작업의 두 채널 동시 조작은 피한다.
-- 새 대화: Telegram에 `투자 OS 이어서. /home/marce/investment-os/HANDOFF.md를 먼저 읽고, 다음 작업만 확인해줘.` 절대 경로는 현재 WSL용이다. 각 채널의 다른 프로젝트 기본 경로는 바꾸지 않았다.
-- CLI로 돌아오기: `hermes chat --in /home/marce/investment-os --resume "투자 연구 루프 구축 및 첫 리서치"`. 제목이 바뀌었으면 `hermes sessions list --workspace investment-os`에서 고른다.
-
-공식 Hermes 세션 문서: https://hermes-agent.nousresearch.com/docs/user-guide/sessions
+- 과거 합성 테스트: [SYN-SWING-V1](research/synthetic-swing-v1.md)은 단위 테스트 이력으로만 둔다. 이 테스트 결과를 실제 장·KIS 계약·체결 환경 검증으로 쓰지 않는다.

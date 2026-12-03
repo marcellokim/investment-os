@@ -1,0 +1,19 @@
+[Unit]
+Description=Prepare the existing Investment OS KIS reader token
+Wants=network-online.target
+Requires=kis-investment-market.socket
+After=network-online.target kis-investment-market.socket
+StartLimitIntervalSec=30min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=@OPERATOR_USER@
+ExecStart=/usr/bin/python3.12 -I -B /usr/local/lib/kis-investment-market/kis_market_service.py prepare
+Restart=on-failure
+RestartSec=5min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX

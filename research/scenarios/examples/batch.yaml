@@ -1,0 +1,12 @@
+schema: 1
+from: "2025-03-11"
+through: "2025-04-25"
+benchmark: KOSPI
+mode: retrospective
+initial_cash: 10000000
+costs: {commission: 0.00015, sell_tax: 0.002, slippage: 0.0005}
+fill: {gap: open, same_bar: stop_first}
+evaluation:
+  baseline: trend
+  criteria: [rank_ic_improves, net_return_improves, mdd_not_worse]
+  min_rank_ic_dates: 5

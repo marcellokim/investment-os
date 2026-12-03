@@ -1,11 +1,18 @@
 # 연구 저널
 
+- 일상 운용은 [MNF 직장인 스윙 제품 운용표](scenarios/mnf-workflow.md)에서 거래일 계획·예외·보호 관측·장후 복기·주간 교정으로 연결한다.
+- 시장이나 개별 사례를 검토할 때 [시장 기본 규칙](investor-methods/mnf-market-rules.md)에서 제도·계산·입력 상태를 먼저 확인한다. 근거를 해석할 질문은 [Codex 판단 지침](investor-methods/mnf-ai-market-judgment.md)을 사용한다.
+- [WSL 시나리오 검증](scenarios/README.md)에서 불변 자료 판본, YAML 일괄 비교, 재량 복기, 가짜 브로커 리허설을 실행한다.
+
 ## 현재 사례
 
+- [S-20250327-000270-v1 · KIS 실데이터 무주문 리허설](2025-03-27-mnf-krx/scenario-v1.md) · [관찰 2세션 복기](2025-03-27-mnf-krx/review-2026-12-03.md): 과거 수정 일봉으로 후보를 압축하고 시장 근거 부족으로 관찰만 진행한 사례.
 - [R-20261130-069500 · KODEX 200 연구](2026-11-30-069500/research.md)
 - [S-20261130-069500-v1 · 다음 정규장 관찰 사전 기록](2026-11-30-069500/scenario-v1.md): `draft`, 연구용, 사용자 거래 승인 없음.
 - [V-20261130-069500 · 초기 검토 및 후속 복기 접수](2026-11-30-069500/review-initial.md): 초기 점검만 완료. 미래 관측이 필요한 실제 복기는 대기.
 - [검증용 합성 복기](smoke-test.md): 실측 성과에 합산하지 않음.
+- [AlgoLab 공개 사례 50건 · 실제 연동 설계 참고](algolab-case-review.md): Hermes·KIS MCP/주문환경·TradingView의 역할과 검증 우선순위.
+- [SYN-SWING-V1 · 과거 합성 단위 테스트](synthetic-swing-v1.md): 실제 연동이나 전략의 검증이 아니며 후속 설계의 우선순위에서 제외.
 
 ## 매회 같은 순서
 

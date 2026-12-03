@@ -1,0 +1,26 @@
+schema: 1
+id: trend
+version: 1
+kind: rule
+hypothesis: 가격과 시장 대비 상대강도가 함께 상승하면 추세가 이어질 수 있다.
+universe: {markets: [KOSPI, KOSDAQ], symbols: ["005930", "000660", "000270", "035720"]}
+decision: {session: entry, time: "08:30"}
+required_inputs: [krx, fdr]
+invalidation: 가격이 평균 아래로 내려가거나 공통 평가의 수익률·낙폭이 악화된다.
+expires: "2025-04-25"
+features:
+  last: {op: price}
+  mean: {op: sma, period: 8}
+  relative: {op: relative_strength, period: 5}
+  volume: {op: volume}
+  average_volume: {op: average_volume, period: 5}
+signal:
+  match: all
+  conditions:
+    - {left: last, op: gt, right: mean}
+    - {left: volume, op: ge, right: average_volume}
+  rank: relative
+  direction: descending
+entry: {at: next_open}
+exit: {max_sessions: 5, stop_loss: 0.05, take_profit: 0.10}
+risk: {max_weight: 0.5}

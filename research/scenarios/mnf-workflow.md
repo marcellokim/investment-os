@@ -1,0 +1,50 @@
+# MNF 직장인 스윙 · 제품 운용표
+
+Codex에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·조건 관측·장후 복기를 같은 기록에 연결합니다. **장후 복기가 다음 거래일 준비의 입력이고, 주말 복기가 다음 주 금지 행동의 입력**입니다. 사용 가능한 시장 자료와 사람이 확인한 판단을 기록합니다. 주문·계좌와 관련한 권한은 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)을 따릅니다.
+
+각 단계의 세부 절차는 [직장인 스윙 상세 운영 절차](../investor-methods/mnf-office-worker-operating-manual.md), 제안의 조건·금지·예외는 [시나리오 판단 규칙](../investor-methods/mnf-scenario-judgment-rules.md), 글별 출처와 읽은 범위는 [검수 원장](../investor-methods/mnf-article-review.md)에 둡니다. 상세 문서의 규칙은 검토 초안입니다.
+
+검토 범위는 [직장인 스윙 독해](../investor-methods/mnf-office-worker-swing.md), [스윙 운용·실전 양식 83편](../investor-methods/mnf-swing-reading-index.md), [시스템매매 검토](../investor-methods/mnf-system-trading-assessment.md), [실전 입력과 자료 공백](../investor-methods/mnf-input-sources.md)입니다. 이번 작업에서 목차와 장전·장후·주간 체크리스트, 주말 설계, 장중·일간 루틴, 종목 품질과 직장인 스윙의 제약을 담은 공개 본문을 다시 대조했습니다. 본문을 확인한 범위와 미검토 범위는 [독해·반영 감사](../investor-methods/mnf-import-audit.md)에 남아 있습니다.
+
+## 실제 순서와 제품 동작
+
+| 시점 | Codex와 사용자가 보는 것 | 저장·판정 |
+| --- | --- | --- |
+| **장후 복기** | 오늘 시장과 오전 가설 → 보유 근거 재판단 → 손절·익절 재확인 → 내일 후보 압축 → 오늘 실수와 방지책. 정상 조정, 논리 훼손, 정보 부족을 구분합니다. | `post_close`. 보유별 판단 근거, 종가 기준 보호, 보고된 행동과 준수·적응·이탈·미확인을 기록합니다. `outcome`은 분리하고 결과는 과정 복기 후 엽니다. [장후 체크리스트](https://m.blog.naver.com/mnf_institute/224307043590) · [실전 일지·복기](https://m.blog.naver.com/mnf_institute/224388831453) |
+| **다음 거래일 준비** | 시장 허가와 업종 정렬이 먼저입니다. 보유 이유·무효화, 유동성·구조·자리·수급·이벤트·관리 가능성이 확인된 후보, 관찰 대상, 제외 대상, 오늘의 금지 행동을 남깁니다. | `freeze`. 거래일과 기존 시나리오 해시를 연결합니다. 전 거래일의 계획과 장후 복기 ID를 함께 보존합니다. 활성 신규는 최대 하나입니다. 후보가 없으면 이유를 적습니다. 사전 A/B/C 대응, 가격 상한, 구조적 무효화, 비용·갭을 포함한 위험, 유효 시각은 계획별로 정합니다. [후보 압축표](https://m.blog.naver.com/mnf_institute/224368988876) · [계획서](https://m.blog.naver.com/mnf_institute/224372422244) · [계좌 위험 계산표](https://m.blog.naver.com/mnf_institute/224383727240) |
+| **장전** | 해외 흐름 → 국내 시장 → 업종 → **보유 먼저** → 신규 후보 → 금지 행동. 사용자에게는 공시·정정, 일정, 갭, 데이터 지연처럼 행동을 바꿀 예외를 올립니다. | `pre_open`. 사용자 확인 여부와 확인한 후보를 구분합니다. 개장 뒤 입력한 기록은 장전 확인으로 인정하지 않습니다. 중요한 예외나 사전 지정된 인간 판단이 남으면 해당 신규 진입을 보류합니다. [장전 체크리스트](https://m.blog.naver.com/mnf_institute/224307039290) · [갭·이벤트 점검표](https://m.blog.naver.com/mnf_institute/224383727810) |
+| **장중 최소 확인** | 고정된 가격·가설 조건의 변화와 기존 보유의 보호만 확인합니다. 장중 새 후보는 그날의 실행 후보로 승격시키지 않고 장후 목록으로 넘깁니다. | `intraday`. 시장 허가 하향은 신규 위험을 차단합니다. 기존 보유의 경계·축소·청산 조건은 계속 평가합니다. 장중 경계가 종가 손절로 바뀌지 않습니다. 거래 장소, 가격 종류, 가용 시각, 확정 여부와 유효 시간을 맞춰 판정합니다. [장중 루틴](https://m.blog.naver.com/mnf_institute/224352062719) · [하루 운영표](https://m.blog.naver.com/mnf_institute/224368264720) · [보유 체크리스트](https://m.blog.naver.com/mnf_institute/224372423340) |
+| **주말** | 시장 환경 → 업종 선택 → 진입 품질 → 보유·청산 → 피로·업무·감정 → 다음 주 행동 교정. 직장인의 장중 확인 부담을 실제 소요 시간과 함께 봅니다. | `week`. 거래일별 복기 ID, 누락 일자, 반복 실수 코드와 확인된 운영 지표를 집계합니다. 교정은 한두 가지 행동으로 기록합니다. 다음 계획에서 채택한 항목만 출처가 있는 금지 행동으로 이어집니다. [주간 점검표](https://m.blog.naver.com/mnf_institute/224307053033) · [주말 루틴 설계](https://m.blog.naver.com/mnf_institute/224300538228) · [반복 실수 분류표](https://m.blog.naver.com/mnf_institute/224388832314) |
+
+장전·장후 준비에 걸린 시간, 장중 개입 횟수와 판단 변경은 직접 확인된 값만 기록합니다. 계획을 따른 손실과 규칙을 어긴 이익을 따로 볼 수 있어야 합니다. 빠뜨린 점검, 응답하지 않은 날, 실제 무신호, 확인할 수 없는 날을 구분합니다. 주간 교정과 전략 변경을 같은 행위로 취급하지 않습니다. 시장 판독, 업종의 지속성, 개별 셋업, 위험 예산은 사람이 근거와 함께 고정하고, 검증할 전략 가설은 기존 [일괄 비교](README.md#합성-인수)에 둡니다. [공통 규칙 F01–F12](../investor-methods/mnf-rule-foundation.md) · [투자 정본](../../docs/02_INVESTMENT_PLAYBOOK.md#42-예외-기반-일상-흐름)
+
+장중 관측의 목적을 시초 갭(`open_gap`), 계획된 진입 확인(`planned_entry`), 보유 구조(`holding_structure`), 오후 위험(`afternoon_risk`), 오버나이트 위험(`overnight_risk`)으로 기록합니다. 앞의 두 점검에서만 신규 진입 가격을 판정합니다. 어느 점검에서도 기존 보유의 사전 보호와 시장 하향을 놓치지 않습니다. 점검 시각은 거래일과 사전 계획을 따릅니다. 생활과 업무 제약에 맞춰 관찰 가능한 후보를 압축합니다. [하루 운영표](https://m.blog.naver.com/mnf_institute/224368264720) · [직장인 후보 품질](https://m.blog.naver.com/mnf_institute/224298370586) · [직장인 스윙의 제약](https://m.blog.naver.com/mnf_institute/224282524943)
+
+## Codex 실행 계약
+
+Codex는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로 먼저 등록합니다. 그 ID와 버전을 거래일의 보유·활성 후보·관찰 대상에 연결합니다. 예전 후보 화면은 [보존된 후보 초안](../investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설)에서 다시 열고, 출처와 반증을 오늘 계획에 같이 기록합니다. 관찰하는 시나리오와 그날 쓸 신규 계획의 유효 기간은 따로 유지합니다.
+
+```bash
+scenario_python="$PWD/.local/scenario-venv/bin/python"
+"$scenario_python" -B -m research.scenarios mnf freeze "$plan_file"
+"$scenario_python" -B -m research.scenarios mnf record "$day" pre_open "$pre_open_file"
+"$scenario_python" -B -m research.scenarios mnf record "$day" intraday "$observation_file"
+"$scenario_python" -B -m research.scenarios mnf day "$day"
+"$scenario_python" -B -m research.scenarios mnf record "$day" post_close "$review_file"
+"$scenario_python" -B -m research.scenarios mnf record "$day" outcome "$outcome_file"
+"$scenario_python" -B -m research.scenarios mnf day "$day" --reveal
+"$scenario_python" -B -m research.scenarios mnf week "$monday" --review "$week_file"
+```
+
+| 입력 | 주요 필드 |
+| --- | --- |
+| 공통 근거 `evidence` | `source`, `at`(관측 시각), `available_at`, `finality`(`final`, `provisional`, `missing`, `conflicting`). 실제 장중 신규 조건의 최신성에는 `fresh_until`을 함께 적습니다. 거래일, 거래 장소, 시각에는 시간대 오프셋을 붙입니다. |
+| `freeze` | `mode`(`forward`, `retrospective`, `synthetic`), `session`(`date`, `venue`, `source`, `previous_close`, `open`, `close`), `prepared_by`, `evidence`, `market`(`context`, `permission`, `groups`, 선택 `grade`), `sectors`, `holdings`, `candidates`, `watchlist_limit`, `entry`, `prohibitions`. 활성 후보가 없으면 `entry: null`과 `no_entry_reason`을 적습니다. |
+| 보유·후보·진입 | 보유는 종목, `scenario: {id, version}`, 가설(`thesis`)·무효화(`invalidation`)와 우선순위대로 나열한 `conditions`를 사용합니다. 각 조건은 `basis: open/last/close`, 비교 `op`, `price`, `action: watch/reduce/exit`, `reason`입니다. 후보는 종목(`symbol`)·그룹(`group`)·역할(`role: active/observe/excluded`)·이유(`reason`)·다음 확인(`next_check`)·장중 관리 필요(`requires_attention`), 활성 후보는 유동성·구조·자리·수급·이벤트 근거(`liquidity/structure/location/flow/event_risk`)도 기록합니다. 진입은 `branches: {expected, stronger, different}`, `confirmation`, `risk`, `first_check_at`, `expires_at`, `manual_required`를 사용합니다. 전일 종가 확인형은 확정 관측(`confirmed_close`)과 다음 세션의 가격 종류(`entry_price_basis`)를 추가합니다. |
+| `pre_open` · `intraday` | 장전은 `overnight`, `domestic_market`, `sectors`, `holdings`, `candidates`, `prohibitions`의 짧은 관측을 입력합니다. 두 단계 모두 `evidence`, `exceptions`(`kind`, `scope` 시장 또는 종목, `material`, `reason`), `user_checked`를 저장합니다. 장전 확인은 사용자 확인과 후보(`confirmed_symbol`, `confirmed_by`)로 기록합니다. 장중 `checks`는 종목별 `venue/basis/state/price`를 저장합니다. 장중 새 발견은 `discoveries`에 종목·이유·다음 확인을 입력합니다. |
+| `post_close` · `outcome` | 장후는 `market_review`, `holding_review`, `protection_review`, `next_candidates`, `process_review`와 보유별 `held_decisions`를 입력합니다. `actions`는 종목·보고한 행동(`reported_action`)·근거(`reason`)·준수 판정(`adherence`)·실수 코드(`error_codes`)입니다. `metrics`는 `minutes`, `missed_checks`, `intraday_interventions`, `plan_deviations`이고, 미확인은 `null`입니다. 결과는 별도 `evidence`와 `summary`로 보관합니다. |
+| `week` | 주간 달력의 출처(`calendar_source`)와 실제 개장일 목록(`trading_days`), `market`, `sectors`, `entry_quality`, `holding_and_exit`, `workload_and_emotions`, `changes` 및 `evidence`를 입력합니다. 채택을 기록할 다음 계획에는 `weekly_correction: {monday, review_id, accepted}`와 같은 내용의 `prohibitions`를 둡니다. |
+
+구체적인 합성 입력과 예상 결과는 [운용 인수 테스트](../../tests/test_mnf_operations.py)에 있습니다. 장중 기록을 보며 진입 계획을 덮어쓰는 대신 새 거래일에 새 계획을 고정합니다. 전일 보유를 뺄 때는 `closed_holdings`에 확인한 출처와 이유를 입력합니다. 동일 시나리오의 보유 가설이나 보호 조건을 바꾸면 새 시나리오 버전을 참조합니다.
+
+시간대와 거래일은 제공된 달력을 사용합니다. 독립 캘린더·공시·시세의 자동 수집, 반복 전달, 실제 포워드 운용은 별도 인수 항목입니다. `mnf day --at`는 입력 당시 가용했던 기록을 다시 보고, 포워드 기록은 저장 시각도 함께 적용합니다. 휴장일은 주간 입력의 거래일 목록에서 제외하며 미기록 거래일은 누락으로 보고합니다.

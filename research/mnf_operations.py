@@ -1,0 +1,502 @@
+"""Employee swing routine backed by the local scenario journal. Research only."""
+
+from collections import Counter
+from datetime import date, timedelta
+
+from research.scenarios import journal
+from research.scenarios.data import SYMBOL, digest, locked, now, numeric, read, session, timestamp, write
+from research.scenarios.rules import RELATIONS, integer, text
+from research.mnf_workflow import _risk
+
+PRE_OPEN = ("overnight", "domestic_market", "sectors", "holdings", "candidates", "prohibitions")
+INTRADAY = ("open_gap", "planned_entry", "holding_structure", "afternoon_risk", "overnight_risk")
+POST_CLOSE = ("market_review", "holding_review", "protection_review", "next_candidates", "process_review")
+WEEKLY = ("market", "sectors", "entry_quality", "holding_and_exit", "workload_and_emotions", "changes")
+STAGES = {"pre_open", "intraday", "post_close", "outcome"}
+MODES = {"forward", "retrospective", "synthetic"}
+PERMISSIONS = {"allowed", "selective", "denied", "unknown"}
+BASIS = {"open", "last", "close"}
+ACTIONS = {"watch", "reduce", "exit"}
+CONDITION_STATES = {"traded", "halted", "no_trade", "missing"}
+ADHERENCE = {"followed", "adaptation", "deviation", "unknown"}
+ERROR_CODES = {f"{group}{n}" for group, count in
+               (("M", 2), ("S", 2), ("P", 2), ("E", 5), ("R", 3), ("L", 3), ("H", 3), ("T", 3), ("O", 4))
+               for n in range(1, count + 1)}
+METRICS = ("minutes", "missed_checks", "intraday_interventions", "plan_deviations")
+
+
+def _path(root, day):
+    return root / "mnf" / "days" / session(day)
+
+
+def _required(value, names):
+    if not isinstance(value, dict) or not all(text(value.get(name)) for name in names):
+        raise ValueError(f"provide text for {', '.join(names)}")
+
+
+def _texts(values):
+    return isinstance(values, list) and all(map(text, values))
+
+
+def _source(value):
+    _required(value, ("source",))
+    at = timestamp(value["at"])
+    available = timestamp(value["available_at"])
+    if at > available or available > timestamp(now()):
+        raise ValueError("evidence times must satisfy observed <= available <= now")
+    if value["finality"] not in {"final", "provisional", "missing", "conflicting"}:
+        raise ValueError("invalid evidence finality")
+    if "fresh_until" in value and timestamp(value["fresh_until"]) <= available:
+        raise ValueError("freshness must extend beyond availability")
+    return at, available
+
+
+def _session(value):
+    day = session(value["date"])
+    _required(value, ("source", "venue"))
+    previous, opening, closing = (timestamp(value[key]) for key in ("previous_close", "open", "close"))
+    if not previous.date() < opening.date() == closing.date() or opening.date().isoformat() != day or opening >= closing:
+        raise ValueError("calendar must give the preceding close and this session's open/close")
+    return day, previous, opening, closing
+
+
+def _market(value):
+    _required(value, ("context",))
+    if value["permission"] not in PERMISSIONS or not _texts(value["groups"]):
+        raise ValueError("invalid market permission or permitted groups")
+    if value["permission"] == "selective" and not value["groups"]:
+        raise ValueError("selective permission requires named groups")
+    if "grade" in value and {"A": "allowed", "B": "selective", "C": "denied", "D": "denied"}.get(value["grade"]) != value["permission"]:
+        raise ValueError("market grade does not match the recorded permission")
+
+
+def _symbol(value):
+    if not isinstance(value, str) or not SYMBOL.fullmatch(value):
+        raise ValueError("expected a KRX short code")
+    return value
+
+
+def _condition(value, allowed_bases):
+    if (value["basis"] not in allowed_bases or value["op"] not in RELATIONS
+            or not numeric(value["price"]) or not 0 < value["price"] < 10**13):
+        raise ValueError("invalid frozen price condition")
+
+
+def _scenarios(root, rows):
+    links = {}
+    for row in rows:
+        ref = row["scenario"]
+        plan = journal.review(root, ref["id"], ref["version"])
+        if "plan_sha256" in ref and ref["plan_sha256"] != plan["plan_sha256"]:
+            raise ValueError("scenario journal identity differs from the selected hash")
+        links[row["symbol"]] = {key: plan[key] for key in ("scenario_id", "version", "plan_sha256", "expires", "frozen_at")}
+    return links
+
+
+def _entry_plan(value, active, previous, opening, closing):
+    if not active:
+        if value.get("entry") is not None:
+            raise ValueError("entry plan requires one active candidate")
+        _required(value, ("no_entry_reason",))
+        return
+    entry = value["entry"]
+    if entry["symbol"] != active[0]["symbol"] or type(entry["manual_required"]) is not bool:
+        raise ValueError("entry only applies to the selected active candidate")
+    _required(entry, ("hypothesis", "invalidation"))
+    conditions = entry["branches"]
+    if set(conditions) != {"expected", "stronger", "different"}:
+        raise ValueError("freeze A/B/C responses (expected, stronger, different)")
+    _required(conditions, ("expected", "stronger", "different"))
+    start, expires = timestamp(entry["first_check_at"]), timestamp(entry["expires_at"])
+    if not opening <= start < expires <= closing:
+        raise ValueError("entry window must lie inside the session")
+    risk_status, _ = _risk(entry["risk"])
+    if risk_status != "valid":
+        raise ValueError(f"entry risk: {risk_status}")
+    _condition(entry["confirmation"], BASIS)
+    if entry["confirmation"]["basis"] == "close":
+        observation = entry["confirmed_close"]
+        observed, available = _source(observation["evidence"])
+        _price_rows({entry["symbol"]: observation})
+        if (observed != previous or available > timestamp(value["evidence"]["available_at"])
+                or entry["entry_price_basis"] not in {"open", "last"}):
+            raise ValueError("freeze the preceding confirmed close and the next session's entry price basis")
+
+
+def freeze(root, value):
+    day, previous, opening, closing = _session(value["session"])
+    _, available = _source(value["evidence"])
+    if not previous <= available < opening or value["mode"] not in MODES:
+        raise ValueError("freeze must use prior post-close evidence and a declared mode")
+    _required(value, ("prepared_by", "sectors"))
+    _market(value["market"])
+    if not _texts(value["prohibitions"]):
+        raise ValueError("prohibitions must be dated text rules")
+    holdings, candidates = value["holdings"], value["candidates"]
+    if not isinstance(holdings, list) or not isinstance(candidates, list):
+        raise ValueError("holdings and candidates must be lists")
+    symbols = [_symbol(row["symbol"]) for row in holdings + candidates]
+    if len(set(symbols)) != len(symbols):
+        raise ValueError("a symbol may have only one role in a session")
+    for holding in holdings:
+        _required(holding, ("thesis", "invalidation"))
+        if not isinstance(holding["conditions"], list) or not holding["conditions"]:
+            raise ValueError("a held scenario requires ordered protection conditions")
+        for condition in holding["conditions"]:
+            _condition(condition, BASIS)
+            if condition["action"] not in ACTIONS:
+                raise ValueError("invalid held protection action")
+            _required(condition, ("reason",))
+    for row in candidates:
+        _required(row, ("group", "reason", "next_check"))
+        if row["role"] not in {"active", "observe", "excluded"} or type(row["requires_attention"]) is not bool:
+            raise ValueError("invalid candidate role or management requirement")
+        if row["role"] == "active" and row["requires_attention"]:
+            raise ValueError("candidate requires attention during working hours")
+        if row["role"] == "active":
+            _required(row, ("liquidity", "structure", "location", "flow", "event_risk"))
+    active = [row for row in candidates if row["role"] == "active"]
+    if len(active) > 1:
+        raise ValueError("only one active research entry scenario per trading day")
+    if sum(row["role"] != "excluded" for row in candidates) > integer(value["watchlist_limit"], 1, 100):
+        raise ValueError("day watchlist exceeds its declared capacity")
+    _entry_plan(value, active, previous, opening, closing)
+    root_day = _path(root, day)
+    with locked(root_day):
+        file = root_day / "plan.json"
+        if file.exists():
+            stored = read(file)
+            if digest(value) != digest(stored["plan"]):
+                raise ValueError("session plan is frozen; preserve it and prepare a successor session")
+            return stored
+        recorded_at = timestamp(now())
+        if value["mode"] == "forward" and recorded_at >= opening:
+            raise ValueError("forward plan must be recorded before opening")
+        links = _scenarios(root, holdings + [row for row in candidates if row["role"] != "excluded"])
+        if active and timestamp(links[active[0]["symbol"]]["expires"]) < timestamp(value["entry"]["expires_at"]):
+            raise ValueError("active entry outlives its frozen scenario")
+        if value["mode"] == "forward" and any(timestamp(link["frozen_at"]) > recorded_at for link in links.values()):
+            raise ValueError("linked scenario must already be frozen")
+        previous_path = _path(root, previous.date().isoformat()) / "plan.json"
+        previous_plan = read(previous_path) if previous_path.exists() else None
+        previous_close = None
+        if previous_plan:
+            prior = day_view(root, previous.date().isoformat(), at=available.isoformat())
+            previous_close = prior["post_close"]["record_id"] if prior["post_close"] is not None else None
+            old_holdings = {row["symbol"]: row for row in previous_plan["plan"]["holdings"]}
+            new_holdings = {row["symbol"]: row for row in holdings}
+            resolutions = value.get("closed_holdings", {})
+            for code in old_holdings.keys() - new_holdings.keys():
+                if code not in resolutions:
+                    raise ValueError(f"{code}: prior holding needs a sourced disposition or must carry forward")
+                _required(resolutions[code], ("source", "reason"))
+            for code in old_holdings.keys() & new_holdings.keys():
+                old, new = old_holdings[code], new_holdings[code]
+                old_ref = previous_plan["scenarios"][code]["plan_sha256"]
+                if (old_ref == links[code]["plan_sha256"] and
+                        any(old[key] != new[key] for key in ("thesis", "invalidation", "conditions"))):
+                    raise ValueError(f"{code}: changing held protection requires a new scenario version")
+        correction = value.get("weekly_correction")
+        if correction is not None:
+            review = week(root, correction["monday"])
+            accepted = correction["accepted"]
+            if (date.fromisoformat(review["monday"]) + timedelta(days=7) > date.fromisoformat(day)
+                    or review["review_id"] != correction["review_id"] or not _texts(accepted)
+                    or set(accepted) - set(review["next_week_proposed_prohibitions"])
+                    or set(accepted) - set(value["prohibitions"])):
+                raise ValueError("weekly corrections must link to a prior review and the frozen prohibitions")
+        payload = {"plan": value, "scenarios": links, "prior_plan_id": previous_plan["plan_id"] if previous_plan else None,
+                   "prior_post_close_id": previous_close}
+        stored = {**payload, "plan_id": digest(payload), "recorded_at": recorded_at.isoformat(), "order_authorized": False}
+        write(file, stored)
+        return stored
+
+
+def _price_rows(checks):
+    if not isinstance(checks, dict):
+        raise ValueError("checks must be keyed by symbol")
+    for symbol, row in checks.items():
+        _symbol(symbol)
+        state = row["state"]
+        if state not in CONDITION_STATES or row["basis"] not in BASIS:
+            raise ValueError("invalid price evidence state or basis")
+        _required(row, ("venue",))
+        price = row.get("price")
+        if state == "traded" and not (numeric(price) and 0 < price < 10**13):
+            raise ValueError("traded price required")
+        if state != "traded" and price is not None:
+            raise ValueError("non-traded observations cannot carry an execution price")
+
+
+def _record_shape(phase, value, plan):
+    if phase in {"pre_open", "intraday"}:
+        if value.get("user_checked") is not None and type(value["user_checked"]) is not bool:
+            raise ValueError("user_checked must be true, false or unknown")
+        if phase == "pre_open":
+            _required(value, PRE_OPEN)
+            if value.get("confirmed_symbol") is not None:
+                _required(value, ("confirmed_by",))
+                if (value.get("user_checked") is not True or not plan.get("entry")
+                        or value["confirmed_symbol"] != plan["entry"]["symbol"]):
+                    raise ValueError("pre-open confirmation is for a different plan")
+        if phase == "intraday":
+            if value["checkpoint"] not in INTRADAY:
+                raise ValueError("unknown intraday checkpoint")
+            if "permission" in value and value["permission"] not in {"denied", "unknown"}:
+                raise ValueError("intraday amendments can only reduce permission")
+            for discovery in value.get("discoveries", []):
+                _symbol(discovery["symbol"])
+                _required(discovery, ("reason", "next_check"))
+        for exception in value["exceptions"]:
+            _required(exception, ("kind", "reason"))
+            if exception["scope"] != "market":
+                _symbol(exception["scope"])
+            if type(exception["material"]) is not bool:
+                raise ValueError("exception needs an explicit materiality decision")
+        _price_rows(value.get("checks", {}))
+    if phase == "post_close":
+        _required(value, POST_CLOSE)
+        _price_rows(value.get("checks", {}))
+        holding_review = value["held_decisions"]
+        if set(holding_review) != {row["symbol"] for row in plan["holdings"]}:
+            raise ValueError("assess each planned holding")
+        for row in holding_review.values():
+            if row["thesis"] not in {"intact", "weakening", "invalidated", "unknown"}:
+                raise ValueError("invalid held thesis assessment")
+            if row["decision"] not in {*ACTIONS, "maintain", "manual_required"}:
+                raise ValueError("invalid held decision")
+            _required(row, ("reason",))
+        for action in value["actions"]:
+            _symbol(action["symbol"])
+            _required(action, ("reported_action", "reason"))
+            if action["adherence"] not in ADHERENCE or set(action["error_codes"]) - ERROR_CODES:
+                raise ValueError("invalid process judgment or MNF error codes")
+        if set(value["metrics"]) != set(METRICS):
+            raise ValueError("report all operating metrics; use null for unknown values")
+        for measured in value["metrics"].values():
+            if measured is not None:
+                integer(measured, 0, 10**6)
+    if phase == "outcome":
+        _required(value, ("summary",))
+
+
+def record(root, day, phase, value):
+    if phase not in STAGES:
+        raise ValueError("unknown MNF phase")
+    path = _path(root, day)
+    with locked(path):
+        book = read(path / "plan.json")
+        plan = book["plan"]
+        _, _, opening, closing = _session(plan["session"])
+        observed, available = _source(value["evidence"])
+        if (observed.date().isoformat() != day
+                or phase == "pre_open" and not available < opening
+                or phase == "intraday" and not opening <= observed < closing
+                or phase in {"post_close", "outcome"} and not observed >= closing):
+            raise ValueError("record is outside its trading date or phase")
+        if plan["mode"] == "forward" and available < timestamp(book["recorded_at"]):
+            raise ValueError("record was available before this forward plan was frozen")
+        _record_shape(phase, value, plan)
+        payload = {"phase": phase, "value": value, "plan_id": book["plan_id"]}
+        record_id = digest(payload)
+        target = path / phase / f"{record_id}.json"
+        if target.exists():
+            return read(target)
+        for existing in (path / phase).glob("*.json"):
+            if timestamp(read(existing)["value"]["evidence"]["available_at"]) == available:
+                raise ValueError("another immutable event already occupies this phase and availability time")
+        receipt = {**payload, "record_id": record_id, "recorded_at": now()}
+        write(target, receipt)
+        return receipt
+
+
+def _visible(path, phase, at, book):
+    rows = []
+    for file in (path / phase).glob("*.json"):
+        row = read(file)
+        evidence = row["value"]["evidence"]
+        effective = timestamp(evidence["available_at"])
+        if book["plan"]["mode"] == "forward":
+            effective = max(effective, timestamp(row["recorded_at"]))
+        if row["plan_id"] == book["plan_id"] and effective <= at:
+            rows.append(row)
+    return sorted(rows, key=lambda r: (timestamp(r["value"]["evidence"]["available_at"]), r["record_id"]))
+
+
+def _condition_result(condition, value, evidence, venue):
+    if not value or evidence["finality"] != "final" or value["venue"] != venue:
+        return "information_missing"
+    if value["state"] != "traded":
+        return value["state"]
+    if condition["basis"] != value["basis"]:
+        return "different_basis"
+    return "met" if RELATIONS[condition["op"]](value["price"], condition["price"]) else "unmet"
+
+
+def _protection(plan, event, *, closing=False):
+    checks = event.get("checks", {})
+    reports = []
+    for holding in plan["holdings"]:
+        conditions = [rule for rule in holding["conditions"] if closing == (rule["basis"] == "close")]
+        if not conditions:
+            reports.append({"symbol": holding["symbol"], "status": "awaiting_close" if not closing else "no_close_condition"})
+            continue
+        value = checks.get(holding["symbol"])
+        states = [(rule, _condition_result(rule, value, event["evidence"], plan["session"]["venue"])) for rule in conditions]
+        first = next(((rule, state) for rule, state in states if state == "met"), None)
+        if first:
+            rule, _ = first
+            reports.append({"symbol": holding["symbol"], "status": "condition_met", "planned_response": rule["action"],
+                            "basis": rule["basis"], "reason": rule["reason"]})
+        else:
+            states_only = [state for _, state in states]
+            status = "conditions_unmet" if "unmet" in states_only else states_only[0]
+            reports.append({"symbol": holding["symbol"], "status": status})
+    return reports
+
+
+def _entry_view(plan, pre, intraday, at):
+    entry = plan.get("entry")
+    if entry is None:
+        return {"status": "no_entry_plan", "reason": plan["no_entry_reason"]}
+    code = entry["symbol"]
+    _, _, opening, _ = _session(plan["session"])
+    if at < opening:
+        return {"status": "awaiting_open", "symbol": code}
+    if at >= timestamp(entry["expires_at"]):
+        return {"status": "expired", "symbol": code}
+    candidate = next(row for row in plan["candidates"] if row["role"] == "active")
+    permission = plan["market"]["permission"]
+    events = [item["value"] for item in intraday]
+    if (permission in {"denied", "unknown"} or permission == "selective" and candidate["group"] not in plan["market"]["groups"]
+            or any(item.get("permission") in {"denied", "unknown"} for item in events)):
+        return {"status": "new_risk_blocked", "symbol": code}
+    if pre is None:
+        return {"status": "pre_open_missing", "symbol": code}
+    prior = pre["value"]
+    if plan["evidence"]["finality"] != "final" or prior["evidence"]["finality"] != "final":
+        return {"status": "information_missing", "symbol": code}
+    exceptions = [item for event in [prior, *events] for item in event["exceptions"]
+                  if item["material"] and item["scope"] in {"market", code}]
+    if exceptions:
+        return {"status": "manual_required", "symbol": code, "exceptions": exceptions}
+    if entry["manual_required"] and prior.get("confirmed_symbol") != code:
+        return {"status": "manual_required", "symbol": code}
+    first = timestamp(entry["first_check_at"])
+    if at < first:
+        return {"status": "not_due", "symbol": code}
+    eligible = [event for event in events if event["checkpoint"] in {"open_gap", "planned_entry"}
+                and timestamp(event["evidence"]["at"]) >= first and code in event.get("checks", {})]
+    if not eligible:
+        return {"status": "information_missing", "symbol": code}
+    event = eligible[-1]
+    value = event["checks"][code]
+    observation = event["evidence"]
+    if plan["mode"] == "forward" and (
+            "fresh_until" not in observation or at >= timestamp(observation["fresh_until"])):
+        return {"status": "stale", "symbol": code}
+    condition = entry["confirmation"]
+    venue = plan["session"]["venue"]
+    if condition["basis"] == "close":
+        observed = entry["confirmed_close"]
+        confirmation = _condition_result(condition, observed, observed["evidence"], venue)
+        if confirmation != "met":
+            return {"status": confirmation, "symbol": code, "phase": "previous_close"}
+        condition = {"basis": entry["entry_price_basis"], "op": "le", "price": float(entry["risk"]["cap"])}
+    state = _condition_result(condition, value, event["evidence"], venue)
+    if state == "met":
+        state = "price_cap_exceeded" if value["price"] > float(entry["risk"]["cap"]) else "condition_met"
+    elif state == "unmet" and entry["confirmation"]["basis"] == "close":
+        state = "price_cap_exceeded"
+    return {"status": state, "symbol": code}
+
+
+def day_view(root, day, *, at=None, reveal=False):
+    path = _path(root, day)
+    at = timestamp(at or now())
+    if at > timestamp(now()):
+        raise ValueError("cannot view a future decision")
+    book = read(path / "plan.json")
+    plan = book["plan"]
+    effective = timestamp(book["recorded_at"] if plan["mode"] == "forward" else plan["evidence"]["available_at"])
+    if effective > at:
+        raise ValueError("plan did not yet exist at the cutoff")
+    _, _, opening, closing = _session(plan["session"])
+    pre, intra, post = (_visible(path, stage, at, book) for stage in ("pre_open", "intraday", "post_close"))
+    if plan["mode"] == "forward":
+        pre = [row for row in pre if timestamp(row["recorded_at"]) < opening]
+    pre_open = pre[-1] if pre else None
+    closing_review = post[-1] if post else None
+    discoveries = {item["symbol"]: {**item, "record_id": event["record_id"]}
+                   for event in intra for item in event["value"].get("discoveries", [])}
+    result = {**book, "as_of": at.isoformat(), "pre_open": pre_open,
+              "pre_open_status": "recorded" if pre_open else "missed" if at >= opening else "pending",
+              "pre_open_checklist": list(PRE_OPEN), "intraday_checkpoints": list(INTRADAY),
+              "post_close_checklist": list(POST_CLOSE),
+              "entry": _entry_view(plan, pre_open, intra, at),
+              "intraday": [{"record": event, "held_protection": _protection(plan, event["value"]),
+                            "entry": _entry_view(plan, pre_open, intra[:i + 1],
+                                                 timestamp(event["recorded_at"] if plan["mode"] == "forward"
+                                                           else event["value"]["evidence"]["available_at"]))}
+                           for i, event in enumerate(intra)],
+              "post_close": closing_review,
+              "post_close_status": "recorded" if post else "missing" if at >= closing else "pending",
+              "deferred_candidates": list(discoveries.values()),
+              "close_protection": _protection(plan, closing_review["value"], closing=True) if closing_review else [],
+              "review": "outcome_blind"}
+    if reveal:
+        if not closing_review:
+            raise ValueError("record the process review before viewing outcomes")
+        result.update(review="outcomes_revealed", outcomes=_visible(path, "outcome", at, book))
+    return result
+
+
+def week(root, monday, value=None):
+    start = date.fromisoformat(session(monday))
+    if start.weekday() != 0:
+        raise ValueError("week starts on Monday")
+    path = root / "mnf" / "weeks" / monday
+    if value is None:
+        return read(path / "review.json")
+    _required(value, (*WEEKLY[:-1], "calendar_source"))
+    _, at = _source(value["evidence"])
+    trading_days = value["trading_days"]
+    if (not isinstance(trading_days, list) or not trading_days or trading_days != sorted(set(trading_days))
+            or any(not start <= date.fromisoformat(session(day)) <= start + timedelta(days=6) for day in trading_days)):
+        raise ValueError("supply this week's known exchange sessions")
+    if at.date().isoformat() < trading_days[-1]:
+        raise ValueError("weekly review must follow the declared sessions")
+    changes = value["changes"]
+    if not _texts(changes) or len(changes) > 2:
+        raise ValueError("record up to two concrete corrections, or an empty list")
+    rows, missing, codes = [], [], Counter()
+    measured = {key: [] for key in METRICS}
+    for day in trading_days:
+        try:
+            view = day_view(root, day, at=value["evidence"]["available_at"])
+        except FileNotFoundError:
+            missing.append(day)
+            continue
+        if view["post_close_status"] == "pending":
+            raise ValueError("weekly review precedes the last declared close")
+        if view["post_close"] is None:
+            missing.append(day)
+            continue
+        review = view["post_close"]
+        rows.append({"day": day, "plan_id": view["plan_id"], "review_id": review["record_id"], "mode": view["plan"]["mode"]})
+        codes.update(code for action in review["value"]["actions"] for code in action["error_codes"])
+        for key, item in review["value"]["metrics"].items():
+            if item is not None:
+                measured[key].append(item)
+    payload = {"monday": monday, "review": value, "sessions": rows, "missing_sessions": missing,
+               "errors": dict(codes), "metrics": {key: {"sum": sum(entries) if entries else None, "measured_days": len(entries)}
+                                                     for key, entries in measured.items()},
+               "next_week_proposed_prohibitions": changes, "order_authorized": False}
+    reviewed = {**payload, "review_id": digest(payload)}
+    with locked(path):
+        target = path / "review.json"
+        if target.exists() and read(target) != reviewed:
+            raise ValueError("week review is already frozen")
+        if not target.exists():
+            write(target, reviewed)
+    return reviewed

@@ -1,0 +1,37 @@
+{
+  "kind": "synthetic-mnf-lifecycle-v1",
+  "scenario_id": "S-20300103-EXAMPLE-v1",
+  "revision": 1,
+  "review_id": "V-20300103-EXAMPLE",
+  "scope": {"strategy": "fixture-close-breakout", "market": "SYNTHETIC", "venue": "DEMO", "session": "RTH", "universe": "fixture-watchlist"},
+  "decision_at": "2030-01-04T17:00:00+09:00",
+  "events": [
+    {"id": "market", "kind": "market", "event_at": "2030-01-03T08:00:00+09:00", "data": {"calendar": "open", "fresh_until": "2030-01-04T17:30:00+09:00", "index": "100", "breadth": "0.6", "turnover": "10000", "volatility": "2", "regime": "fixture-broad-strength"}},
+    {"id": "permit-1", "kind": "permit", "event_at": "2030-01-03T08:05:00+09:00", "data": {"permit_revision": 1, "grade": "A", "new_risk": "allowed", "hold_policy": "follow_frozen_plan", "decided_by": "fixture-cio", "evidence_id": "market", "expires_at": "2030-01-04T18:00:00+09:00"}},
+    {"id": "candidate-example", "kind": "candidate", "event_at": "2030-01-03T08:10:00+09:00", "data": {"asset": "EXAMPLE", "liquidity": "50", "turnover": "5000", "relative_strength": "1.2", "comparison": "demo-peers", "forced_exclusions": [], "intraday_attention": false, "disclosure": {"source": "synthetic://disclosure/demo", "published_at": "2030-01-03T07:45:00+09:00", "revision": 1, "status": "current"}}},
+    {"id": "candidate-alternate", "kind": "candidate", "event_at": "2030-01-03T08:10:00+09:00", "data": {"asset": "ALTERNATE", "liquidity": "30", "turnover": "3000", "relative_strength": "1.1", "comparison": "demo-peers", "forced_exclusions": [], "intraday_attention": false, "disclosure": {"source": "synthetic://disclosure/alternate", "published_at": "2030-01-03T07:45:00+09:00", "revision": 1, "status": "current"}}},
+    {"id": "candidate-exclude", "kind": "candidate", "event_at": "2030-01-03T08:10:00+09:00", "data": {"asset": "EXCLUDE", "liquidity": "100", "turnover": "10000", "relative_strength": "10", "comparison": "demo-peers", "forced_exclusions": ["fixture-event-risk"], "intraday_attention": true}},
+    {"id": "screen-1", "kind": "screen", "event_at": "2030-01-03T08:12:00+09:00", "data": {"decided_by": "fixture-cio", "evidence_id": "market", "expires_at": "2030-01-04T18:00:00+09:00", "liquidity_min": "20", "turnover_min": "2000", "relative_strength_min": "1.05", "comparison": "demo-peers"}},
+    {"id": "selection-1", "kind": "selection", "event_at": "2030-01-03T08:15:00+09:00", "data": {"asset": "EXAMPLE", "decided_by": "fixture-cio", "evidence_id": "candidate-example", "expires_at": "2030-01-04T18:00:00+09:00"}},
+    {"id": "plan-1", "kind": "plan", "event_at": "2030-01-03T08:30:00+09:00", "data": {
+      "decided_by": "fixture-cio", "evidence_id": "selection-1", "permit_revision": 1,
+      "asset": "EXAMPLE", "venue": "DEMO", "session": "RTH", "thesis": "Synthetic confirmed close breakout; no claim of edge",
+      "valid_from": "2030-01-03T09:00:00+09:00", "bar_end": "2030-01-03T15:30:00+09:00", "first_fill_at": "2030-01-04T09:00:00+09:00", "valid_until": "2030-01-04T10:00:00+09:00", "hold_until": "2030-01-04T15:30:00+09:00",
+      "trigger": "100", "cap": "101", "protect": "99", "target": "105", "stress_exit": "97",
+      "quantity": 1000, "tranches": [1000], "cost_per_unit": "0.25", "risk_budget": "4500", "max_position_value": "120000", "max_total_exposure": "160000", "existing_exposure": "0",
+      "exit_priority": "protection_first"
+    }},
+    {"id": "indicative-close", "kind": "close", "event_at": "2030-01-03T14:00:00+09:00", "finality": "provisional", "data": {"asset": "EXAMPLE", "price": "102"}},
+    {"id": "final-close", "kind": "close", "event_at": "2030-01-03T15:30:00+09:00", "available_at": "2030-01-03T15:31:00+09:00", "data": {"asset": "EXAMPLE", "price": "101.10"}},
+    {"id": "close-check", "kind": "entry_check", "event_at": "2030-01-03T15:31:00+09:00", "data": {}},
+    {"id": "first-price", "kind": "entry_price", "event_at": "2030-01-04T09:00:00+09:00", "data": {"asset": "EXAMPLE", "price": "101"}},
+    {"id": "entry-check", "kind": "entry_check", "event_at": "2030-01-04T09:00:00+09:00", "data": {}},
+    {"id": "fixture-position", "kind": "position", "event_at": "2030-01-04T09:01:00+09:00", "data": {"entry_check_id": "entry-check", "asset": "EXAMPLE", "quantity": 1000}},
+    {"id": "hold-maintain", "kind": "hold", "event_at": "2030-01-04T11:00:00+09:00", "data": {"asset": "EXAMPLE", "low": "100", "high": "104", "price": "103", "new_event": false}},
+    {"id": "hold-exit", "kind": "hold", "event_at": "2030-01-04T14:00:00+09:00", "data": {"asset": "EXAMPLE", "low": "98", "high": "104", "price": "98", "new_event": false}},
+    {"id": "exit-accepted", "kind": "exit_ledger", "event_at": "2030-01-04T14:01:00+09:00", "data": {"hold_id": "hold-exit", "case_id": "fixture-reduction", "sequence": 1, "state": "accepted", "quantity": 500, "filled": 0, "canceled": 0}},
+    {"id": "cancel-pending", "kind": "exit_ledger", "event_at": "2030-01-04T14:02:00+09:00", "data": {"hold_id": "hold-exit", "case_id": "fixture-reduction", "sequence": 2, "state": "cancel_pending", "quantity": 500, "filled": 300, "canceled": 0}},
+    {"id": "cancel-confirmed", "kind": "exit_ledger", "event_at": "2030-01-04T14:03:00+09:00", "data": {"hold_id": "hold-exit", "case_id": "fixture-reduction", "sequence": 3, "state": "confirmed", "quantity": 500, "filled": 300, "canceled": 200}},
+    {"id": "review-1", "kind": "review", "event_at": "2030-01-04T16:00:00+09:00", "data": {"decided_by": "fixture-cio", "evidence_id": "cancel-confirmed", "choice": "keep", "notes": {"hypothesis": "Synthetic signal was stated in advance", "judgment": "No new interpretation inferred", "execution": "Observed price is not a fill", "luck_or_incident": "Not measured"}, "metrics": {"minutes": 5, "missed_checks": 0, "false_alarms": null, "exception_interventions": 0, "plan_deviations": 0, "costs": null}}}
+  ]
+}

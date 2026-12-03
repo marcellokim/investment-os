@@ -17,3 +17,5 @@ secrets/
 reports/raw/
 *.log
 *.bak
+/docs/한국투자증권_오픈API_전체문서_*.xlsx
+*:Zone.Identifier

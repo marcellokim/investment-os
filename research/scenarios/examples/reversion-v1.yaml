@@ -1,0 +1,23 @@
+schema: 1
+id: reversion
+version: 1
+kind: rule
+hypothesis: 짧은 하락 후 상대적으로 크게 밀린 종목이 일부 되돌릴 수 있다.
+universe: {markets: [KOSPI, KOSDAQ], symbols: ["005930", "000660", "000270", "035720"]}
+decision: {session: entry, time: "08:30"}
+required_inputs: [krx, fdr, pykrx]
+invalidation: 하락 뒤 수급이 돌아오지 않거나 순수익률이 개선되지 않는다.
+expires: "2025-04-25"
+features:
+  perf: {op: return, period: 3}
+  foreign: {op: foreign_net}
+signal:
+  match: all
+  conditions:
+    - {left: perf, op: lt, right: 0}
+    - {left: foreign, op: gt, right: 0}
+  rank: perf
+  direction: ascending
+entry: {at: next_open}
+exit: {max_sessions: 3, stop_loss: 0.05, take_profit: 0.10}
+risk: {max_weight: 0.5}

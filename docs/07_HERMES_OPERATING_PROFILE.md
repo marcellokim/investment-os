@@ -1,5 +1,7 @@
 # Hermes 운영 설정 · 투자 OS 구축 전 체크리스트
 
+> 퇴역한 Hermes의 운영 기록이다. 현재 운영은 [03 인프라 정본](03_INFRASTRUCTURE_SPEC.md)과 [Codex 작업 시작점](../HANDOFF.md)을 따른다.
+
 2026-11-30 KST · 적용 지침, 미적용 제안 포함. 투자 정책과 승인 경계는 02·03이 정본이다. 적용 완료: WSL–Windows Aside 연결 및 Gateway 재부팅 전 자동 시작 준비. Telegram 도구는 그대로 유지했다. Telegram은 사용자가 별도로 연결했고 현재 연결 상태를 확인했다. Webapp·모델·브라우저 정책·Cron은 바꾸지 않았다.
 
 ## P0. 중단/복구 가능한 상시 구동

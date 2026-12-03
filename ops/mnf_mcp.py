@@ -1,0 +1,307 @@
+"""MNF projections and local research drafts for Hermes, with no broker path."""
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from fcntl import LOCK_EX, flock
+from hashlib import sha256
+from importlib import import_module
+import json
+import os
+from pathlib import Path
+import re
+from secrets import token_hex
+import stat
+import sys
+from zoneinfo import ZoneInfo
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ops.kis_lean_history import DATASET_NAME, INDEX_CSV, STOCK_CSV, SYMBOL, _open_private, _read_private, load_dataset
+from research.mnf_screen import LOOKBACK, RULE_VERSION, candidate_metrics, market_metrics
+from research.mnf_workflow import DEFAULT_FIXTURE, replay
+
+KST = ZoneInfo('Asia/Seoul')
+DRAFT_ID = re.compile(r'mnf-screen-[a-f0-9]{64}')
+MAX_DRAFT_BYTES = 16384
+
+
+def replay_summary(mode: str) -> dict:
+    if mode not in ('full', 'blind'):
+        return {'status': 'invalid_request'}
+    try:
+        result = replay(json.loads(DEFAULT_FIXTURE.read_text(encoding='utf-8')), blind=mode == 'blind')
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'status': 'unavailable', 'source': 'synthetic-no-order'}
+    out = {k: result[k] for k in ('result_id', 'scenario_id', 'revision', 'decision_at', 'order_authorized')}
+    out.update(status='ok', source='synthetic-no-order', mode=mode,
+               stages={k: {f: v[f] for f in ('status', 'event_ids')} for k, v in result['stages'].items()})
+    if mode == 'full':
+        out['reconciliation'] = result['stages']['MNF-05']['reconciliation']
+    return out
+
+
+def history_observation(root: Path, dataset_id: str) -> dict:
+    """Whole-window observation, not a point-in-time signal or strategy result."""
+    unavailable = {'status': 'unavailable', 'order_authorized': False}
+    if not DATASET_NAME.fullmatch(dataset_id):
+        return unavailable
+    try:
+        data = load_dataset(root, root / dataset_id)
+    except (OSError, ValueError, TypeError):
+        return unavailable
+
+    def window_return(name: str) -> Decimal:
+        lines = data.files[name].splitlines()
+        first, last = (Decimal(lines[i].split(b',')[4].decode('ascii')) for i in (0, -1))
+        return (last / first - 1) * 100
+
+    stock, index = window_return(STOCK_CSV), window_return(INDEX_CSV)
+    return {'status': 'observation_only', 'source': data.source, 'dataset_id': dataset_id,
+            'symbol': SYMBOL, 'benchmark': 'KOSPI', 'first': data.days[0], 'last': data.days[-1],
+            'bars': len(data.days), 'retrieved_at_utc': data.fetched_at_utc,
+            'stock_return_pct': f'{stock:.4f}', 'benchmark_return_pct': f'{index:.4f}',
+            'difference_pp': f'{stock - index:.4f}', 'market_gate': 'manual_required',
+            'missing_for_mnf_gate': ['market breadth', 'market turnover', 'volatility rule', 'CIO decision'],
+            'order_authorized': False, 'scope': 'historical observation only; not a trade or a signal'}
+
+
+def _json_bytes(payload: dict) -> bytes:
+    return (json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+
+
+def _draft_id(payload: dict) -> str:
+    return 'mnf-screen-' + sha256(_json_bytes(payload)).hexdigest()
+
+
+def read_mnf_screen_draft(root: Path, draft_id: str) -> dict:
+    if not isinstance(draft_id, str) or not DRAFT_ID.fullmatch(draft_id):
+        return {'status': 'invalid_request', 'order_authorized': False}
+    try:
+        if not root.is_absolute() or root.parent.resolve() != root.parent:
+            raise ValueError
+        directory = _open_private(root, stat.S_ISDIR, 0o700)
+        try:
+            raw = _read_private(directory, draft_id + '.json', MAX_DRAFT_BYTES)
+        finally:
+            os.close(directory)
+        draft = json.loads(raw)
+        if (not isinstance(draft, dict) or draft.pop('draft_id', None) != draft_id
+                or draft.get('status') != 'draft_saved' or draft.get('order_authorized') is not False
+                or draft.get('review_status') != 'unreviewed' or _draft_id(draft) != draft_id):
+            raise ValueError
+        draft['draft_id'] = draft_id
+        if _json_bytes(draft) != raw:
+            raise ValueError
+        return draft
+    except (OSError, ValueError, TypeError, RecursionError):
+        return {'status': 'unavailable', 'order_authorized': False}
+
+
+def _publish_draft(root: Path, draft: dict) -> None:
+    # A fixed owner-private directory. Never replace existing draft evidence.
+    if not root.is_absolute() or root.parent.resolve() != root.parent:
+        raise ValueError('invalid draft directory')
+    root.mkdir(mode=0o700, exist_ok=True)
+    directory = _open_private(root, stat.S_ISDIR, 0o700)
+    try:
+        flock(directory, LOCK_EX)
+        name = f"{draft['draft_id']}.json"
+        content = _json_bytes(draft)
+        if len(content) > MAX_DRAFT_BYTES:
+            raise ValueError('oversize draft')
+        try:
+            saved = _read_private(directory, name, len(content))
+        except FileNotFoundError:
+            stage = '.draft-' + token_hex(16)
+            fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                # Every draft publisher holds this directory lock from existence check
+                # through rename. Rename publishes and removes the stage in one step.
+                os.rename(stage, name, src_dir_fd=directory, dst_dir_fd=directory)
+            except BaseException:
+                try:
+                    os.unlink(stage, dir_fd=directory)
+                except FileNotFoundError:
+                    pass
+                raise
+            os.fsync(directory)
+            saved = _read_private(directory, name, len(content))
+        if saved != content:
+            raise ValueError('draft readback mismatch')
+    finally:
+        os.close(directory)
+
+
+def draft_mnf_screen(root: Path, output: Path, dataset_ids: list[str], through_date: str) -> dict:
+    """Screen a bounded list of historical KIS snapshots and persist an unapproved draft."""
+    def fail(status: str) -> dict:
+        return {'status': status, 'order_authorized': False}
+
+    if (not isinstance(dataset_ids, list) or not 1 <= len(dataset_ids) <= 8
+            or any(not isinstance(i, str) or not DATASET_NAME.fullmatch(i) for i in dataset_ids)
+            or len(set(dataset_ids)) != len(dataset_ids)):
+        return fail('invalid_request')
+    try:
+        through = date.fromisoformat(through_date)
+        if through.isoformat() != through_date:
+            raise ValueError
+    except (TypeError, ValueError):
+        return fail('invalid_request')
+    try:
+        inputs = [(i, load_dataset(root, root / i, fixed_symbol=False)) for i in sorted(dataset_ids)]
+        if len({d.symbol for _, d in inputs}) != len(inputs):
+            return fail('duplicate_symbol')
+        first = inputs[0][1]
+        index = first.files[INDEX_CSV]
+        if any(d.files[INDEX_CSV] != index for _, d in inputs):
+            return fail('benchmark_conflict')
+        through_key = through.strftime('%Y%m%d')
+        if through_key not in first.days:
+            return fail('session_unavailable')
+        end = first.days.index(through_key)
+        if end < LOOKBACK:
+            return fail('insufficient_history')
+        candidates = []
+        for i, data in sorted(inputs, key=lambda item: item[1].symbol):
+            candidates.append({'symbol': data.symbol, 'dataset_id': i, 'dataset_sha256': data.fingerprint(),
+                               'retrieved_at_utc': data.fetched_at_utc,
+                               **candidate_metrics(data.files[f'{data.symbol}.csv'], index, end)})
+        draft = {'status': 'draft_saved', 'review_status': 'unreviewed', 'order_authorized': False,
+                 'rule_version': RULE_VERSION, 'rule_ids': ['MNF-F01', 'MNF-F02', 'MNF-F03'],
+                 'through_date': through_date, 'lookback_observations': LOOKBACK,
+                 'window_start': date.fromisoformat(first.days[end - LOOKBACK]).isoformat(),
+                 'calendar_coverage': 'unverified_shared_gaps_possible',
+                 'source': first.source, 'benchmark': 'KOSPI', 'stock_price_type': 'adjusted',
+                 'market_gate': 'incomplete', 'market': market_metrics(index, end),
+                 'needs_review': ['market_breadth_and_turnover', 'sector_context', 'event_and_hypothesis',
+                                  'liquidity_and_risk_budget', 'exchange_calendar_coverage'],
+                 'candidates': candidates,
+                 'scope': 'Retrospective sample using later-retrieved adjusted bars; '
+                          'not point-in-time evidence, a trade signal or a performance test.'}
+        draft['draft_id'] = _draft_id(draft)
+        _publish_draft(output, draft)
+        return draft
+    except (OSError, ValueError, TypeError):
+        return fail('unavailable')
+
+
+def scenario_seed(root: Path, draft_id: str, symbol: str) -> dict:
+    """Link a specific eligible research candidate to its exact screen evidence."""
+    if not isinstance(symbol, str) or not re.fullmatch(r'[0-9]{6}', symbol):
+        return {'status': 'invalid_request', 'order_authorized': False}
+    draft = read_mnf_screen_draft(root, draft_id)
+    if draft['status'] != 'draft_saved':
+        return {'status': draft['status'], 'order_authorized': False}
+    candidate = next((row for row in draft['candidates'] if row['symbol'] == symbol), None)
+    if candidate is None or candidate['disposition'] != 'scenario_draft_candidate':
+        return {'status': 'candidate_not_eligible', 'order_authorized': False}
+    return {
+        'status': 'scenario_seed', 'review_status': 'unreviewed', 'order_authorized': False,
+        'screen_draft_id': draft_id, 'through_date': draft['through_date'],
+        'rule_version': draft['rule_version'], 'market_gate': draft['market_gate'],
+        'scope': draft['scope'], 'market': draft['market'], 'candidate': candidate,
+        'needs_review': draft['needs_review'],
+        'plan': dict.fromkeys(('hypothesis', 'invalidation', 'entry_ceiling', 'risk_budget', 'expires_at')),
+    }
+
+
+def report_slot(kind: str, at: str, calendar: dict | None, delivered_id: str = '') -> dict:
+    """Pure schedule policy; calendar is an explicitly supplied fixture, not inferred."""
+    if kind not in ('pre_open', 'post_close', 'weekly'):
+        return {'status': 'invalid_request'}
+    try:
+        now = datetime.fromisoformat(at)
+        if now.utcoffset() is None:
+            raise ValueError
+        now = now.astimezone(KST)
+    except (ValueError, TypeError):
+        return {'status': 'invalid_request'}
+    day = now.date()
+    if kind == 'weekly':
+        sunday = day + timedelta(days=6 - day.weekday())
+        if now < datetime.combine(sunday, time(18), KST):
+            return {'status': 'not_due'}
+    else:
+        if not calendar or calendar.get('date') != day.isoformat():
+            return {'status': 'information_missing'}
+        if calendar.get('status') == 'closed':
+            return {'status': 'closed'}
+        try:
+            if calendar.get('status') != 'open':
+                raise ValueError
+            opening, closing = (datetime.combine(day, time.fromisoformat(calendar[k]), KST)
+                                for k in ('open_at', 'close_at'))
+            if opening >= closing:
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            return {'status': 'information_missing'}
+        if kind == 'pre_open' and now >= opening:
+            return {'status': 'missed'}
+        due = opening - timedelta(minutes=20) if kind == 'pre_open' else closing + timedelta(minutes=10)
+        if now < due:
+            return {'status': 'not_due'}
+    key = f'mnf-calendar-fixture:v1:KRX:{kind}:{day.isoformat()}'
+    return {'status': 'unchanged' if key == delivered_id else 'due', 'report_id': key,
+            'trading_date': day.isoformat(), 'scope': 'schedule policy fixture; not an exchange calendar'}
+
+
+def followup(previous: str, current: str) -> str:
+    states = {'running', 'completed', 'failed', 'unavailable'}
+    if previous not in states or current not in states:
+        return 'invalid_request'
+    if previous in ('completed', 'failed'):
+        return 'stop'
+    if current in ('completed', 'failed'):
+        return 'notify_and_stop'
+    return 'silent'
+
+
+def monitor_health() -> dict:
+    return {'state': 'blocked', 'scope': 'KRX public KIS WebSocket', 'stream_active': False,
+            'reason': 'verified secure live transport not configured', 'last_event_at': None}
+
+
+def main() -> None:
+    mcp = import_module('mcp.server.fastmcp').FastMCP('mnf-observation')
+    root = Path.home() / '.local/share/investment-os/kis-history'
+    drafts = root.parent / 'mnf-screen-drafts'
+
+    @mcp.tool()
+    def get_mnf_replay(mode: str = 'full') -> dict:
+        """Read the built-in synthetic no-order MNF lifecycle, full or outcome-blind."""
+        return replay_summary(mode)
+
+    @mcp.tool()
+    def observe_mnf_history(dataset_id: str) -> dict:
+        """Compare stored Samsung/KOSPI research bars. Not a trading signal or approval."""
+        return history_observation(root, dataset_id)
+
+    @mcp.tool()
+    def create_mnf_screen_draft(dataset_ids: list[str], through_date: str) -> dict:
+        """Screen 1–8 saved KIS history snapshots through YYYY-MM-DD and save an unreviewed local draft."""
+        return draft_mnf_screen(root, drafts, dataset_ids, through_date)
+
+    @mcp.tool()
+    def get_mnf_screen_draft(draft_id: str) -> dict:
+        """Read a previously saved research screen draft by its full ID; no approval or writes."""
+        return read_mnf_screen_draft(drafts, draft_id)
+
+    @mcp.tool()
+    def get_mnf_scenario_seed(draft_id: str, symbol: str) -> dict:
+        """Read the scenario evidence for a selected candidate in a saved screen draft."""
+        return scenario_seed(drafts, draft_id, symbol)
+
+    @mcp.tool()
+    def get_monitor_health() -> dict:
+        """Read the live KIS WebSocket capability state; does not connect or issue keys."""
+        return monitor_health()
+
+    mcp.run(transport='stdio')
+
+
+if __name__ == '__main__':
+    main()

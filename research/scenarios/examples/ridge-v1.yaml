@@ -1,0 +1,29 @@
+schema: 1
+id: ridge
+version: 1
+kind: qlib
+hypothesis: 기간 수익률·상대강도·수급의 조합이 5일 수익률 순위를 개선할 수 있다.
+universe: {markets: [KOSPI, KOSDAQ], symbols: ["005930", "000660", "000270", "035720"]}
+decision: {session: entry, time: "08:30"}
+required_inputs: [krx, fdr, pykrx]
+invalidation: 기존 추세 규칙 대비 Rank IC와 비용 차감 수익률을 모두 개선하고 MDD를 유지해야 한다.
+expires: "2025-04-25"
+features:
+  momentum: {op: return, period: 3}
+  relative: {op: relative_strength, period: 5}
+  foreign: {op: foreign_net}
+  institution: {op: institution_net}
+signal:
+  match: all
+  conditions:
+    - {left: score, op: gt, right: 0}
+  rank: score
+  direction: descending
+entry: {at: next_open}
+exit: {max_sessions: 5, stop_loss: 0.05, take_profit: 0.10}
+risk: {max_weight: 0.5}
+model:
+  train: ["2025-01-02", "2025-02-14"]
+  valid: ["2025-02-17", "2025-03-07"]
+  label_sessions: 5
+  ridge_alpha: 1

@@ -1,0 +1,33 @@
+{
+  "id": "SYN-SWING-V1",
+  "kind": "synthetic",
+  "plan": {
+    "asset": "EXAMPLE", "venue": "DEMO", "session": "RTH",
+    "trigger": "100", "cap": "101", "market_permission": "allowed",
+    "valid_from": "2030-01-03T09:00:00+09:00",
+    "bar_end": "2030-01-03T15:30:00+09:00",
+    "first_fill_at": "2030-01-04T09:00:00+09:00",
+    "valid_until": "2030-01-04T10:00:00+09:00"
+  },
+  "close": {
+    "asset": "EXAMPLE", "venue": "DEMO", "session": "RTH", "price": "101.10", "final": true,
+    "observed_at": "2030-01-03T15:30:00+09:00", "available_at": "2030-01-03T15:31:00+09:00"
+  },
+  "observations": [
+    {"id": "intraday-only", "check_at": "2030-01-03T14:01:00+09:00", "bar": {"observed_at": "2030-01-03T14:00:00+09:00", "available_at": "2030-01-03T14:00:01+09:00", "final": false}, "expected": "awaiting_final_close"},
+    {"id": "close-failure", "check_at": "2030-01-03T15:31:00+09:00", "bar": {"price": "99.75"}, "expected": "not_confirmed"},
+    {"id": "confirmed-awaiting-price", "check_at": "2030-01-03T15:31:00+09:00", "expected": "confirmed_no_fill"},
+    {"id": "next-session-cap-ok", "check_at": "2030-01-04T09:00:00+09:00", "fill": {"asset": "EXAMPLE", "venue": "DEMO", "session": "RTH", "at": "2030-01-04T09:00:00+09:00", "available_at": "2030-01-04T09:00:00+09:00", "price": "101"}, "expected": "eligible_fixture_price"},
+    {"id": "gap-over-cap", "check_at": "2030-01-04T09:00:00+09:00", "fill": {"asset": "EXAMPLE", "venue": "DEMO", "session": "RTH", "at": "2030-01-04T09:00:00+09:00", "available_at": "2030-01-04T09:00:00+09:00", "price": "104"}, "expected": "price_above_cap"},
+    {"id": "later-under-cap-not-substituted", "check_at": "2030-01-04T09:01:00+09:00", "fill": {"asset": "EXAMPLE", "venue": "DEMO", "session": "RTH", "at": "2030-01-04T09:01:00+09:00", "available_at": "2030-01-04T09:01:00+09:00", "price": "100"}, "expected": "ineligible_fill_observation"},
+    {"id": "first-price-not-published", "check_at": "2030-01-04T09:00:00+09:00", "fill": {"asset": "EXAMPLE", "venue": "DEMO", "session": "RTH", "at": "2030-01-04T09:00:00+09:00", "available_at": "2030-01-04T09:01:00+09:00", "price": "101"}, "expected": "fill_not_published"},
+    {"id": "wrong-venue", "check_at": "2030-01-03T15:31:00+09:00", "bar": {"venue": "OTHER"}, "expected": "information_missing"},
+    {"id": "final-not-published", "check_at": "2030-01-03T15:30:00+09:00", "expected": "information_missing"},
+    {"id": "expired", "check_at": "2030-01-04T10:00:00+09:00", "expected": "expired"},
+    {"id": "halt-no-new-risk", "check_at": "2030-01-04T09:00:00+09:00", "halted": true, "expected": "new_risk_blocked"}
+  ],
+  "reconciliation": [
+    {"id": "partial-cancel-pending", "initial": 1000, "quantity": 500, "filled": 300, "canceled": 0, "expected": {"held": 700, "active": 200, "filled": 300, "canceled": 0, "fully_filled": false}},
+    {"id": "partial-cancel-confirmed", "initial": 1000, "quantity": 500, "filled": 300, "canceled": 200, "expected": {"held": 700, "active": 0, "filled": 300, "canceled": 200, "fully_filled": false}}
+  ]
+}

@@ -1,0 +1,31 @@
+[Unit]
+Description=Investment OS KIS market-data reader
+Requires=kis-investment-market.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3.12 -I -B /usr/local/lib/kis-investment-market/kis_market_service.py serve
+Environment=KIS_OPERATOR_UID=@OPERATOR_UID@
+LoadCredentialEncrypted=kis-market.json:/etc/kis-investment-market/market.cred
+DynamicUser=yes
+StateDirectory=kis-investment-market
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=96M
+TasksMax=8

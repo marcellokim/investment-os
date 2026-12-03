@@ -2,18 +2,22 @@
 
 2026-11-30 최초 검토, 2026-12-01 KIS 문서 MCP 연결 확인. 아래 표는 공개 문서/코드 검토와 실제 API 연결을 구분한다.
 
+## 최신 KIS 설치·연결 상태
+
+[09 KIS 로컬 설치와 연결 상태](09_KIS_LOCAL_SETUP.md)가 2026-12-01 후속 설치와 검증의 기록이다. 아래 무인증 테스트는 당시 결과이며, 최신 기록에는 Trading MCP 별도 설치·discovery 확인, KIS AI Extensions 격리 설치, Hermes 연구 스킬, 사용자 전용 시세 확인 CLI가 추가되었다. 계좌·주문 활성화는 하지 않았다.
+
 ## 검증 완료 · KIS Code Assistant MCP (문서 검색만)
 
 - 한국투자증권 [공식 Code Assistant MCP](https://github.com/koreainvestment/open-trading-api/tree/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/MCP/KIS%20Code%20Assistant%20MCP)의 npm 패키지 `@koreainvestment/kis-code-assistant-mcp@0.1.1`을 공식 레지스트리 SHA-512로 검증했다. 사용자 로컬 `~/.local/share/investment-os/kis-code-assistant-0.1.1`에 설치했다. 기존 Hermes의 uv와 Ubuntu Python 3.12를 사용해 배포된 `uv.lock`을 `uv sync --frozen --no-install-project --no-default-groups --python /usr/bin/python3.12`로 적용했다. Hermes 공용 Python 환경은 변경하지 않았다. 최초 wheel-only 설치에서 wheel 없는 배포물 `pyperclip`이 막혀 lock의 소스 배포본으로 설치했다.
 - Hermes Native stdio MCP `kis-code`를 등록했다. 서버 도구 9개 중 `search_etfetn_api`, `search_domestic_stock_api`, `search_overseas_stock_api`, `search_auth_api`만 노출; 소스 다운로드 도구·resources·prompts·sampling은 제외했다. 네 도구 모두 공개 카탈로그 검색이며 계좌/시세 서버를 호출하거나 주문을 실행하지 않는다. 상시 네트워크 서비스나 별도 포트가 없다.
 - 네 도구를 직접 호출해 ETF/ETN 현재가, 국내 기간별 시세, 해외 일봉, 토큰 발급의 **문서 메타데이터** 반환 확인. `hermes mcp test kis-code` 연결 검증에 더해 허용 목록을 읽어 확인했다. 현재 세션은 `/reload-mcp` 또는 새 세션에서 도구를 갱신한다. 운영 Gateway를 재시작하지 않았다.
-- 공식 실전/모의 REST 호스트 TLS 연결 확인, 두 호스트의 무인증 시세 요청은 HTTP 500으로 시세를 반환하지 않았다. 공식 실전 WebSocket은 무인증 HTTP 101 핸드셰이크만 확인(구독 안 함). 모의 WebSocket `31000`은 TCP 접속만 확인, 무인증 WebSocket 핸드셰이크는 유효 HTTP 응답을 받지 못했다. 이 결과는 인증·구독·시세 권한 검증이 아니다. 운영 환경에서 KIS 이름의 키 변수나 공식 샘플의 설정 파일은 확인되지 않았다. 계좌·실계좌 키·주문 권한은 별도 승인 사항이다. 거래 MCP·Backtester·샘플 실행은 하지 않았다. 기존 AlgoLab 검토 재사용. 이관 때는 동일 버전/lock을 새 호스트에서 다시 설치하고 절대 경로를 갱신한다.
+- 공식 실전/모의 REST 호스트 TLS 연결 확인, 두 호스트의 무인증 시세 요청은 HTTP 500으로 시세를 반환하지 않았다. 공식 실전 WebSocket은 무인증 HTTP 101 핸드셰이크만 확인(구독 안 함). 모의 WebSocket `31000`은 TCP 접속만 확인, 무인증 WebSocket 핸드셰이크는 유효 HTTP 응답을 받지 못했다. 이 결과는 인증·구독·시세 권한 검증이 아니다. 운영 환경에서 KIS 이름의 키 변수나 공식 샘플의 설정 파일은 확인되지 않았다. 계좌·실계좌 키·주문 권한은 별도 승인 사항이다. 거래 MCP·Backtester·샘플 실행은 하지 않았다. [AlgoLab 공개 사례 50건과 실제 연동 설계 대조](../research/algolab-case-review.md) 참조. 이관 때는 동일 버전/lock을 새 호스트에서 다시 설치하고 절대 경로를 갱신한다.
 
-## TradingView MCP · 등록 완료 / 사용자 인증 대기
+## TradingView MCP · 도입 보류 / 비활성 유지
 
 - [공식 MCP 문서](https://www.tradingview.com/mcp/docs)의 `https://mcp.tradingview.com/mcp`를 `tradingview`로 등록하되 로그인 전에는 비활성. 무인증 `initialize`의 HTTP 401, 보호 리소스 문서와 `www.tradingview.com`의 OAuth 메타데이터를 대조했다. OAuth는 S256 PKCE의 브라우저 로그인(authorization code); 기기 코드 방식은 메타데이터에 없다.
 - 허용 예정 도구는 `search_symbols`, `get_ohlcv`, `get_symbol_data`, `get_symbol_data_batch`, `get_technicals_rating` 다섯 개, 사람 요청에 의한 화면 검토만. 감시목록/알림/스크립트 변경, 자동 판단·주문·Runner 데이터 경로는 제외. Resources·prompts·sampling은 끔. 인증 후 실제 도구 이름과 권한을 다시 대조한다.
-- 본인 PC의 WSL에서 `hermes mcp login tradingview`를 실행하고 공식 브라우저에서 승인. 새 구독을 요구하면 결제 없이 중단. 로그인 성공 후 `hermes mcp test tradingview`로 실제 발견을 확인하고 그때 `hermes config set mcp_servers.tradingview.enabled true`와 `/reload-mcp`를 적용한다. 인증정보·OAuth 코드·콜백 URL을 채팅에 보내지 않는다. 이번에는 가입·인증·유료 서비스·실제 데이터 호출을 하지 않았다.
+- 2026-12-01 사용자 결정: KIS를 먼저 활용하고 TradingView 도입은 뒤로 미룬다. 설정은 비활성으로 보존하고 별도 재개 요청 전에는 가입·OAuth·구독·데이터 조회를 하지 않는다.
 
 | 후보 | 공식·원본 근거와 로컬 판정 |
 | --- | --- |

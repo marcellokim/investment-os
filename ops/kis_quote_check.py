@@ -1,0 +1,331 @@
+"""Owner-run KIS read-only checks for a public quote or bounded daily history."""
+import argparse
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from getpass import GetPassWarning, getpass
+from http.client import HTTPException, HTTPSConnection
+import json
+from pathlib import Path
+import re
+import resource
+import ssl
+import sys
+import tempfile
+from urllib.parse import urlencode
+import warnings
+from zoneinfo import ZoneInfo
+
+HOST = 'openapi.koreainvestment.com'
+PORT = 9443
+TOKEN_PATH = '/oauth2/tokenP'
+QUOTE_PATH = '/uapi/domestic-stock/v1/quotations/inquire-price'
+TR_ID = 'FHKST01010100'
+DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice'
+INDEX_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice'
+INDEX_SNAPSHOT_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-price'
+INDEX_DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price'
+HOLIDAY_PATH = '/uapi/domestic-stock/v1/quotations/chk-holiday'
+HISTORY_START, HISTORY_END = date(2025, 1, 2), date(2025, 3, 31)
+KOSPI = '0001'
+PRICE = re.compile(r'[0-9]{1,13}(?:\.[0-9]{1,6})?')
+MAX_BODY = 128 * 1024
+SYMBOL = re.compile(r'[0-9]{6}')
+INDEX_CODE = re.compile(r'[0-9]{4}')
+SEOUL = ZoneInfo('Asia/Seoul')
+HEADER_VALUE = re.compile(r'[\x21-\x7e]{1,8192}')
+
+
+class ProbeError(Exception):
+    """A bounded diagnostic; do not print server bodies or client exceptions."""
+
+
+def _request_json(stage, method, path, *, headers, body=None):
+    # Direct TLS with the distribution trust store. No proxy, redirects, or TLS key log.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        context.load_verify_locations(cafile='/etc/ssl/certs/ca-certificates.crt')
+        connection = HTTPSConnection(HOST, PORT, context=context, timeout=12)
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            reply = connection.getresponse()
+            if reply.status != 200:
+                raise ProbeError(f'{stage}: HTTP {reply.status}')
+            data = reply.read(MAX_BODY + 1)
+        finally:
+            connection.close()
+    except (OSError, HTTPException):
+        raise ProbeError(f'{stage}: transport or TLS failure') from None
+    if len(data) > MAX_BODY:
+        raise ProbeError(f'{stage}: response too large')
+    try:
+        decoded = json.loads(data)
+    except (ValueError, RecursionError):
+        raise ProbeError(f'{stage}: invalid JSON') from None
+    if not isinstance(decoded, dict):
+        raise ProbeError(f'{stage}: unexpected response shape')
+    return decoded
+
+
+def _issue_token(app_key, app_secret):
+    if not all(HEADER_VALUE.fullmatch(value) for value in (app_key, app_secret)):
+        raise ProbeError('missing or invalid credentials; nothing sent')
+    common = {'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json'}
+    token_response = _request_json('token', 'POST', TOKEN_PATH, headers=common, body=json.dumps({
+        'grant_type': 'client_credentials', 'appkey': app_key, 'appsecret': app_secret,
+    }).encode())
+    token = token_response.get('access_token')
+    if not isinstance(token, str) or not HEADER_VALUE.fullmatch(token):
+        raise ProbeError('token: no valid access token returned')
+    return token, token_response.get('expires_in'), token_response.get('access_token_token_expired')
+
+
+def _auth_headers(app_key, app_secret, token):
+    return {'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json',
+            'authorization': f'Bearer {token}',
+            'appkey': app_key, 'appsecret': app_secret, 'custtype': 'P'}
+
+
+def _market_headers(app_key, app_secret):
+    token, _, _ = _issue_token(app_key, app_secret)
+    return _auth_headers(app_key, app_secret, token)
+
+
+def read_quote(symbol, app_key, app_secret):
+    if not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    return _quote_with_headers(symbol, _market_headers(app_key, app_secret))
+
+
+def _quote_with_headers(symbol, headers):
+    path = QUOTE_PATH + '?' + urlencode({'FID_COND_MRKT_DIV_CODE': 'J', 'FID_INPUT_ISCD': symbol})
+    quote = _request_json('quote', 'GET', path, headers={**headers, 'tr_id': TR_ID})
+    if quote.get('rt_cd') != '0':
+        raise ProbeError('quote: KIS rejected')
+    output = quote.get('output')
+    if not isinstance(output, dict) or output.get('stck_shrn_iscd') != symbol:
+        raise ProbeError('quote: symbol mismatch')
+    price = output.get('stck_prpr')
+    if not isinstance(price, str) or not re.fullmatch(r'[0-9]{1,13}', price) or int(price) <= 0:
+        raise ProbeError('quote: no valid KRW price returned')
+    return {'status': 'ok', 'environment': 'live', 'requested_symbol': symbol, 'reported_symbol': symbol,
+            'market': 'KRX', 'price_krw': int(price), 'fetched_at_utc': datetime.now(UTC).isoformat()}
+
+
+def session_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
+        raise ProbeError('expected an ISO date')
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ProbeError('invalid session date') from None
+
+
+def recent_window(through, today=None):
+    end = session_date(through)
+    today = today or datetime.now(SEOUL).date()
+    if not today - timedelta(days=14) <= end < today or end.weekday() >= 5:
+        raise ProbeError('choose a past weekday within 14 days; current session excluded')
+    return end - timedelta(days=83), end
+
+
+def _index_snapshot(code, headers):
+    query = urlencode({'FID_COND_MRKT_DIV_CODE': 'U', 'FID_INPUT_ISCD': code})
+    reply = _request_json('index snapshot', 'GET', INDEX_SNAPSHOT_PATH + '?' + query,
+                          headers={**headers, 'tr_id': 'FHPUP02100000'})
+    row = reply.get('output')
+    if reply.get('rt_cd') != '0' or not isinstance(row, dict):
+        raise ProbeError('index snapshot: KIS rejected or response missing')
+    fields = {'advancing': 'ascn_issu_cnt', 'declining': 'down_issu_cnt',
+              'unchanged': 'stnr_issu_cnt', 'turnover_provider_units': 'acml_tr_pbmn'}
+    counts = {k: row.get(v) for k, v in fields.items()}
+    level, change = row.get('bstp_nmix_prpr'), row.get('bstp_nmix_prdy_ctrt')
+    if (any(not isinstance(v, str) or not re.fullmatch(r'[0-9]{1,16}', v) for v in counts.values())
+            or not isinstance(level, str) or not PRICE.fullmatch(level) or Decimal(level) <= 0
+            or not isinstance(change, str) or not re.fullmatch(r'[+-]?[0-9]{1,6}(?:\.[0-9]{1,6})?', change)):
+        raise ProbeError('index snapshot: invalid or missing market fields')
+    counts = {k: int(v) for k, v in counts.items()}
+    if not (counts['advancing'] + counts['declining'] + counts['unchanged']):
+        raise ProbeError('index snapshot: market breadth unavailable')
+    return {'status': 'ok', 'source': 'KIS live REST', 'requested_index_code': code,
+            'index_level': level, 'change_pct': change, **counts,
+            'finality': 'unverified_snapshot', 'fetched_at_utc': datetime.now(UTC).isoformat()}
+
+
+def _index_daily(code, through, headers):
+    query = urlencode({'FID_COND_MRKT_DIV_CODE': 'U', 'FID_INPUT_ISCD': code,
+                       'FID_PERIOD_DIV_CODE': 'D', 'FID_INPUT_DATE_1': through.strftime('%Y%m%d')})
+    reply = _request_json('index daily context', 'GET', INDEX_DAILY_PATH + '?' + query,
+                          headers={**headers, 'tr_id': 'FHPUP02120000'})
+    rows = reply.get('output2')
+    if reply.get('rt_cd') != '0' or not isinstance(rows, list):
+        raise ProbeError('index daily context: KIS rejected or response missing')
+    bars = {}
+    # output1 is a current summary with no matching session date for its breadth counts.
+    for row in rows:
+        try:
+            day = row['stck_bsop_date']
+            if not isinstance(day, str) or not re.fullmatch(r'[0-9]{8}', day):
+                raise ValueError
+            parsed = date.fromisoformat(day)
+            if parsed > through:
+                continue
+            close, turnover = row['bstp_nmix_prpr'], row['acml_tr_pbmn']
+            if (day in bars or not PRICE.fullmatch(close) or Decimal(close) <= 0
+                    or not re.fullmatch(r'[0-9]{1,16}', turnover)):
+                raise ValueError
+            bars[day] = {'date': parsed.isoformat(), 'index_close': close,
+                         'turnover_provider_units': int(turnover)}
+        except (KeyError, ValueError, TypeError):
+            raise ProbeError('index daily context: invalid or duplicate daily row') from None
+    if through.strftime('%Y%m%d') not in bars:
+        raise ProbeError('requested trading session unavailable')
+    return {'status': 'ok', 'source': 'KIS live REST', 'requested_index_code': code,
+            'through_date': through.isoformat(), 'bars': [bars[day] for day in sorted(bars)[-5:]],
+            'breadth': 'not_reported_in_dated_rows', 'fetched_at_utc': datetime.now(UTC).isoformat()}
+
+
+def _calendar_day(day, headers):
+    day_key = day.strftime('%Y%m%d')
+    query = urlencode({'BASS_DT': day_key, 'CTX_AREA_NK': '', 'CTX_AREA_FK': ''})
+    reply = _request_json('calendar day', 'GET', HOLIDAY_PATH + '?' + query,
+                          headers={**headers, 'tr_id': 'CTCA0903R'})
+    rows = reply.get('output')
+    if reply.get('rt_cd') != '0' or not isinstance(rows, list):
+        raise ProbeError('calendar day: KIS rejected or response missing')
+    records = [row for row in rows if isinstance(row, dict) and row.get('bass_dt') == day_key]
+    fields = {'business_day': 'bzdy_yn', 'trading_day': 'tr_day_yn', 'market_open_day': 'opnd_yn'}
+    if len(records) != 1 or any(records[0].get(k) not in ('Y', 'N') for k in fields.values()):
+        raise ProbeError('calendar day: exact day or flags unavailable')
+    return {'status': 'ok', 'source': 'KIS live REST', 'date': day.isoformat(),
+            **{name: records[0][key] == 'Y' for name, key in fields.items()},
+            'fetched_at_utc': datetime.now(UTC).isoformat()}
+
+
+def _daily_series(headers, symbol, *, index, start=HISTORY_START, end=HISTORY_END):
+    stage, endpoint, tr_id, market = (
+        ('index daily', INDEX_PATH, 'FHKUP03500100', 'U') if index
+        else ('stock daily', DAILY_PATH, 'FHKST03010100', 'J')
+    )
+    params = {'FID_COND_MRKT_DIV_CODE': market, 'FID_INPUT_ISCD': symbol,
+              'FID_INPUT_DATE_1': start.strftime('%Y%m%d'),
+              'FID_INPUT_DATE_2': end.strftime('%Y%m%d'), 'FID_PERIOD_DIV_CODE': 'D'}
+    if not index:
+        params['FID_ORG_ADJ_PRC'] = '0'
+    identity = 'bstp_cls_code' if index else 'stck_shrn_iscd'
+    fields = (('bstp_nmix_oprc', 'bstp_nmix_hgpr', 'bstp_nmix_lwpr', 'bstp_nmix_prpr') if index
+              else ('stck_oprc', 'stck_hgpr', 'stck_lwpr', 'stck_clpr'))
+    data = {}
+    cursor = end
+    for _ in range(2 if index else 1):
+        params['FID_INPUT_DATE_2'] = cursor.strftime('%Y%m%d')
+        reply = _request_json(stage, 'GET', endpoint + '?' + urlencode(params), headers={**headers, 'tr_id': tr_id})
+        if reply.get('rt_cd') != '0':
+            raise ProbeError(f'{stage}: KIS rejected')
+        info = reply.get('output1')
+        if not isinstance(info, dict) or info.get(identity) != symbol:
+            raise ProbeError(f'{stage}: response identity mismatch')
+        output = reply.get('output2')
+        if not isinstance(output, list) or not 1 <= len(output) <= 100:
+            raise ProbeError(f'{stage}: incomplete or invalid daily response')
+        oldest = _merge_daily_page(output, fields, cursor, data, stage, start=start)
+        if oldest <= start + timedelta(days=7):
+            break
+        cursor = oldest - timedelta(days=1)
+    days = sorted(data)
+    if (len(days) < 40 or days[0] > (start + timedelta(days=7)).strftime('%Y%m%d') or
+            days[-1] < (end - timedelta(days=7)).strftime('%Y%m%d')):
+        raise ProbeError(f'{stage}: coverage incomplete')
+    return days, data
+
+
+def _merge_daily_page(output, fields, cursor, data, stage, *, start=HISTORY_START):
+    oldest = cursor
+    for row in output:
+        try:
+            day = row['stck_bsop_date']
+            if not re.fullmatch(r'[0-9]{8}', day):
+                raise ValueError
+            dt = datetime.strptime(day, '%Y%m%d').date()
+            values = [row[f] for f in (*fields, 'acml_vol')]
+            if not all(PRICE.fullmatch(s) for s in values[:4]) or not re.fullmatch(r'[0-9]{1,16}', values[4]):
+                raise ValueError
+            o, h, low, c = map(Decimal, values[:4])
+            if not (0 < low <= min(o, c) <= max(o, c) <= h):
+                raise ValueError
+            if day in data or not start <= dt <= cursor or dt.weekday() >= 5:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise ProbeError(f'{stage}: invalid or duplicate daily row') from None
+        data[day] = ','.join((day, *values)) + '\n'
+        oldest = min(oldest, dt)
+    return oldest
+
+
+def read_history(symbol, app_key, app_secret, root):
+    if not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    days, stock, index = _history_with_headers(symbol, _market_headers(app_key, app_secret))
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if root.is_symlink() or root.stat().st_mode & 0o077:
+        raise ProbeError('daily history: use a private, non-symlink storage directory')
+    dataset = Path(tempfile.mkdtemp(prefix='kis-history-', dir=root.resolve()))
+    result = {'status': 'ok', 'source': 'KIS live REST', 'dataset': str(dataset),
+              'series_counts': {symbol: len(days), 'KOSPI': len(days)},
+              'requested': [HISTORY_START.isoformat(), HISTORY_END.isoformat()],
+              'observed': [days[0], days[-1]], 'stock_price_type': 'adjusted',
+              'fetched_at_utc': datetime.now(UTC).isoformat()}
+    for filename, text in ((symbol + '.csv', ''.join(stock[d] for d in days)),
+                           ('kospi.csv', ''.join(index[d] for d in days)),
+                           ('manifest.json', json.dumps(result, ensure_ascii=False) + '\n')):
+        p = dataset / filename
+        with p.open('x', encoding='utf-8') as fh:
+            p.chmod(0o600)
+            fh.write(text)
+    return result
+
+
+def _history_with_headers(symbol, headers, *, start=HISTORY_START, end=HISTORY_END):
+    days, stock = _daily_series(headers, symbol, index=False, start=start, end=end)
+    index_days, index = _daily_series(headers, KOSPI, index=True, start=start, end=end)
+    if days != index_days:
+        raise ProbeError('daily history: stock and index trading dates differ')
+    return days, stock, index
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--live-quote-only', action='store_true',
+                        help='explicitly use live token issuance and one quote read; no balance or order')
+    mode.add_argument('--live-history-only', action='store_true',
+                      help='one live token, one stock and at most two KOSPI history reads; no balance or order')
+    parser.add_argument('--symbol', required=True, help='six-digit KRX stock code')
+    args = parser.parse_args(argv)
+    if not SYMBOL.fullmatch(args.symbol):
+        parser.error('expected an exact six-digit KRX stock code')
+    if not (sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()):
+        print('Run this only in your own interactive terminal. Do not pipe or paste credentials into chat.', file=sys.stderr)
+        return 2
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', GetPassWarning)
+            app_key = getpass('KIS live APP KEY (hidden): ')
+            app_secret = getpass('KIS live APP SECRET (hidden): ')
+        if args.live_history_only:
+            root = Path.home() / '.local/share/investment-os/kis-history'
+            result = read_history(args.symbol, app_key, app_secret, root)
+        else:
+            result = read_quote(args.symbol, app_key, app_secret)
+        print(json.dumps(result, ensure_ascii=False))
+    except ProbeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except (GetPassWarning, EOFError, KeyboardInterrupt, OSError, ValueError):
+        print('Local input unavailable or canceled.', file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,12 @@
+[Unit]
+Description=Private socket for Investment OS KIS market reads
+
+[Socket]
+ListenStream=/run/kis-investment-market.sock
+SocketUser=@OPERATOR_USER@
+SocketMode=0600
+Backlog=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

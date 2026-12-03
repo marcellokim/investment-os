@@ -1,0 +1,7 @@
+{
+  "sessions": ["2026-12-02"],
+  "following_session": "2026-12-03",
+  "calendar_source": "KRX KOSPI/KOSDAQ regular sessions",
+  "symbols": ["005930"],
+  "fdr_revision": "1b37a50f983695c2ab8039f63430a1535d0b49d4"
+}
