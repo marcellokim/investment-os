@@ -1,6 +1,6 @@
 # Investment OS · C4와 구현 현황
 
-워크트리 기준 `work/kis-mnf-mcp`. 범위는 Codex를 인터페이스로 사용하는 무주문 투자 연구·운용이다. 실조회 완료, 코드의 합성 검증, 실제 업무 흐름 검증을 구분한다. 투자·권한 정본은 [02 투자 운영](02_INVESTMENT_PLAYBOOK.md)과 [03 인프라](03_INFRASTRUCTURE_SPEC.md)다.
+기본 브랜치는 `main`이다. 범위는 Codex를 인터페이스로 사용하는 무주문 투자 연구·운용이다. 실조회 완료, 코드의 합성 검증, 실제 업무 흐름 검증을 구분한다. 투자·권한 정본은 [02 투자 운영](02_INVESTMENT_PLAYBOOK.md)과 [03 인프라](03_INFRASTRUCTURE_SPEC.md)다.
 
 ## 목표 제품 · 조사가 다음 판단으로 이어지는 Investment OS
 
