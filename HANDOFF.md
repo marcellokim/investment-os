@@ -16,6 +16,8 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **시장 기본 규칙과 AI 판단 문서:** [시장 기본 규칙](research/investor-methods/mnf-market-rules.md) 87개에 제도·계산·입력/기록 검사를 정리했다. [Codex 판단 지침](research/investor-methods/mnf-ai-market-judgment.md)은 단순 판단 28개, 조건부 판단 31개, CIO 결정 2개를 다룬다. 먼저 사실과 적용 조건을 확인한 뒤 필요한 해석을 제시한다. 기존 MNF 검수 범위와 공식 거래소·공시 자료를 사용한 문서 작업이다.
 
+- **판정의 기술 분류:** [MNF 판정 분류와 AI 기술 검증](research/investor-methods/mnf-decision-capability-review.md)에 코드 4개, AI 4개, CIO 2개로 분류한 근거를 적었다. 시나리오·시장·AI 기존 340개 행, 공통 규칙 12개, 매매기법 33편에 분류를 표시했다. [운용표](research/scenarios/mnf-workflow.md#코드aicio의-판단-지점)에 시간대별 역할을 연결했다. 로컬 회귀 149개 통과·Qlib 선택 검사 1개 건너뜀. 목표 모델의 한국 공시·MNF 자료 가림 평가와 주문 권한 검증은 남아 있다.
+
 - **MNF 직장인 스윙 제품 흐름:** [원문 대조·운용표·Codex 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
 
 - **시나리오 제품 첫 납품:** [WSL 실행 및 인수 기록](research/scenarios/README.md). 불변 자료 판본에서 추세·평균회귀·Qlib을 동일 Lean 조건으로 실행했다. 재량의 결과 가림 복기와 가짜 브로커 부분체결·타임아웃·재시작을 검증했다. 다음 확인은 이용권한이 확인된 KRX 원가격·FDR·pykrx의 한국 소표본 결합이다. FDR 4종목·2지수는 원본과 Qlib `.bin`을 대조했고, 공식 KRX 키와 pykrx 접근이 없는 세션에서 통합은 보류했다.

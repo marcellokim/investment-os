@@ -2,6 +2,7 @@
 
 - 일상 운용은 [MNF 직장인 스윙 제품 운용표](scenarios/mnf-workflow.md)에서 거래일 계획·예외·보호 관측·장후 복기·주간 교정으로 연결한다.
 - 기법 검수는 [MNF 매매기법](investor-methods/mnf-trading-techniques.md)에서 시작한다. 돌파·눌림·추세의 셋업, 트리거, 보호·무효화, 반증과 글별 근거를 확인한다.
+- [MNF 판정 분류와 AI 기술 검증](investor-methods/mnf-decision-capability-review.md)에서 코드·AI·CIO의 10개 분류, 기존 원장의 분류 코드, 공개 모델 평가와 로컬에서 확인한 범위를 확인한다.
 - 시장이나 개별 사례를 검토할 때 [시장 기본 규칙](investor-methods/mnf-market-rules.md)에서 제도·계산·입력 상태를 먼저 확인한다. 근거를 해석할 질문은 [Codex 판단 지침](investor-methods/mnf-ai-market-judgment.md)을 사용한다.
 - [WSL 시나리오 검증](scenarios/README.md)에서 불변 자료 판본, YAML 일괄 비교, 재량 복기, 가짜 브로커 리허설을 실행한다.
 
