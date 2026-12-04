@@ -66,7 +66,10 @@ def evaluate(plan, check_at, bar, *, fill=None, halted=False):
         return "information_missing"
     if fill_available > now:
         return "fill_not_published"
-    if _price(fill["price"]) > _price(plan["cap"]):
+    fill_price = _price(fill["price"])
+    if "protect" in plan and fill_price <= _price(plan["protect"]):
+        return "price_at_or_below_protection"
+    if fill_price > _price(plan["cap"]):
         return "price_above_cap"
     return "eligible_fixture_price"
 

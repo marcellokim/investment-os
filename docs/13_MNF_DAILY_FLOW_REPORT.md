@@ -28,7 +28,7 @@ flowchart LR
 | 장후 · 과정 복기 | 당시 판단, 기록된 행동, 종가 보호 조건을 먼저 확인한다. 그 뒤 결과를 열어 비교한다. | `post_close`에 보유별 가설 판단·행동·계획 준수·운영 지표를 남긴다. `outcome`은 별도 기록이며 `mnf day --reveal`은 기준시각에 과정 복기가 있을 때 공개한다. |
 | 다음 거래일 · 계획 이월 | Codex가 기존 보유의 유지 여부와 다음 후보를 정리한다. 사전 보호나 가설이 달라지는 경우 새 시나리오 버전에 근거를 남긴다. | 다음 날의 `mnf freeze`가 새 `plan_id`를 만들고 `prior_plan_id`와 `prior_post_close_id`를 보존한다. 동일 판본의 보유 조건은 그대로 유지하거나, 종결 근거를 기록한다. |
 
-[거래일 계획·기록 코드](../research/mnf_operations.py#L126) · [장전 브리핑](../research/mnf_operations.py#L462) · [장중·장후 조회](../research/mnf_operations.py#L422)
+[거래일 계획·기록 코드](../research/mnf_operations.py) · [장전 브리핑](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변)
 
 ## 합성 리허설 한 건
 
@@ -58,6 +58,8 @@ flowchart LR
 ## 현재 운용 경계
 
 Codex 세션은 저장할 근거를 정리하고 명령을 호출한다. CLI는 고정된 조건과 기준시각을 평가해 조회 결과를 반환한다. CIO의 `confirmed_symbol`은 연구용 판단 확인이다. 브리핑 화면에서 주문 권한을 부여하지 않는다. 시장 원천의 자동 수집, 실제 업무 일정에서 여러 거래일 반복 운용, 계좌·주문 연결은 후속 마일스톤에 있다. [목표 C4 제품 마일스톤](12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)
+
+판단 재구성 후 브리핑과 일일 조회에 전체 CIO 검토 대안·제외 사유·근거가 함께 나온다. 선택한 연구 답변은 계획·요청 ID에 묶여 별도로 남고, 당시 가용했던 기록만 이전 기준시각에서 보인다. [운용 감사](14_MNF_OPERATING_AUDIT.md)
 
 리허설을 다시 확인하려면 저장소 루트에서 아래 회귀를 실행한다. 테스트는 임시 저장소를 사용한다.
 

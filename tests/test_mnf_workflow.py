@@ -65,6 +65,12 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(stages["MNF-03"]["status"], "new_risk_blocked")
         self.assertEqual(stages["MNF-04"]["status"], "not_due")
 
+    def test_gap_below_protection_cannot_start_holding(self):
+        self.event("first-price")["data"]["price"] = "98"
+        stages = self.replay()["stages"]
+        self.assertEqual(stages["MNF-03"]["status"], "price_at_or_below_protection")
+        self.assertEqual(stages["MNF-04"]["status"], "not_due")
+
     def test_selective_market_permission_only_passes_named_groups(self):
         self.event("market")["data"]["regime"] = "fixture-narrow-leadership"
         self.event("permit-1")["data"].update(grade="B", eligible_groups=["group-a"])

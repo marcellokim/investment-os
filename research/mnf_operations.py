@@ -1,18 +1,20 @@
 """Employee swing routine backed by the local scenario journal. Research only."""
 
+from bisect import bisect_right
 from collections import Counter
 from datetime import date, timedelta
 
+from research import mnf_decisions
+from research.mnf_workflow import _risk
 from research.scenarios import journal
 from research.scenarios.data import SYMBOL, digest, locked, now, numeric, read, session, timestamp, write
 from research.scenarios.rules import RELATIONS, integer, text
-from research.mnf_workflow import _risk
 
 PRE_OPEN = ("overnight", "domestic_market", "sectors", "holdings", "candidates", "prohibitions")
 INTRADAY = ("open_gap", "planned_entry", "holding_structure", "afternoon_risk", "overnight_risk")
 POST_CLOSE = ("market_review", "holding_review", "protection_review", "next_candidates", "process_review")
 WEEKLY = ("market", "sectors", "entry_quality", "holding_and_exit", "workload_and_emotions", "changes")
-STAGES = {"pre_open", "intraday", "post_close", "outcome"}
+STAGES = {"pre_open", "intraday", "post_close", "outcome", "decision"}
 MODES = {"forward", "retrospective", "synthetic"}
 PERMISSIONS = {"allowed", "selective", "denied", "unknown"}
 BASIS = {"open", "last", "close"}
@@ -251,8 +253,8 @@ def _record_shape(phase, value, plan):
             _required(exception, ("kind", "reason"))
             if exception["scope"] != "market":
                 _symbol(exception["scope"])
-            if type(exception["material"]) is not bool:
-                raise ValueError("exception needs an explicit materiality decision")
+            if exception["material"] is not None and type(exception["material"]) is not bool:
+                raise ValueError("exception materiality must be true, false or pending (null)")
         _price_rows(value.get("checks", {}))
     if phase == "post_close":
         _required(value, POST_CLOSE)
@@ -302,25 +304,36 @@ def record(root, day, phase, value):
         target = path / phase / f"{record_id}.json"
         if target.exists():
             return read(target)
-        for existing in (path / phase).glob("*.json"):
-            if timestamp(read(existing)["value"]["evidence"]["available_at"]) == available:
-                raise ValueError("another immutable event already occupies this phase and availability time")
         receipt = {**payload, "record_id": record_id, "recorded_at": now()}
+        if phase == "decision":
+            if value["evidence"]["finality"] != "final":
+                raise ValueError("record an explicit CIO decision, or leave the request pending")
+            cutoff = _event_time(receipt, plan["mode"])
+            if cutoff.date().isoformat() != day:
+                raise ValueError("decision must be available on its trading date")
+            view = day_view(root, day, at=cutoff.isoformat())
+            receipt["request"] = mnf_decisions.validate(view["decision_requests"], value)
+            receipt["order_authorized"] = False
+        for existing in (path / phase).glob("*.json"):
+            prior = read(existing)["value"]
+            if phase == "decision" and prior["request_id"] != value["request_id"]:
+                continue
+            if timestamp(prior["evidence"]["available_at"]) == available:
+                raise ValueError("another immutable event already occupies this phase and availability time")
         write(target, receipt)
         return receipt
 
 
+def _event_time(row, mode):
+    available = timestamp(row["value"]["evidence"]["available_at"])
+    return max(available, timestamp(row["recorded_at"])) if mode == "forward" else available
+
+
 def _visible(path, phase, at, book):
-    rows = []
-    for file in (path / phase).glob("*.json"):
-        row = read(file)
-        evidence = row["value"]["evidence"]
-        effective = timestamp(evidence["available_at"])
-        if book["plan"]["mode"] == "forward":
-            effective = max(effective, timestamp(row["recorded_at"]))
-        if row["plan_id"] == book["plan_id"] and effective <= at:
-            rows.append(row)
-    return sorted(rows, key=lambda r: (timestamp(r["value"]["evidence"]["available_at"]), r["record_id"]))
+    mode = book["plan"]["mode"]
+    rows = map(read, (path / phase).glob("*.json"))
+    visible = (row for row in rows if row["plan_id"] == book["plan_id"] and _event_time(row, mode) <= at)
+    return sorted(visible, key=lambda row: (timestamp(row["value"]["evidence"]["available_at"]), row["record_id"]))
 
 
 def _condition_result(condition, value, evidence, venue):
@@ -355,21 +368,20 @@ def _protection(plan, event, *, closing=False):
     return reports
 
 
-def _entry_block(plan, pre, events):
+def _entry_block(plan, pre, intra):
     entry = plan["entry"]
     code = entry["symbol"]
     candidate = next(row for row in plan["candidates"] if row["role"] == "active")
     permission = plan["market"]["permission"]
     if (permission in {"denied", "unknown"} or permission == "selective" and candidate["group"] not in plan["market"]["groups"]
-            or any(item.get("permission") in {"denied", "unknown"} for item in events)):
+            or any(row["value"].get("permission") in {"denied", "unknown"} for row in intra)):
         return {"status": "new_risk_blocked", "symbol": code}
-    if pre is None:
+    if not pre:
         return {"status": "pre_open_missing", "symbol": code}
-    prior = pre["value"]
+    prior = pre[-1]["value"]
     if plan["evidence"]["finality"] != "final" or prior["evidence"]["finality"] != "final":
         return {"status": "information_missing", "symbol": code}
-    exceptions = [item for event in [prior, *events] for item in event["exceptions"]
-                  if item["material"] and item["scope"] in {"market", code}]
+    exceptions = [item for _, item in mnf_decisions.exceptions((*pre, *intra), code)]
     if exceptions:
         return {"status": "manual_required", "symbol": code, "exceptions": exceptions}
     if entry["manual_required"] and prior.get("confirmed_symbol") != code:
@@ -386,18 +398,19 @@ def _entry_view(plan, pre, intraday, at):
         return {"status": "awaiting_open", "symbol": code}
     if at >= timestamp(entry["expires_at"]):
         return {"status": "expired", "symbol": code}
-    events = [item["value"] for item in intraday]
-    block = _entry_block(plan, pre, events)
+    block = _entry_block(plan, pre, intraday)
     if block is not None:
         return block
     first = timestamp(entry["first_check_at"])
     if at < first:
         return {"status": "not_due", "symbol": code}
-    eligible = [event for event in events if event["checkpoint"] in {"open_gap", "planned_entry"}
-                and timestamp(event["evidence"]["at"]) >= first and code in event.get("checks", {})]
+    eligible = [row["value"] for row in intraday
+                if row["value"]["checkpoint"] in {"open_gap", "planned_entry"}
+                and timestamp(row["value"]["evidence"]["at"]) >= first and code in row["value"].get("checks", {})]
     if not eligible:
         return {"status": "information_missing", "symbol": code}
-    event = eligible[-1]
+    event = max(eligible, key=lambda row: (timestamp(row["evidence"]["at"]),
+                                          timestamp(row["evidence"]["available_at"])))
     value = event["checks"][code]
     observation = event["evidence"]
     if plan["mode"] == "forward" and (
@@ -413,7 +426,13 @@ def _entry_view(plan, pre, intraday, at):
         condition = {"basis": entry["entry_price_basis"], "op": "le", "price": float(entry["risk"]["cap"])}
     state = _condition_result(condition, value, event["evidence"], venue)
     if state == "met":
-        state = "price_cap_exceeded" if value["price"] > float(entry["risk"]["cap"]) else "condition_met"
+        price = value["price"]
+        if price <= float(entry["risk"]["protect"]):
+            state = "price_at_or_below_protection"
+        elif price > float(entry["risk"]["cap"]):
+            state = "price_cap_exceeded"
+        else:
+            state = "condition_met"
     elif state == "unmet" and entry["confirmation"]["basis"] == "close":
         state = "price_cap_exceeded"
     return {"status": state, "symbol": code}
@@ -430,23 +449,36 @@ def day_view(root, day, *, at=None, reveal=False):
     if effective > at:
         raise ValueError("plan did not yet exist at the cutoff")
     _, _, opening, closing = _session(plan["session"])
-    pre, intra, post = (_visible(path, stage, at, book) for stage in ("pre_open", "intraday", "post_close"))
+    pre, intra, post, decisions = (_visible(path, stage, at, book)
+                                  for stage in ("pre_open", "intraday", "post_close", "decision"))
+    intra.sort(key=lambda event: _event_time(event, plan["mode"]))
     if plan["mode"] == "forward":
         pre = [row for row in pre if timestamp(row["recorded_at"]) < opening]
     pre_open = pre[-1] if pre else None
     closing_review = post[-1] if post else None
+    exceptions = [item for _, item in mnf_decisions.exceptions(pre)]
+    if pre_open:
+        exceptions.extend(item for item in pre_open["value"]["exceptions"] if item["material"] is False)
+    entry = _entry_view(plan, pre, intra, at)
+    if plan.get("entry") and at < opening:
+        pre_entry = _entry_block(plan, pre, ()) or entry
+    else:
+        pre_entry = entry
+    checkpoints = [_event_time(event, plan["mode"]) for event in intra]
     discoveries = {item["symbol"]: {**item, "record_id": event["record_id"]}
                    for event in intra for item in event["value"].get("discoveries", [])}
     result = {**book, "as_of": at.isoformat(), "pre_open": pre_open,
               "pre_open_status": "recorded" if pre_open else "missed" if at >= opening else "pending",
+              "pre_open_exceptions": exceptions,
               "pre_open_checklist": list(PRE_OPEN), "intraday_checkpoints": list(INTRADAY),
               "post_close_checklist": list(POST_CLOSE),
-              "entry": _entry_view(plan, pre_open, intra, at),
+              "entry": entry, "next_checks": {"entry": pre_entry},
+              "decision_requests": mnf_decisions.requests(book["plan_id"], plan, pre_entry, pre, intra,
+                                                          closing_review, decisions, at),
+              "decisions": decisions,
               "intraday": [{"record": event, "held_protection": _protection(plan, event["value"]),
-                            "entry": _entry_view(plan, pre_open, intra[:i + 1],
-                                                 timestamp(event["recorded_at"] if plan["mode"] == "forward"
-                                                           else event["value"]["evidence"]["available_at"]))}
-                           for i, event in enumerate(intra)],
+                            "entry": _entry_view(plan, pre, intra[:bisect_right(checkpoints, tick)], tick)}
+                           for event, tick in zip(intra, checkpoints)],
               "post_close": closing_review,
               "post_close_status": "recorded" if post else "missing" if at >= closing else "pending",
               "deferred_candidates": list(discoveries.values()),
@@ -459,6 +491,11 @@ def day_view(root, day, *, at=None, reveal=False):
     return result
 
 
+def options(root, day, request_id, focus, *, at=None):
+    view = day_view(root, day, at=at)
+    return mnf_decisions.compare(view["decision_requests"], request_id, focus)
+
+
 def briefing(root, day, *, at=None):
     view = day_view(root, day, at=at)
     plan = view["plan"]
@@ -469,19 +506,17 @@ def briefing(root, day, *, at=None):
     observed = record["value"] if record else {}
     evidence = observed.get("evidence")
     finality = evidence["finality"] if evidence else "missing"
-    exceptions = observed.get("exceptions", [])
+    exceptions = view["pre_open_exceptions"]
     holdings = []
     for holding in plan["holdings"]:
-        material = [item for item in exceptions if item["material"] and item["scope"] in {"market", holding["symbol"]}]
+        material = [item for item in exceptions if item["material"] is not False
+                    and item["scope"] in {"market", holding["symbol"]}]
         impact = "no_material_exception_recorded" if finality == "final" else "unknown"
         if material:
             impact = "review_required"
         holdings.append({**holding, "impact": impact, "exceptions": material})
 
     entry = plan.get("entry")
-    entry_status = view["entry"]
-    if entry:
-        entry_status = _entry_block(plan, record, ()) or entry_status
     return {
         "session": plan["session"], "mode": plan["mode"], "as_of": view["as_of"],
         "plan_id": view["plan_id"], "plan_evidence": plan["evidence"], "scenarios": view["scenarios"],
@@ -496,10 +531,10 @@ def briefing(root, day, *, at=None):
                                         "prohibitions": plan["prohibitions"], "entry_plan": entry,
                                         "candidate_observation": observed.get("candidates"),
                                         "prohibition_observation": observed.get("prohibitions")},
-        "next_checks": {"entry": entry_status, "user_checked": observed.get("user_checked"),
+        "next_checks": {"entry": view["next_checks"]["entry"], "user_checked": observed.get("user_checked"),
                         "confirmed_symbol": observed.get("confirmed_symbol"),
                         "first_check_at": entry["first_check_at"] if entry else None},
-        "order_authorized": False,
+        "decision_requests": view["decision_requests"], "decisions": view["decisions"], "order_authorized": False,
     }
 
 

@@ -19,6 +19,7 @@
 | MNF를 읽는 Codex | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
 | 장전 브리핑 제품 경로 | **구현·합성 검증**. `mnf brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
+| CIO 선택지 | **구현·합성 검증**. `mnf options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `mnf record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
 | 주문·계좌·배포 | **미연결**. 리허설은 가짜 브로커를 사용한다. 운용 환경은 로컬 WSL이며 원격 VPC와 실제 증권사 계좌·주문 연결은 별도 인수 범위다. |
 | 운용 전용 시작점 | **설계 후보**. Codex는 현재 저장소 세션이 인터페이스다. 전용 `operate/` 세션과 별도 쓰기 경계는 미적용이다. |
 

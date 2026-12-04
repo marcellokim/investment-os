@@ -112,6 +112,11 @@ def main(argv=None):
     brief = operations.add_parser("brief", help="show the frozen plan and evidence available before opening")
     brief.add_argument("day")
     brief.add_argument("--at", help="pre-open cutoff with a timezone offset")
+    options = operations.add_parser("options", help="compare options for a current CIO review request")
+    options.add_argument("day")
+    options.add_argument("request_id")
+    options.add_argument("--at")
+    options.add_argument("--focus", nargs="+", default=[])
     weekly = operations.add_parser("week")
     weekly.add_argument("monday")
     weekly.add_argument("--review", type=Path)
@@ -170,6 +175,8 @@ def main(argv=None):
                         result = mnf_operations.day_view(root, args.day, at=args.at, reveal=args.reveal)
                     case "brief":
                         result = mnf_operations.briefing(root, args.day, at=args.at)
+                    case "options":
+                        result = mnf_operations.options(root, args.day, args.request_id, args.focus, at=args.at)
                     case "week":
                         result = mnf_operations.week(root, args.monday, read(args.review) if args.review else None)
     except (KeyError, OSError, TypeError, ValueError, yaml.YAMLError, mnf_inputs.InputError) as exc:

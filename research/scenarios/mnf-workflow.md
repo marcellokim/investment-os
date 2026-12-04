@@ -42,6 +42,8 @@ scenario_python="$PWD/.local/scenario-venv/bin/python"
 "$scenario_python" -B -m research.scenarios mnf freeze "$plan_file"
 "$scenario_python" -B -m research.scenarios mnf record "$day" pre_open "$pre_open_file"
 "$scenario_python" -B -m research.scenarios mnf brief "$day"
+"$scenario_python" -B -m research.scenarios mnf options "$day" "$request_id" --focus request_evidence defer_new_risk
+"$scenario_python" -B -m research.scenarios mnf record "$day" decision "$cio_decision_file"
 "$scenario_python" -B -m research.scenarios mnf record "$day" intraday "$observation_file"
 "$scenario_python" -B -m research.scenarios mnf day "$day"
 "$scenario_python" -B -m research.scenarios mnf record "$day" post_close "$review_file"
@@ -61,15 +63,24 @@ Codex는 계획을 고정하고 확인된 자료를 기존 `pre_open` 입력으�
 | `holding_impact` | 보유별 기존 보호 조건과 그 종목 또는 시장에 해당하는 중요 예외. `no_material_exception_recorded`는 저장된 장전 입력에 해당 예외가 없었다는 뜻입니다. |
 | `candidates_and_prohibitions` | 고정된 시장 허가, 후보 역할, 신규 진입 조건과 금지 사항, 이에 대한 장전 관측을 보여줍니다. |
 | `next_checks` | 첫 확인 시각, CIO 확인 여부, 선행 조건 판정. `awaiting_open`은 개장 이후 조건 평가를 기다리는 상태입니다. `manual_required`, `pre_open_missing`, `information_missing`, `new_risk_blocked`는 보류 이유를 드러냅니다. |
+| `decision_requests` · `decisions` | 선택이 필요한 신규·보유 검토 요청과 그에 대한 CIO의 연구 답변을 별도 출력합니다. 요청은 계획 ID와 근거·시한·전체 선택지·제외 사유에 연결됩니다. |
 
 같은 `plan_id`로 장중 판정과 장후 복기를 조회합니다. 다음 거래일 계획에는 `prior_plan_id`와 `prior_post_close_id`가 남습니다. 기록의 고정된 근거와 Codex의 해석은 따로 표시합니다. 브리핑 입력은 저장된 `pre_open` 관측이며, 원천 자료의 자동 수집과 중요도 판정은 후속 범위입니다.
+
+### CIO 검토와 답변
+
+1. `mnf brief` 또는 `mnf day`에서 `decision_requests`를 읽습니다. 이전에 들어온 중요 예외와 중요도 미확인(`material: null`)은 후속 메모에 빠져도 같은 계획에서 유지됩니다. 신규가 차단됐으면 가격이나 점수로 되살리지 않습니다. 보유 보호는 별도로 평가합니다.
+2. `mnf options`의 `--focus`에 요청에 있는 선택지 ID를 최대 네 개 전달합니다. 출력을 `options`의 전체 목록과 `excluded_options`로 대조합니다. 유효하지 않은 ID를 넘기면 비교가 실패합니다. 비교 근거가 부족하면 전체 목록을 보여줍니다. 과거 화면 재현에는 같은 `--at`을 사용합니다.
+3. CIO가 실제로 고른 답을 `mnf record … decision`으로 저장합니다. `request_id`, `option_id`, `decided_by`, `reason`, 선택 시각과 출처를 담은 확정 `evidence`가 필요합니다. 직접 입력한 대안은 `other`와 `reason`으로 기록할 수 있습니다. 근거가 바뀌어 요청 ID가 달라지면 새 요청으로 다시 검토합니다.
+
+`decision`은 계획과 근거에 묶인 연구 판단 기록입니다. `confirm_candidate`를 골랐을 때 장전 연구 확인을 반영하려면 기존 `pre_open`의 사용자 확인 절차로 기록합니다. 보호 조건 변경은 새 시나리오 판본을 사용합니다. 과거 조회는 해당 기준시각에 볼 수 있던 답변만 표시합니다. [CLI 검증](../../tests/test_mnf_operations.py)
 
 | 입력 | 주요 필드 |
 | --- | --- |
 | 공통 근거 `evidence` | `source`, `at`(관측 시각), `available_at`, `finality`(`final`, `provisional`, `missing`, `conflicting`). 실제 장중 신규 조건의 최신성에는 `fresh_until`을 함께 적습니다. 거래일, 거래 장소, 시각에는 시간대 오프셋을 붙입니다. |
 | `freeze` | `mode`(`forward`, `retrospective`, `synthetic`), `session`(`date`, `venue`, `source`, `previous_close`, `open`, `close`), `prepared_by`, `evidence`, `market`(`context`, `permission`, `groups`, 선택 `grade`), `sectors`, `holdings`, `candidates`, `watchlist_limit`, `entry`, `prohibitions`. 활성 후보가 없으면 `entry: null`과 `no_entry_reason`을 적습니다. |
 | 보유·후보·진입 | 보유는 종목, `scenario: {id, version}`, 가설(`thesis`)·무효화(`invalidation`)와 우선순위대로 나열한 `conditions`를 사용합니다. 각 조건은 `basis: open/last/close`, 비교 `op`, `price`, `action: watch/reduce/exit`, `reason`입니다. 후보는 종목(`symbol`)·그룹(`group`)·역할(`role: active/observe/excluded`)·이유(`reason`)·다음 확인(`next_check`)·장중 관리 필요(`requires_attention`), 활성 후보는 유동성·구조·자리·수급·이벤트 근거(`liquidity/structure/location/flow/event_risk`)도 기록합니다. 진입은 `branches: {expected, stronger, different}`, `confirmation`, `risk`, `first_check_at`, `expires_at`, `manual_required`를 사용합니다. 전일 종가 확인형은 확정 관측(`confirmed_close`)과 다음 세션의 가격 종류(`entry_price_basis`)를 추가합니다. |
-| `pre_open` · `intraday` | 장전은 `overnight`, `domestic_market`, `sectors`, `holdings`, `candidates`, `prohibitions`의 짧은 관측을 입력합니다. 두 단계 모두 `evidence`, `exceptions`(`kind`, `scope` 시장 또는 종목, `material`, `reason`), `user_checked`를 저장합니다. 장전 확인은 사용자 확인과 후보(`confirmed_symbol`, `confirmed_by`)로 기록합니다. 장중 `checks`는 종목별 `venue/basis/state/price`를 저장합니다. 장중 새 발견은 `discoveries`에 종목·이유·다음 확인을 입력합니다. |
+| `pre_open` · `intraday` | 장전은 `overnight`, `domestic_market`, `sectors`, `holdings`, `candidates`, `prohibitions`의 짧은 관측을 입력합니다. 두 단계 모두 `evidence`, `exceptions`(`kind`, `scope` 시장 또는 종목, 중요도 `material: true/false/null`, `reason`), `user_checked`를 저장합니다. 장전 확인은 사용자 확인과 후보(`confirmed_symbol`, `confirmed_by`)로 기록합니다. 장중 `checks`는 종목별 `venue/basis/state/price`를 저장합니다. 장중 새 발견은 `discoveries`에 종목·이유·다음 확인을 입력합니다. |
 | `post_close` · `outcome` | 장후는 `market_review`, `holding_review`, `protection_review`, `next_candidates`, `process_review`와 보유별 `held_decisions`를 입력합니다. `actions`는 종목·보고한 행동(`reported_action`)·근거(`reason`)·준수 판정(`adherence`)·실수 코드(`error_codes`)입니다. `metrics`는 `minutes`, `missed_checks`, `intraday_interventions`, `plan_deviations`이고, 미확인은 `null`입니다. 결과는 별도 `evidence`와 `summary`로 보관합니다. |
 | `week` | 주간 달력의 출처(`calendar_source`)와 실제 개장일 목록(`trading_days`), `market`, `sectors`, `entry_quality`, `holding_and_exit`, `workload_and_emotions`, `changes` 및 `evidence`를 입력합니다. 채택을 기록할 다음 계획에는 `weekly_correction: {monday, review_id, accepted}`와 같은 내용의 `prohibitions`를 둡니다. |
 

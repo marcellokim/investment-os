@@ -271,6 +271,88 @@ class MnfOperationsTests(unittest.TestCase):
         self.assertEqual(view["intraday"][0]["held_protection"][0]["status"], "condition_met")
         self.assertEqual(view["intraday"][0]["held_protection"][0]["planned_response"], "watch")
 
+    def test_decision_focus_cannot_hide_or_add_options_and_choice_has_no_order_authority(self):
+        self.command("freeze", value=self.plan())
+        pre = self.command("record", MONDAY, "pre_open", value=self.pre(MONDAY))
+        brief = self.command("brief", MONDAY, "--at", at(MONDAY, "08:41"))
+        request, = brief["decision_requests"]
+        self.assertIn(pre["record_id"], request["evidence"])
+        request_id = request["request_id"]
+        args = ("options", MONDAY, request_id, "--at", at(MONDAY, "08:41"), "--focus", "request_evidence")
+        focused = self.command(*args)
+        self.assertEqual([option["id"] for option in focused["focus"]], ["request_evidence"])
+        self.assertEqual(focused["options"], request["options"])
+        with self.assertRaisesRegex(ValueError, "distinct eligible"):
+            mnf.options(self.root, MONDAY, request_id, ["send_order"], at=at(MONDAY, "08:41"))
+        choice = {"request_id": request_id, "option_id": "confirm_candidate", "decided_by": "fixture-cio",
+                  "reason": "정해진 후보 확인", "evidence": evidence(MONDAY, "08:42")}
+        accepted = self.command("record", MONDAY, "decision", value=choice)
+        self.assertFalse(accepted["request"]["order_authorized"])
+        self.assertEqual(self.command("record", MONDAY, "decision", value=choice), accepted)
+        old = self.command("brief", MONDAY, "--at", at(MONDAY, "08:41"))
+        new = self.command("brief", MONDAY, "--at", at(MONDAY, "08:43"))
+        self.assertEqual(old["decisions"], [])
+        self.assertEqual(new["decision_requests"][0]["cio_record"], accepted["record_id"])
+        self.assertIsNone(new["next_checks"]["confirmed_symbol"])
+        self.assertEqual(new["next_checks"]["entry"]["status"], "manual_required")
+        self.assertFalse(new["order_authorized"])
+
+    def test_pending_exception_survives_newer_summary_and_invalidates_old_option(self):
+        mnf.freeze(self.root, self.plan())
+        mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY))
+        old, = mnf.briefing(self.root, MONDAY, at=at(MONDAY, "08:41"))["decision_requests"]
+        exception = {"kind": "correction", "scope": "market", "material": None, "reason": "의미 확인 대기"}
+        update = self.pre(MONDAY, exception=exception)
+        update["evidence"] = evidence(MONDAY, "08:44")
+        receipt = mnf.record(self.root, MONDAY, "pre_open", update)
+        latest = self.pre(MONDAY, confirm=True)
+        latest["evidence"] = evidence(MONDAY, "08:46")
+        mnf.record(self.root, MONDAY, "pre_open", latest)
+        brief = mnf.briefing(self.root, MONDAY, at=at(MONDAY, "08:47"))
+        self.assertEqual(brief["changes"]["exceptions"], [exception])
+        self.assertEqual(brief["next_checks"]["entry"]["status"], "manual_required")
+        by_scope = {row["scope"]: row for row in brief["decision_requests"]}
+        self.assertIn(receipt["record_id"], by_scope["holding"]["evidence"])
+        self.assertEqual(by_scope["new_candidate"]["excluded_options"]["confirm_candidate"], "unresolved_exception")
+        decision = {"request_id": old["request_id"], "option_id": "confirm_candidate", "decided_by": "fixture-cio",
+                    "reason": "장전 관찰", "evidence": evidence(MONDAY, "08:47")}
+        with self.assertRaisesRegex(ValueError, "evidence has changed"):
+            mnf.record(self.root, MONDAY, "decision", decision)
+        decision["request_id"] = by_scope["new_candidate"]["request_id"]
+        with self.assertRaisesRegex(ValueError, "outside the eligible"):
+            mnf.record(self.root, MONDAY, "decision", decision)
+        mnf.record(self.root, MONDAY, "intraday", self.intra(MONDAY, "09:10"))
+        view = mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:15"))
+        self.assertEqual(view["entry"]["status"], "manual_required")
+        self.assertEqual(view["intraday"][0]["held_protection"][0]["status"], "condition_met")
+
+    def test_entry_price_cannot_pass_at_or_below_frozen_protection(self):
+        plan = self.plan()
+        plan["entry"]["confirmation"]["price"] = 90
+        mnf.freeze(self.root, plan)
+        mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY, confirm=True))
+        for clock, price, state in (("09:11", 94, "price_at_or_below_protection"),
+                                    ("09:12", 95, "price_at_or_below_protection"),
+                                    ("09:13", 96, "condition_met")):
+            mnf.record(self.root, MONDAY, "intraday", self.intra(MONDAY, clock, price=price))
+            self.assertEqual(mnf.day_view(self.root, MONDAY, at=at(MONDAY, clock))["entry"]["status"], state)
+
+    def test_close_review_requests_cio_input_only_for_pending_holdings(self):
+        mnf.freeze(self.root, self.plan())
+        self.assertEqual(mnf.day_view(self.root, MONDAY)["decision_requests"], [])
+        close = self.close(MONDAY)
+        close["held_decisions"]["005930"]["decision"] = "manual_required"
+        receipt = mnf.record(self.root, MONDAY, "post_close", close)
+        review, = mnf.day_view(self.root, MONDAY)["decision_requests"]
+        self.assertEqual((review["scope"], review["symbol"]), ("holding", "005930"))
+        self.assertIn(receipt["record_id"], review["evidence"])
+        decision = {"request_id": review["request_id"], "option_id": "other", "decided_by": "fixture-cio",
+                    "reason": "다음 거래일에 원문 보고 판단", "evidence": evidence(MONDAY, "18:10")}
+        saved = mnf.record(self.root, MONDAY, "decision", decision)
+        view = mnf.day_view(self.root, MONDAY)
+        self.assertEqual(view["decision_requests"][0]["cio_record"], saved["record_id"])
+        self.assertEqual(view["close_protection"][0]["status"], "conditions_unmet")
+
     def test_forward_check_cannot_be_backdated_and_quotes_expire(self):
         plan = self.plan()
         plan["mode"] = "forward"
@@ -279,6 +361,10 @@ class MnfOperationsTests(unittest.TestCase):
             mnf.freeze(self.root, plan)
         with patch.object(mnf, "now", return_value=at(MONDAY, "08:41")):
             mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY))
+        with patch.object(mnf, "now", return_value=at(MONDAY, "08:50")):
+            older = self.pre(MONDAY, confirm=True)
+            older["evidence"] = evidence(MONDAY, "08:35")
+            mnf.record(self.root, MONDAY, "pre_open", older)
         with patch.object(mnf, "now", return_value=at(MONDAY, "09:01")):
             late = self.pre(MONDAY, confirm=True)
             late["evidence"] = evidence(MONDAY, "08:55")
@@ -295,3 +381,25 @@ class MnfOperationsTests(unittest.TestCase):
         self.assertEqual(view["entry"]["status"], "condition_met")
         self.assertEqual(mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:10"))["entry"]["status"], "information_missing")
         self.assertEqual(mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:13"))["entry"]["status"], "stale")
+
+    def test_forward_late_market_record_changes_current_view_without_rewriting_history(self):
+        plan = self.plan()
+        plan["mode"] = "forward"
+        plan["entry"]["manual_required"] = False
+        with patch.object(mnf, "now", return_value=at("2025-03-07", "18:05")):
+            mnf.freeze(self.root, plan)
+        with patch.object(mnf, "now", return_value=at(MONDAY, "08:42")):
+            mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY))
+        quote = self.intra(MONDAY, "09:10")
+        quote["evidence"]["fresh_until"] = at(MONDAY, "09:19")
+        with patch.object(mnf, "now", return_value=at(MONDAY, "09:11")):
+            first = mnf.record(self.root, MONDAY, "intraday", quote)
+        with patch.object(mnf, "now", return_value=at(MONDAY, "09:20")):
+            late = mnf.record(self.root, MONDAY, "intraday", self.intra(MONDAY, "09:05", permission="denied"))
+        before = mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:11"))
+        after = mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:21"))
+        rows = {row["record"]["record_id"]: row["entry"] for row in after["intraday"]}
+        self.assertEqual(before["entry"], rows[first["record_id"]])
+        self.assertEqual(rows[first["record_id"]]["status"], "condition_met")
+        self.assertEqual(rows[late["record_id"]]["status"], "new_risk_blocked")
+        self.assertEqual(after["entry"]["status"], "new_risk_blocked")
