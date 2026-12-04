@@ -24,7 +24,7 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **제품 구조 정리:** [거래일 운용](research/scenarios/mnf-workflow.md#codex-실행-계약)은 표준 라이브러리로 실행하는 `python3 -m research.mnf`를 사용한다. 기존 `research.scenarios mnf`는 같은 운용 명령으로 연결된다. 선택지와 장전 조회는 요약을 읽고 주간 복기와 다음 계획은 필요한 장후 기록만 읽는다. 전략 비교·Qlib·가짜 브로커는 [연구 CLI](research/scenarios/README.md)에 있다.
 
-- **WSL 포워드 인수 착수:** [인수 기록](docs/15_MNF_FORWARD_PILOT.md). 12월 7~9일 개장일을 확인했고, 실제 일봉 4개 거래일의 계획·장후 연결을 회고로 따로 대조했다. 날짜별 원천·판정은 로컬 `.local/mnf-forward-pilot/`에서 관리하며 포워드 건수는 실제 시점 기록으로만 센다.
+- **WSL 포워드 인수 착수:** [인수 기록](docs/15_MNF_FORWARD_PILOT.md). 실제 일봉 4거래일의 계획·장후 연결을 회고로 대조했다. 12월 7일 관찰 계획 `788d7ff0c427`은 12월 4일 15:30:34 KST에 고정했다. 로컬 `.local/mnf-forward-pilot/`에서 첫 장전 입력 12월 7일 08:50 KST를 기다린다. 포워드 완료 0일이며 반복 예약은 CIO 확인 대기다.
 
 - **MNF 직장인 스윙 제품 흐름:** [원문 대조·운용표·Codex 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
 
