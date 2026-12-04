@@ -2,6 +2,8 @@
 
 현재 구현, 실행 구조, 검증 증거를 기록한다. 기본 브랜치는 `main`이다. 제품의 [목표 C4와 인수 기준](12_INVESTMENT_OS_TARGET_C4.md), 투자·권한의 [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md)과 [인프라 정본](03_INFRASTRUCTURE_SPEC.md)을 함께 참조한다.
 
+**읽는 순서** · [검증 범위](#구현-현황) · [L1 시스템 컨텍스트](#c4-레벨-1-시스템-컨텍스트) · [L2 컨테이너](#c4-레벨-2-컨테이너) · [L3 컴포넌트](#c4-레벨-3-컴포넌트) · [L4 코드](#c4-레벨-4-코드) · [배포](#c4-지원-뷰-배포)
+
 ## 구현 현황
 
 **현재 단계는 운용 기능의 구현과 개별 확인이다.** 국내 주식 데이터 조회, 후보 초안, 거래일 계획 고정, 보유 보호 판정과 복기는 실행할 수 있다. Codex가 자료를 판단으로 바꾸고 그 판단을 다음 거래일까지 추적하는 경로의 인수 증거는 아직 없다.
@@ -15,67 +17,182 @@
 | MNF를 읽는 Codex | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
 | 장전 브리핑 제품 경로 | **미연결**. Codex가 기존 도구와 CLI를 수동으로 조합할 수 있고, CLI는 구조화된 장전 입력을 받는다. 원천 자료와 계획을 묶어 브리핑을 만드는 단일 경로의 인수 증거는 없다. [운용 입력 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 주문·계좌·배포 | **미연결**. 리허설은 가짜 브로커를 사용한다. 운용 환경은 로컬 WSL이며 원격 VPC와 실제 증권사 계좌·주문 연결은 별도 인수 범위다. |
 | 운용 전용 시작점 | **설계 후보**. Codex는 현재 저장소 세션이 인터페이스다. 전용 `operate/` 세션과 별도 쓰기 경계는 미적용이다. |
 
 2026-12-03 KST 워크트리 재검증에서 기본 회귀 148개 중 147개가 통과했다. 기본 환경에서 건너뛴 Qlib 1개는 전용 환경의 시나리오 시험 9개에 포함해 통과했다. 로컬 회귀와 서비스 상태를 대조했다. 실제 하루 전체를 잇는 운용과 업무 일정 속 반복 사용의 개입·누락·소요 시간은 미검증이다.
 
-## C4 레벨 1 · 시스템 컨텍스트
+## C4 레벨 1 시스템 컨텍스트
 
-운영자의 판단과 외부 자료가 Investment OS에 어떻게 들어오는지 보여준다. DART와 ECB의 개별 확인은 입력 증거이며 자동 갱신 경로를 의미하지 않는다.
-
-```mermaid
-C4Context
-    title Investment OS - 시스템 컨텍스트
-    Person(cio, "CIO · 사용자", "가설·예외·위험을 검토하고 연구 방향을 정한다")
-    System(ios, "Investment OS", "Codex로 투자 자료·사전 계획·관측·복기를 이어간다")
-    System_Ext(kis, "한국투자증권 KIS", "시세·지수·업종·거래일")
-    System_Ext(krx, "한국거래소 KRX", "과거 시장 폭과 거래 통계")
-    System_Ext(dart, "금융감독원 DART", "원문 공시와 정정")
-    System_Ext(reference, "ECB 및 리서치 발행사", "환율 관측과 공개 리포트")
-    Rel(cio, ios, "질문·검토·근거 보완")
-    Rel(ios, kis, "시장 자료 읽기")
-    Rel(ios, krx, "과거 표본 대조")
-    Rel(ios, dart, "공시·정정 확인")
-    Rel(ios, reference, "환율·리포트 개별 확인")
-    UpdateLayoutConfig($c4ShapeInRow="4", $c4BoundaryInRow="1")
-```
-
-## C4 레벨 2 · 현재 실행 구조
-
-Codex는 일반 저장소 세션이다. 같은 WSL에 있는 Python CLI와 MCP는 서로 다른 호출 경로를 가진다. KIS 시장 조회는 로컬 서비스가 담당한다. Lean은 별도 연구 실행 경로에 있다. `로컬 기록`은 Git의 근거 문서와 로컬 런타임 산출물을 함께 표시한 것으로, 저장 위치·가용 판본은 각 계약을 따른다.
+현재 운영에서 CIO와 Investment OS, 직접 사용하는 외부 시스템을 보여준다. 공개 리포트는 CIO와 Codex가 필요할 때 확인한다.
 
 ```mermaid
-C4Container
-    title Investment OS - 현재 컨테이너
-    Person(cio, "CIO · 사용자", "Codex로 연구·운용")
-    System_Ext(sources, "KRX · DART · ECB", "공식 자료와 공시")
-    System_Ext(kis, "KIS 시세 API", "공개 시장 자료")
-    Container_Boundary(ios, "Investment OS · 로컬 WSL") {
-        Container(codex, "Codex 저장소 세션", "Codex CLI", "근거 해석·사용자 상호작용")
-        Container(tools, "조회·연구 도구", "Python MCP / 입력 CLI", "조회 중계·후보 압축·연구 실행 호출")
-        Container(market, "KIS 시장 조회 서비스", "systemd / Unix socket", "조회 자격증명과 KIS REST 호출")
-        Container(operations, "시나리오·MNF 운용 CLI", "Python", "계획 고정·조건 판정·복기")
-        ContainerDb(records, "로컬 기록", "Markdown / Git / JSON", "규칙·자료·계획·관측·검증 결과")
-        Container(research, "연구 실행 환경", "Lean / Qlib", "저장 판본의 전략 비교와 파생")
-    }
-    Rel(cio, codex, "질문·검토")
-    Rel(codex, tools, "자료·후보 조회")
-    Rel(codex, operations, "계획·복기 호출")
-    Rel(tools, market, "시세 읽기")
-    Rel(market, kis, "시세·지수·휴장 조회", "REST")
-    Rel(tools, sources, "공식 자료를 개별 확인", "입력 CLI")
-    Rel(tools, records, "판본·초안 저장")
-    Rel(operations, records, "계획·관측 기록")
-    Rel(tools, research, "연구 요청")
-    Rel(research, records, "연구 결과")
-    UpdateRelStyle(codex, tools, $offsetY="-12")
-    UpdateRelStyle(tools, market, $offsetY="-12")
-    UpdateRelStyle(operations, records, $offsetY="-12")
-    UpdateRelStyle(research, records, $offsetY="-12")
-    UpdateRelStyle(tools, research, $offsetX="35", $offsetY="-14")
-    UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
+---
+title: Investment OS 현재 L1 - 시스템 컨텍스트
+---
+flowchart TB
+    cio["<b>CIO</b><br/>사람<br/>가설과 예외를 검토하고 연구 방향을 정한다"]
+    codex["<b>Codex</b><br/>외부 시스템<br/>사용자 인터페이스와 근거 해석"]
+    ios["<b>Investment OS</b><br/>시스템<br/>자료·시나리오·관측·복기와 연구를 관리한다"]
+    kis["<b>한국투자증권 KIS 시장정보</b><br/>외부 시스템<br/>시세·지수·업종·거래일"]
+    krx["<b>한국거래소 KRX</b><br/>외부 시스템<br/>과거 시장 폭과 거래 통계"]
+    dart["<b>금융감독원 DART</b><br/>외부 시스템<br/>공시 원문·정정"]
+    ecb["<b>ECB</b><br/>외부 시스템<br/>기준 환율"]
+    cio -->|"질문·검토·연구 결정"| codex
+    codex -->|"조회·계획 작성·판정 및 복기"| ios
+    ios -->|"시장 자료 조회"| kis
+    ios -->|"과거 표본 확인"| krx
+    ios -->|"공시 원문 및 정정 확인"| dart
+    ios -->|"환율 표본 확인"| ecb
+    classDef actor fill:#123b64,stroke:#123b64,color:#fff
+    class cio actor
+    classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
+    class codex,kis,krx,dart,ecb external
+    classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
+    class ios primary
 ```
 
-실제 경로는 [시장 조회 MCP](../ops/kis_market_mcp.py), [시장 조회 서비스](../ops/kis_market_service.py), [MNF 후보 MCP](../ops/mnf_mcp.py), [공식 원천 입력 CLI](../ops/mnf_inputs.py), [시나리오 CLI](../research/scenarios/__main__.py)와 [MNF 로컬 판정](../research/mnf_operations.py)에 있다.
+범례에서 CIO는 사람, Investment OS는 초점 시스템, Codex와 자료 원천은 외부 시스템이다. 화살표는 요청 주체에서 상대를 향한다. KRX·DART·ECB는 개별 입력 확인까지 검증됐다. 2026-12-03 검증의 실계좌 상태 및 주문·체결 경로는 미연결이다.
 
-[C4 모델](https://c4model.com/diagrams) · [Mermaid C4 구문](https://mermaid.js.org/syntax/c4.html)
+## C4 레벨 2 컨테이너
+
+Investment OS의 호출 가능한 애플리케이션과 지속 기록을 보여준다. 컨테이너의 실행 위치는 [배포 뷰](#c4-지원-뷰-배포)에 있다.
+
+```mermaid
+---
+title: Investment OS 현재 L2 - 애플리케이션과 저장소
+---
+flowchart TB
+    codex["<b>Codex</b><br/>외부 시스템<br/>사용자 인터페이스"]
+    kis["<b>KIS 시장정보 API</b><br/>외부 시스템<br/>공개 시장 자료"]
+    sources["<b>KRX · DART · ECB</b><br/>외부 시스템<br/>개별 입력 원천"]
+    subgraph ios["시스템 경계 · Investment OS"]
+        market_mcp["<b>시장 조회 MCP</b><br/>애플리케이션 · Python / MCP stdio<br/>조회 요청을 로컬 서비스로 중계한다"]
+        market["<b>KIS 시장 조회 서비스</b><br/>애플리케이션 · Python / systemd<br/>조회 권한을 보유하고 KIS를 호출한다"]
+        inputs["<b>공식 원천 입력 CLI</b><br/>애플리케이션 · Python CLI<br/>개별 시세·공시·환율 입력을 확인한다"]
+        screen["<b>MNF 후보 MCP</b><br/>애플리케이션 · Python / MCP stdio<br/>저장 일봉에서 후보와 초안을 만든다"]
+        scenarios["<b>시나리오·MNF 운용 CLI</b><br/>애플리케이션 · Python CLI<br/>계획 고정·조건 판정·복기·전략 비교"]
+        research_mcp["<b>KIS 연구 MCP</b><br/>애플리케이션 · Python / MCP stdio<br/>저장 자료로 제한된 연구 작업을 호출한다"]
+        lean["<b>Lean 연구 런타임</b><br/>애플리케이션 · Lean / Docker<br/>오프라인 비교·백테스트 작업을 수행한다"]
+        evidence[("<b>시장·후보·표본 연구</b><br/>저장소 · 로컬 파일<br/>KIS 이력, 후보 초안, 표본 연구 결과")]
+        records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 JSON과 자료 판본<br/>계획·관측·복기와 연구 결과")]
+    end
+    codex -->|"시장 조회<br/>MCP"| market_mcp
+    codex -->|"공식 원천 개별 확인<br/>CLI"| inputs
+    codex -->|"후보 압축·초안 근거<br/>MCP"| screen
+    codex -->|"계획·판정·복기<br/>CLI"| scenarios
+    codex -->|"저장 자료 검증<br/>MCP"| research_mcp
+    market_mcp -->|"조회 요청<br/>Unix socket"| market
+    market -->|"시세·지수·거래일 조회<br/>REST"| kis
+    inputs -->|"자료 취득·표본 확인<br/>HTTP"| sources
+    market_mcp -->|"조회 이력 보존"| evidence
+    screen -->|"일봉 읽기·초안 쓰기"| evidence
+    research_mcp -->|"KIS 이력 읽기·표본 연구 기록"| evidence
+    scenarios -->|"계획·관측·연구 읽기 및 쓰기"| records
+    scenarios -->|"비교에 사용할 오프라인 작업 실행"| lean
+    research_mcp -->|"정해진 오프라인 연구 호출"| lean
+    classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
+    class codex,kis,sources external
+    classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
+    class market_mcp,market,inputs,screen,scenarios,research_mcp,lean primary
+    classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
+    class evidence,records store
+    style ios fill:none,stroke:#747b85,stroke-dasharray:5 4
+```
+
+범례에서 컨테이너는 애플리케이션, 저장소는 지속 기록이다. 화살표는 호출 또는 기록의 방향이다. Qlib 자료 변환은 시나리오 CLI가 호출하는 Python 코드로 실행된다. 정책·시나리오 설명은 Git의 Markdown에서 관리한다. 로컬 런타임 원본·판본은 별도 파일에 둔다. [시장 조회 MCP](../ops/kis_market_mcp.py) · [시장 조회 서비스](../ops/kis_market_service.py) · [원천 입력 CLI](../ops/mnf_inputs.py) · [후보 MCP](../ops/mnf_mcp.py) · [연구 MCP](../ops/kis_research_mcp.py)
+
+## C4 레벨 3 컴포넌트
+
+시나리오·MNF 운용 CLI 하나를 확대한다. Codex 또는 사람이 CLI를 호출한다. Qlib 변환과 가짜 브로커 리허설은 이 CLI의 코드 경로다.
+
+```mermaid
+---
+title: Investment OS 현재 L3 - 시나리오·MNF 운용 CLI
+---
+flowchart TB
+    codex["<b>Codex</b><br/>외부 시스템<br/>연구·운용 호출"]
+    records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 파일<br/>자료 판본·계획·관측·결과")]
+    lean["<b>Lean 연구 런타임</b><br/>애플리케이션 · Lean / Docker<br/>오프라인 비교 실행"]
+    subgraph scenarios["애플리케이션 경계 · 시나리오·MNF 운용 CLI"]
+        cli["<b>명령 진입점</b><br/>컴포넌트 · Python argparse<br/>검증된 명령을 각 모듈에 전달한다"]
+        mnf["<b>MNF 거래일 운용</b><br/>컴포넌트 · mnf_operations.py<br/>동결·관측·시점별 판정·주간 교정"]
+        journal["<b>시나리오 기록</b><br/>컴포넌트 · journal.py<br/>계획 버전과 관측·복기를 남긴다"]
+        research["<b>자료 판본·전략 비교</b><br/>컴포넌트 · data.py / model.py / runs.py<br/>판본 검증·Qlib 변환·Lean 비교"]
+        rehearsal["<b>가짜 브로커 리허설</b><br/>컴포넌트 · rehearsal.py<br/>부분 체결·장애·재시작을 합성 검증한다"]
+    end
+    codex -->|"연구·MNF 운용 명령<br/>CLI"| cli
+    cli -->|"mnf freeze / record / day / week"| mnf
+    cli -->|"freeze / record / review"| journal
+    cli -->|"collect / import / derive / compare"| research
+    cli -->|"rehearse"| rehearsal
+    mnf -->|"거래일 계획·관측·주간 결과"| records
+    journal -->|"일지와 복기"| records
+    research -->|"판본·비교 결과"| records
+    research -->|"고정된 자료로 비교 실행"| lean
+    rehearsal -->|"리허설 상태·결과"| records
+    classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
+    class codex external
+    classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
+    class records store
+    classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
+    class lean,cli,mnf,journal,research,rehearsal primary
+    style scenarios fill:none,stroke:#747b85,stroke-dasharray:5 4
+```
+
+범례에서 컴포넌트는 같은 CLI 내의 코드 책임이다. 시나리오 저장소와 Lean은 컨테이너 바깥의 직접 의존성이다. 화살표는 호출 및 기록 방향이다. [CLI 진입점](../research/scenarios/__main__.py) · [MNF 거래일 운용](../research/mnf_operations.py) · [시나리오 기록](../research/scenarios/journal.py) · [자료 판본](../research/scenarios/data.py) · [Qlib 변환](../research/scenarios/model.py) · [Lean 비교](../research/scenarios/runs.py) · [리허설](../research/scenarios/rehearsal.py)
+
+## C4 레벨 4 코드
+
+MNF 거래일 운용 컴포넌트 중 `day_view()`의 구현을 보여준다. 계획 유효 시점, 관측, 신규 진입 조건, 기존 보유의 보호 조건을 같은 거래일에 대조한다.
+
+```mermaid
+flowchart LR
+    VIEW["함수 · day_view()"]
+    PLAN[("파일 · plan.json")]
+    VISIBLE["함수 · _visible()"]
+    OBS[("파일 · 장전·장중·장후 관측과 결과")]
+    ENTRY["함수 · _entry_view()"]
+    GUARD["함수 · _protection()"]
+    VIEW -->|판본 및 기준시각 검증| PLAN
+    VIEW -->|기준시각까지의 관측 요청| VISIBLE
+    VISIBLE -->|판본과 가용 시각 확인| OBS
+    VIEW -->|장전·장중 진입 조건 평가| ENTRY
+    VIEW -->|장중·종가 보호 조건 평가| GUARD
+```
+
+범례에서 사각형은 실제 Python 함수, 원통은 읽는 파일의 역할, 화살표는 함수 호출 또는 파일 읽기다. 기본 복기는 `outcome_blind`다. `--reveal`은 기준시각에 장후 과정 기록이 있을 때만 결과를 공개한다. 실행 결과는 조건 판정과 복기용 조회다. [day_view](../research/mnf_operations.py#L414) · [_visible](../research/mnf_operations.py#L313) · [_entry_view](../research/mnf_operations.py#L358) · [_protection](../research/mnf_operations.py#L336)
+
+## C4 지원 뷰 배포
+
+현재 배포는 개인 PC의 WSL2다. MCP는 Codex 세션에서 호출된다. 시장 조회 서비스는 WSL의 사용자 `systemd` 소켓에서 기동한다. Lean은 필요한 연구에서만 Docker로 실행한다.
+
+```mermaid
+flowchart TB
+    CIO["CIO · 사용자"]
+    SOURCES["외부 시스템 · KIS·KRX·DART·ECB"]
+    GH["외부 시스템 · 비공개 GitHub 저장소"]
+    subgraph WSL["배포 노드 · 개인 PC WSL2"]
+        SESSION["인스턴스 · Codex 세션"]
+        TOOLS["인스턴스 · MCP 도구·CLI"]
+        MARKET["인스턴스 · KIS 조회 서비스"]
+        DATA[("저장소 인스턴스 · 로컬 자료와 시나리오")]
+        REPO[("저장소 인스턴스 · Git 워크트리")]
+        subgraph DOCKER["배포 노드 · Docker"]
+            LEAN["인스턴스 · Lean 연구 작업"]
+        end
+    end
+    CIO -->|로컬 운용| SESSION
+    SESSION -->|MCP 및 CLI 호출| TOOLS
+    SESSION -->|정책·기록 읽기| REPO
+    TOOLS -->|시장 조회 소켓| MARKET
+    MARKET -->|KIS 시장정보 요청| SOURCES
+    TOOLS -->|공식 자료 개별 확인| SOURCES
+    TOOLS -->|자료·계획·관측·연구 기록| DATA
+    TOOLS -->|오프라인 연구 작업 시작| LEAN
+    REPO -->|문서·코드 동기화| GH
+```
+
+범례에서 WSL2와 Docker는 배포 노드, 내부 상자와 원통은 실행 또는 저장 인스턴스다. 화살표는 현재 호출과 Git 동기화 방향을 보여준다. GitHub 경로는 문서·코드 동기화에 쓰인다. 정책이 추적하는 Git 기록은 워크트리에, 런타임 자료는 시장 기록 디렉터리와 기본 `.local/scenarios`에 보관한다. [로컬 배포 인수 기록](08_INFRA_ACCEPTANCE.md) · [시나리오 로컬 실행](../research/scenarios/README.md)
+
+표기와 범위는 [C4 모델](https://c4model.com/diagrams) · [C4 다이어그램 점검 기준](https://c4model.com/diagrams/checklist) · [GitHub Mermaid 지원](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)을 따른다.
