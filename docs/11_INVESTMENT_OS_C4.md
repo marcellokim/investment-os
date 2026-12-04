@@ -2,7 +2,9 @@
 
 현재 구현, 실행 구조, 검증 증거를 기록한다. 기본 브랜치는 `main`이다. 제품의 [목표 C4와 인수 기준](12_INVESTMENT_OS_TARGET_C4.md), 투자·권한의 [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md)과 [인프라 정본](03_INFRASTRUCTURE_SPEC.md)을 함께 참조한다.
 
-**읽는 순서** · [검증 범위](#구현-현황) · [L1 시스템 컨텍스트](#c4-레벨-1-시스템-컨텍스트) · [L2 컨테이너](#c4-레벨-2-컨테이너) · [L3 컴포넌트](#c4-레벨-3-컴포넌트) · [L4 코드](#c4-레벨-4-코드) · [배포](#c4-지원-뷰-배포)
+**읽는 순서** · [검증 범위](#구현-현황) · [L1 시스템 컨텍스트](#c4-레벨-1-시스템-컨텍스트) · [L2 컨테이너](#c4-레벨-2-컨테이너) · [L3 컴포넌트](#c4-레벨-3-컴포넌트) · [L4 코드](#c4-레벨-4-코드)
+
+**지원 뷰** · [시스템 랜드스케이프](#c4-지원-뷰-시스템-랜드스케이프) · [동적](#c4-지원-뷰-동적) · [배포](#c4-지원-뷰-배포)
 
 ## 구현 현황
 
@@ -163,33 +165,108 @@ flowchart LR
 
 범례에서 사각형은 실제 Python 함수, 원통은 읽는 파일의 역할, 화살표는 함수 호출 또는 파일 읽기다. 기본 복기는 `outcome_blind`다. `--reveal`은 기준시각에 장후 과정 기록이 있을 때만 결과를 공개한다. 실행 결과는 조건 판정과 복기용 조회다. [day_view](../research/mnf_operations.py#L414) · [_visible](../research/mnf_operations.py#L313) · [_entry_view](../research/mnf_operations.py#L358) · [_protection](../research/mnf_operations.py#L336)
 
-## C4 지원 뷰 배포
+## C4 지원 뷰 시스템 랜드스케이프
 
-현재 배포는 개인 PC의 WSL2다. MCP는 Codex 세션에서 호출된다. 시장 조회 서비스는 WSL의 사용자 `systemd` 소켓에서 기동한다. Lean은 필요한 연구에서만 Docker로 실행한다.
+범위는 CIO의 현재 로컬 투자 연구·운용과 프로젝트 문서 관리다. CIO가 사용하는 Codex와 GitHub, 투자 기록을 관리하는 Investment OS, 자료를 제공하는 시스템을 같은 수준에서 본다. GitHub는 코드와 문서 동기화에 쓰인다. 시장 조회, 장중 판정과 복기의 실행 경로는 로컬이다. [C4 시스템 랜드스케이프](https://c4model.com/diagrams/system-landscape)
 
 ```mermaid
+---
+title: Investment OS 현재 지원 뷰 - 개인 투자 운영의 시스템 랜드스케이프
+---
+flowchart TB
+    CIO["CIO · 사람"]
+    CODEX["<b>Codex</b><br/>투자 인터페이스"]
+    IOS["<b>Investment OS</b><br/>연구·계획·관측·복기"]
+    GITHUB["<b>GitHub</b><br/>비공개 코드·문서"]
+    KIS["<b>KIS 시장정보</b><br/>시세·지수·업종"]
+    KRX["<b>KRX</b><br/>시장 통계"]
+    DART["<b>DART</b><br/>공시·정정"]
+    ECB["<b>ECB</b><br/>환율"]
+    CIO -->|"질문·판단·검토"| CODEX
+    CIO -->|"문서·변경 이력 검토"| GITHUB
+    CODEX -->|"자료·계획·판정·복기 호출"| IOS
+    IOS -->|"코드·문서 동기화"| GITHUB
+    IOS -->|"시장정보 조회"| KIS
+    IOS -->|"과거 통계 표본 확인"| KRX
+    IOS -->|"공시 표본 확인"| DART
+    IOS -->|"환율 표본 확인"| ECB
+    classDef actor fill:#123b64,stroke:#123b64,color:#fff
+    classDef system fill:#f0f1f4,stroke:#747b85,color:#232833
+    class CIO actor
+    class CODEX,IOS,GITHUB,KIS,KRX,DART,ECB system
+```
+
+범례에서 남색은 사람, 회색은 소프트웨어 시스템이다. 화살표는 사용, 조회 또는 동기화 방향이다. GitHub 동기화는 운영자의 Git 작업이다. [로컬 운영 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) · [인수인계](../HANDOFF.md#현재-작업)
+
+## C4 지원 뷰 동적
+
+시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 기존 시나리오 판본과 구조화된 관측 입력을 전제로 한다. 그림은 합성 회귀에서 확인한 동작을 사용자와 CLI 호출 순서로 표현한다. 호출 사이의 자료 준비와 명령 실행은 Codex 세션에서 진행하는 수동 운용이다. [C4 동적 다이어그램](https://c4model.com/diagrams/dynamic) · [합성 인수 테스트](../tests/test_mnf_operations.py#L102)
+
+```mermaid
+sequenceDiagram
+    title Investment OS 현재 동적 뷰 - 장전 미확인과 기존 보유 보호 복기
+    autonumber
+    actor CIO
+    participant C as Codex
+    participant CLI as 시나리오·MNF 운용 CLI
+    participant S as 시나리오 저장소
+    CIO->>C: 거래일 계획과 기존 보호 검토
+    C->>CLI: 기존 판본을 참조해 mnf freeze
+    CLI->>S: 거래일 계획과 시나리오 판본 기록
+    C->>CLI: CIO 미확인 상태로 pre_open 기록
+    CLI->>S: 장전 관측과 확인 여부 기록
+    C->>CLI: mnf record로 장중 관측 기록
+    CLI->>S: 출처·가용 시각·가격 종류를 갖춘 관측 추가
+    C->>CLI: mnf day로 해당 시점의 판정 요청
+    CLI->>S: 계획과 기준시각에 가용한 관측 읽기
+    CLI-->>C: 장전 확인이 필요한 신규 보류와 기존 보유 보호 판정
+    C->>CIO: 보류 사유와 보호 조건 표시
+    C->>CLI: outcome으로 결과 기록
+    CLI->>S: 과정 기록과 분리해 결과 보존
+    C->>CLI: 보고된 행동과 과정을 post_close로 기록
+    CLI->>S: 과정 복기 기록
+    C->>CLI: mnf day --reveal로 결과 공개 요청
+    CLI->>S: 장후 과정 기록과 결과 판본 조회
+    CLI-->>C: 과정과 결과를 연결한 복기
+```
+
+범례에서 CIO는 사람, 3개 참가자는 L2의 시스템·CLI·저장소다. 번호는 호출 순서, 실선은 전달·호출, 점선은 응답이다. 가격 조건의 진입·보호 판정은 관측 결과로 남는다. [Codex 실행 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약)
+
+## C4 지원 뷰 배포
+
+환경은 **현재 로컬 운용·연구용 WSL2**다. MCP는 Codex 세션에서 호출된다. 시장 조회 서비스는 WSL의 사용자 `systemd` 소켓에서 기동한다. Lean은 필요한 연구에서만 Docker로 실행한다. [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
+
+```mermaid
+---
+title: Investment OS 현재 배포 뷰 - 로컬 WSL2
+---
 flowchart TB
     CIO["CIO · 사용자"]
     SOURCES["외부 시스템 · KIS·KRX·DART·ECB"]
     GH["외부 시스템 · 비공개 GitHub 저장소"]
     subgraph WSL["배포 노드 · 개인 PC WSL2"]
         SESSION["인스턴스 · Codex 세션"]
-        TOOLS["인스턴스 · MCP 도구·CLI"]
+        TOOLS["인스턴스 · 시장·후보·연구 MCP와 원천 입력 CLI"]
+        SCENARIOS["인스턴스 · 시나리오·MNF 운용 CLI"]
         MARKET["인스턴스 · KIS 조회 서비스"]
-        DATA[("저장소 인스턴스 · 로컬 자료와 시나리오")]
+        DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
+        JOURNAL[("저장소 인스턴스 · 시나리오 저장소")]
         REPO[("저장소 인스턴스 · Git 워크트리")]
         subgraph DOCKER["배포 노드 · Docker"]
             LEAN["인스턴스 · Lean 연구 작업"]
         end
     end
     CIO -->|로컬 운용| SESSION
-    SESSION -->|MCP 및 CLI 호출| TOOLS
+    SESSION -->|MCP와 입력 CLI 호출| TOOLS
+    SESSION -->|계획·판정·복기 명령| SCENARIOS
     SESSION -->|정책·기록 읽기| REPO
     TOOLS -->|시장 조회 소켓| MARKET
     MARKET -->|KIS 시장정보 요청| SOURCES
     TOOLS -->|공식 자료 개별 확인| SOURCES
-    TOOLS -->|자료·계획·관측·연구 기록| DATA
-    TOOLS -->|오프라인 연구 작업 시작| LEAN
+    TOOLS -->|시장 자료·후보 초안·표본 연구| DATA
+    SCENARIOS -->|계획·관측·복기·비교 결과| JOURNAL
+    TOOLS -->|오프라인 표본 연구 요청| LEAN
+    SCENARIOS -->|전략 비교 실행| LEAN
     REPO -->|문서·코드 동기화| GH
 ```
 
