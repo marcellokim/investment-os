@@ -8,7 +8,7 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **GitHub 연결:** WSL 사용자 PATH의 `gh`는 `marcellokim` 계정으로 인증돼 있다. 로컬 `origin`은 [비공개 `marcellokim/investment-os`](https://github.com/marcellokim/investment-os)다. 이 저장소의 `.git/config`에만 `gh` HTTPS 인증을 설정했다. `work/kis-mnf-mcp`의 작업은 `main`에 반영했다. 이후 완료한 변경은 `main`에 반영해 원격과 대조한다. GitHub PR 자동 머지는 개별 PR에서 선택할 수 있다. KIS 공식 XLSX 사본과 Windows 파일 메타데이터는 로컬에 둔다.
 
-- **C4와 구현 기준:** [C4와 구현 현황](docs/11_INVESTMENT_OS_C4.md)에 목표 구조와 조사·판단·관측·복기가 이어지는 흐름을 현재 구조와 함께 둔다. 장전 브리핑은 첫 구현 구간이다. 첫 제품 인수는 실제 자료와 고정된 계획에서 장중 관측·장후 복기·다음 계획까지 같은 근거를 추적하는 것이다. 2026-12-03 기본 회귀 148개 중 147개 통과, 제외된 Qlib 시험은 별도 환경의 시나리오 9개에 포함해 통과했다.
+- **C4와 구현 기준:** [구현 현황과 현재 C4](docs/11_INVESTMENT_OS_C4.md)에서 실제 연결과 검증 증거를 확인한다. [목표 C4와 제품 인수 기준](docs/12_INVESTMENT_OS_TARGET_C4.md)은 조사·판단·관측·복기가 이어지는 목표를 그린다. 장전 브리핑을 먼저 연결하고, 첫 제품 인수에서 고정된 계획의 근거가 장중 관측·장후 복기·다음 계획에 이어지는지 확인한다.
 
 - **MNF 문서 검수:** [직장인 스윙 상세 운영 절차](research/investor-methods/mnf-office-worker-operating-manual.md), [시나리오 판단·제안 규칙](research/investor-methods/mnf-scenario-judgment-rules.md), [게시글별 검수 원장](research/investor-methods/mnf-article-review.md). 182편을 ID로 정리했다. 본문 근거 172편 중 이번에 직접 대조한 글은 38편이다. 적용 조건·금지·예외를 192개 규칙으로 연결했다. 원문의 C등급 제한 허용과 현 제품의 신규 차단은 별도 판단으로 기록했다. 전체 검수에는 게시글 전체 목록과 이용 권한이 확인된 본문 묶음 또는 접근 경로가 필요하다.
 
