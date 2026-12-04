@@ -99,6 +99,79 @@ class MnfOperationsTests(unittest.TestCase):
                              "adherence": "followed", "error_codes": []}],
                 "metrics": {"minutes": 12, "missed_checks": 1, "intraday_interventions": 0, "plan_deviations": None}}
 
+    def command(self, *args, value=None):
+        if value is not None:
+            path = self.root / "cli-input.json"
+            write(path, value)
+            args = (*args, str(path))
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(["--store", str(self.root), "mnf", *args]), 0)
+        return json.loads(output.getvalue())
+
+    def test_briefing_to_next_session_through_cli(self):
+        first = self.command("freeze", value=self.plan())
+        pre = self.pre(MONDAY)
+        pre["evidence"]["available_at"] = at(MONDAY, "08:45")
+        receipt = self.command("record", MONDAY, "pre_open", value=pre)
+        early = self.command("brief", MONDAY, "--at", at(MONDAY, "08:44"))
+        self.assertEqual(early["changes"]["finality"], "missing")
+        self.assertIsNone(early["changes"]["record_id"])
+        self.assertEqual(early["next_checks"]["entry"]["status"], "pre_open_missing")
+        self.assertEqual(early["holding_impact"]["holdings"][0]["impact"], "unknown")
+
+        args = ("brief", MONDAY, "--at", at(MONDAY, "08:45"))
+        brief = self.command(*args)
+        self.assertEqual(brief["plan_id"], first["plan_id"])
+        self.assertEqual(brief["changes"]["record_id"], receipt["record_id"])
+        self.assertEqual(brief["changes"]["evidence"], pre["evidence"])
+        self.assertEqual(brief["next_checks"]["entry"]["status"], "manual_required")
+        self.assertEqual(brief["holding_impact"]["holdings"][0]["impact"], "no_material_exception_recorded")
+        self.assertEqual(brief["holding_impact"]["holdings"][0]["conditions"], first["plan"]["holdings"][0]["conditions"])
+        self.assertFalse(brief["order_authorized"])
+
+        intra = self.command("record", MONDAY, "intraday", value=self.intra(MONDAY, "09:10"))
+        day = self.command("day", MONDAY, "--at", at(MONDAY, "09:20"))
+        self.assertEqual(day["plan_id"], brief["plan_id"])
+        self.assertEqual(day["entry"]["status"], brief["next_checks"]["entry"]["status"])
+        self.assertEqual(day["intraday"][0]["record"]["record_id"], intra["record_id"])
+        self.assertEqual(day["intraday"][0]["held_protection"][0]["planned_response"], "watch")
+        close = self.command("record", MONDAY, "post_close", value=self.close(MONDAY))
+        self.assertEqual(self.command("day", MONDAY)["post_close"]["record_id"], close["record_id"])
+        next_plan = self.command("freeze", value=self.plan(TUESDAY, MONDAY))
+        self.assertEqual(next_plan["prior_plan_id"], brief["plan_id"])
+        self.assertEqual(next_plan["prior_post_close_id"], close["record_id"])
+        self.assertEqual(next_plan["scenarios"]["005930"], brief["scenarios"]["005930"])
+        self.assertEqual(brief, self.command(*args))
+        with self.assertRaisesRegex(ValueError, "cutoff must precede"):
+            mnf.briefing(self.root, MONDAY, at=at(MONDAY, "09:00"))
+
+    def test_briefing_distinguishes_no_signal_provisional_input_and_material_correction(self):
+        mnf.freeze(self.root, self.plan())
+        provisional = self.pre(MONDAY, confirm=True)
+        provisional["evidence"] = evidence(MONDAY, "08:35", finality="provisional")
+        mnf.record(self.root, MONDAY, "pre_open", provisional)
+        missing = mnf.briefing(self.root, MONDAY, at=at(MONDAY, "08:36"))
+        self.assertEqual(missing["changes"]["finality"], "provisional")
+        self.assertEqual(missing["next_checks"]["entry"]["status"], "information_missing")
+        mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY, confirm=True))
+        normal = mnf.briefing(self.root, MONDAY, at=at(MONDAY, "08:45"))
+        self.assertEqual(normal["next_checks"]["entry"]["status"], "awaiting_open")
+        mnf.record(self.root, MONDAY, "intraday", self.intra(MONDAY, "09:10", price=99))
+        self.assertEqual(mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:10"))["entry"]["status"], "unmet")
+
+        amendment = {"kind": "disclosure_correction", "scope": "000660", "reason": "정정 내용 검토", "material": True}
+        corrected = self.pre(MONDAY, confirm=True, exception=amendment)
+        corrected["evidence"] = evidence(MONDAY, "08:55")
+        mnf.record(self.root, MONDAY, "pre_open", corrected)
+        updated = mnf.briefing(self.root, MONDAY, at=at(MONDAY, "08:56"))
+        self.assertEqual(updated["next_checks"]["entry"]["status"], "manual_required")
+        self.assertEqual(updated["next_checks"]["entry"]["exceptions"], [amendment])
+        self.assertEqual(updated["holding_impact"], normal["holding_impact"])
+        self.assertEqual(updated["plan_id"], normal["plan_id"])
+        review = mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:10"))
+        self.assertEqual(review["entry"]["status"], "manual_required")
+        self.assertEqual(review["intraday"][0]["held_protection"][0]["planned_response"], "watch")
+
     def test_daily_to_weekly_with_unanswered_open_and_same_scenario_next_session(self):
         first = mnf.freeze(self.root, self.plan())
         mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY))
@@ -215,6 +288,9 @@ class MnfOperationsTests(unittest.TestCase):
         with patch.object(mnf, "now", return_value=at(MONDAY, "09:11")):
             mnf.record(self.root, MONDAY, "intraday", quote)
             view = mnf.day_view(self.root, MONDAY)
+            brief = mnf.briefing(self.root, MONDAY, at=at(MONDAY, "08:56"))
+        self.assertEqual(brief["changes"]["record_id"], view["pre_open"]["record_id"])
+        self.assertIsNone(brief["next_checks"]["confirmed_symbol"])
         self.assertEqual(view["pre_open"]["value"]["evidence"]["at"], at(MONDAY, "08:40"))
         self.assertEqual(view["entry"]["status"], "condition_met")
         self.assertEqual(mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:10"))["entry"]["status"], "information_missing")

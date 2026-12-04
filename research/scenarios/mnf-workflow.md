@@ -28,13 +28,28 @@ Codex는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로
 scenario_python="$PWD/.local/scenario-venv/bin/python"
 "$scenario_python" -B -m research.scenarios mnf freeze "$plan_file"
 "$scenario_python" -B -m research.scenarios mnf record "$day" pre_open "$pre_open_file"
+"$scenario_python" -B -m research.scenarios mnf brief "$day"
 "$scenario_python" -B -m research.scenarios mnf record "$day" intraday "$observation_file"
 "$scenario_python" -B -m research.scenarios mnf day "$day"
 "$scenario_python" -B -m research.scenarios mnf record "$day" post_close "$review_file"
 "$scenario_python" -B -m research.scenarios mnf record "$day" outcome "$outcome_file"
 "$scenario_python" -B -m research.scenarios mnf day "$day" --reveal
+"$scenario_python" -B -m research.scenarios mnf freeze "$next_plan_file"
 "$scenario_python" -B -m research.scenarios mnf week "$monday" --review "$week_file"
 ```
+
+### 장전 브리핑
+
+Codex는 계획을 고정하고 확인된 자료를 기존 `pre_open` 입력으로 기록합니다. `mnf brief`는 저장된 계획과 기준시각에 이용할 수 있었던 장전 기록을 조회합니다. 장이 열린 뒤 재현할 때는 `--at "$pre_open_cutoff"`에 개장 전 시각과 시간대 오프셋을 넘깁니다.
+
+| 출력 | Codex가 보여줄 내용 |
+| --- | --- |
+| `changes` | 밤사이·국내 시장·업종 관측, 중요 예외, 장전 기록 ID, 출처·관측 시각·가용 시각·확정 상태. `missing`, `provisional`, `conflicting`은 확인된 변화와 구분합니다. |
+| `holding_impact` | 보유별 기존 보호 조건과 그 종목 또는 시장에 해당하는 중요 예외. `no_material_exception_recorded`는 저장된 장전 입력에 해당 예외가 없었다는 뜻입니다. |
+| `candidates_and_prohibitions` | 고정된 시장 허가, 후보 역할, 신규 진입 조건과 금지 사항, 이에 대한 장전 관측을 보여줍니다. |
+| `next_checks` | 첫 확인 시각, CIO 확인 여부, 선행 조건 판정. `awaiting_open`은 개장 이후 조건 평가를 기다리는 상태입니다. `manual_required`, `pre_open_missing`, `information_missing`, `new_risk_blocked`는 보류 이유를 드러냅니다. |
+
+같은 `plan_id`로 장중 판정과 장후 복기를 조회합니다. 다음 거래일 계획에는 `prior_plan_id`와 `prior_post_close_id`가 남습니다. 기록의 고정된 근거와 Codex의 해석은 따로 표시합니다. 브리핑 입력은 저장된 `pre_open` 관측이며, 원천 자료의 자동 수집과 중요도 판정은 후속 범위입니다.
 
 | 입력 | 주요 필드 |
 | --- | --- |

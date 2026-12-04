@@ -355,19 +355,11 @@ def _protection(plan, event, *, closing=False):
     return reports
 
 
-def _entry_view(plan, pre, intraday, at):
-    entry = plan.get("entry")
-    if entry is None:
-        return {"status": "no_entry_plan", "reason": plan["no_entry_reason"]}
+def _entry_block(plan, pre, events):
+    entry = plan["entry"]
     code = entry["symbol"]
-    _, _, opening, _ = _session(plan["session"])
-    if at < opening:
-        return {"status": "awaiting_open", "symbol": code}
-    if at >= timestamp(entry["expires_at"]):
-        return {"status": "expired", "symbol": code}
     candidate = next(row for row in plan["candidates"] if row["role"] == "active")
     permission = plan["market"]["permission"]
-    events = [item["value"] for item in intraday]
     if (permission in {"denied", "unknown"} or permission == "selective" and candidate["group"] not in plan["market"]["groups"]
             or any(item.get("permission") in {"denied", "unknown"} for item in events)):
         return {"status": "new_risk_blocked", "symbol": code}
@@ -382,6 +374,22 @@ def _entry_view(plan, pre, intraday, at):
         return {"status": "manual_required", "symbol": code, "exceptions": exceptions}
     if entry["manual_required"] and prior.get("confirmed_symbol") != code:
         return {"status": "manual_required", "symbol": code}
+
+
+def _entry_view(plan, pre, intraday, at):
+    entry = plan.get("entry")
+    if entry is None:
+        return {"status": "no_entry_plan", "reason": plan["no_entry_reason"]}
+    code = entry["symbol"]
+    _, _, opening, _ = _session(plan["session"])
+    if at < opening:
+        return {"status": "awaiting_open", "symbol": code}
+    if at >= timestamp(entry["expires_at"]):
+        return {"status": "expired", "symbol": code}
+    events = [item["value"] for item in intraday]
+    block = _entry_block(plan, pre, events)
+    if block is not None:
+        return block
     first = timestamp(entry["first_check_at"])
     if at < first:
         return {"status": "not_due", "symbol": code}
@@ -449,6 +457,50 @@ def day_view(root, day, *, at=None, reveal=False):
             raise ValueError("record the process review before viewing outcomes")
         result.update(review="outcomes_revealed", outcomes=_visible(path, "outcome", at, book))
     return result
+
+
+def briefing(root, day, *, at=None):
+    view = day_view(root, day, at=at)
+    plan = view["plan"]
+    if timestamp(view["as_of"]) >= timestamp(plan["session"]["open"]):
+        raise ValueError("briefing cutoff must precede session opening; use --at to replay")
+
+    record = view["pre_open"]
+    observed = record["value"] if record else {}
+    evidence = observed.get("evidence")
+    finality = evidence["finality"] if evidence else "missing"
+    exceptions = observed.get("exceptions", [])
+    holdings = []
+    for holding in plan["holdings"]:
+        material = [item for item in exceptions if item["material"] and item["scope"] in {"market", holding["symbol"]}]
+        impact = "no_material_exception_recorded" if finality == "final" else "unknown"
+        if material:
+            impact = "review_required"
+        holdings.append({**holding, "impact": impact, "exceptions": material})
+
+    entry = plan.get("entry")
+    entry_status = view["entry"]
+    if entry:
+        entry_status = _entry_block(plan, record, ()) or entry_status
+    return {
+        "session": plan["session"], "mode": plan["mode"], "as_of": view["as_of"],
+        "plan_id": view["plan_id"], "plan_evidence": plan["evidence"], "scenarios": view["scenarios"],
+        "prior_plan_id": view["prior_plan_id"], "prior_post_close_id": view["prior_post_close_id"],
+        "changes": {"record_id": record["record_id"] if record else None, "status": view["pre_open_status"],
+                    "finality": finality, "evidence": evidence,
+                    "observations": {field: observed.get(field) for field in ("overnight", "domestic_market", "sectors")},
+                    "exceptions": exceptions},
+        "holding_impact": {"observation": observed.get("holdings"), "holdings": holdings},
+        "candidates_and_prohibitions": {"market_plan": plan["market"], "sector_plan": plan["sectors"],
+                                        "candidates": plan["candidates"],
+                                        "prohibitions": plan["prohibitions"], "entry_plan": entry,
+                                        "candidate_observation": observed.get("candidates"),
+                                        "prohibition_observation": observed.get("prohibitions")},
+        "next_checks": {"entry": entry_status, "user_checked": observed.get("user_checked"),
+                        "confirmed_symbol": observed.get("confirmed_symbol"),
+                        "first_check_at": entry["first_check_at"] if entry else None},
+        "order_authorized": False,
+    }
 
 
 def week(root, monday, value=None):

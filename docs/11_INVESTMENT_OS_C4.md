@@ -8,7 +8,7 @@
 
 ## 구현 현황
 
-**현재 단계는 운용 기능의 구현과 개별 확인이다.** 국내 주식 데이터 조회, 후보 초안, 거래일 계획 고정, 보유 보호 판정과 복기는 실행할 수 있다. Codex가 자료를 판단으로 바꾸고 그 판단을 다음 거래일까지 추적하는 경로의 인수 증거는 아직 없다.
+**현재 단계는 거래일 운용 경로의 구현과 저장 자료 리허설이다.** 장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 거래일 계획을 같은 계획 계보로 연결했다. 실제 거래일에 자료 제공부터 의사결정까지 운영하는 검증은 남았다.
 
 | 항목 | 현재 확인 범위 |
 | --- | --- |
@@ -18,11 +18,11 @@
 | 장중·장후·주간 | **구현·합성 검증**. 무응답·허가 하향·가격 종류·만료, 기존 보유의 보호, 결과 가림 복기, 다음 거래일과 주간 교정 이월. 기존 실자료 사례에는 관찰과 미진입 복기 기록이 있다. [운용 회귀](../tests/test_mnf_operations.py) · [기존 미진입 사례](../research/2025-03-27-mnf-krx/review-2026-12-03.md) |
 | MNF를 읽는 Codex | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
-| 장전 브리핑 제품 경로 | **미연결**. Codex가 기존 도구와 CLI를 수동으로 조합할 수 있고, CLI는 구조화된 장전 입력을 받는다. 원천 자료와 계획을 묶어 브리핑을 만드는 단일 경로의 인수 증거는 없다. [운용 입력 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 장전 브리핑 제품 경로 | **구현·합성 검증**. `mnf brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
 | 주문·계좌·배포 | **미연결**. 리허설은 가짜 브로커를 사용한다. 운용 환경은 로컬 WSL이며 원격 VPC와 실제 증권사 계좌·주문 연결은 별도 인수 범위다. |
 | 운용 전용 시작점 | **설계 후보**. Codex는 현재 저장소 세션이 인터페이스다. 전용 `operate/` 세션과 별도 쓰기 경계는 미적용이다. |
 
-2026-12-03 KST 워크트리 재검증에서 기본 회귀 148개 중 147개가 통과했다. 기본 환경에서 건너뛴 Qlib 1개는 전용 환경의 시나리오 시험 9개에 포함해 통과했다. 로컬 회귀와 서비스 상태를 대조했다. 실제 하루 전체를 잇는 운용과 업무 일정 속 반복 사용의 개입·누락·소요 시간은 미검증이다.
+2026-12-04 KST WSL의 합성 저장소에서 별도 CLI 호출로 장전 기록 ID, 장중 보호 판정, 장후 복기 ID와 다음 계획의 직전 참조를 대조했다. 기본 회귀 150개 중 149개가 통과했다. 기본 환경에서 건너뛴 Qlib 1개는 전용 환경의 시나리오 시험 9개에 포함해 통과했다. 실자료 연결과 실제 업무 일정에서 개입·누락·소요 시간을 측정하는 검증은 남았다.
 
 ## C4 레벨 1 시스템 컨텍스트
 
@@ -140,7 +140,7 @@ flowchart TB
         rehearsal["<b>가짜 브로커 리허설</b><br/>컴포넌트 · rehearsal.py<br/>부분 체결·장애·재시작을 합성 검증한다"]
     end
     codex -->|"연구·MNF 운용 명령<br/>CLI"| cli
-    cli -->|"mnf freeze / record / day / week"| mnf
+    cli -->|"mnf freeze / record / brief / day / week"| mnf
     cli -->|"freeze / record / review"| journal
     cli -->|"collect / import / derive / compare"| research
     cli -->|"rehearse"| rehearsal
@@ -179,7 +179,7 @@ flowchart LR
     VIEW -->|장중·종가 보호 조건 평가| GUARD
 ```
 
-범례에서 사각형은 실제 Python 함수, 원통은 읽는 파일의 역할, 화살표는 함수 호출 또는 파일 읽기다. 기본 복기는 `outcome_blind`다. `--reveal`은 기준시각에 장후 과정 기록이 있을 때만 결과를 공개한다. 실행 결과는 조건 판정과 복기용 조회다. [day_view](../research/mnf_operations.py#L414) · [_visible](../research/mnf_operations.py#L313) · [_entry_view](../research/mnf_operations.py#L358) · [_protection](../research/mnf_operations.py#L336)
+범례에서 사각형은 실제 Python 함수, 원통은 읽는 파일의 역할, 화살표는 함수 호출 또는 파일 읽기다. `briefing()`은 같은 `day_view()`와 신규 진입 선행 조건을 재사용한다. 기본 복기는 `outcome_blind`다. `--reveal`은 기준시각에 장후 과정 기록이 있을 때만 결과를 공개한다. [briefing](../research/mnf_operations.py#L462) · [day_view](../research/mnf_operations.py#L422) · [_visible](../research/mnf_operations.py#L313) · [_entry_view](../research/mnf_operations.py#L379) · [_protection](../research/mnf_operations.py#L336)
 
 ## C4 지원 뷰 시스템 랜드스케이프
 
@@ -218,7 +218,7 @@ flowchart TB
 
 ## C4 지원 뷰 동적
 
-시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 기존 시나리오 판본과 구조화된 관측 입력을 전제로 한다. 그림은 합성 회귀에서 확인한 동작을 사용자와 CLI 호출 순서로 표현한다. 호출 사이의 자료 준비와 명령 실행은 Codex 세션에서 진행하는 수동 운용이다. [C4 동적 다이어그램](https://c4model.com/diagrams/dynamic) · [합성 인수 테스트](../tests/test_mnf_operations.py#L102)
+시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 기존 시나리오 판본과 구조화된 관측 입력을 전제로 한다. 그림은 합성 회귀에서 확인한 동작을 사용자와 CLI 호출 순서로 표현한다. 호출 사이의 자료 준비와 명령 실행은 Codex 세션에서 진행하는 수동 운용이다. [C4 동적 다이어그램](https://c4model.com/diagrams/dynamic) · [합성 인수 테스트](../tests/test_mnf_operations.py#L111)
 
 ```mermaid
 sequenceDiagram
@@ -233,6 +233,8 @@ sequenceDiagram
     CLI->>S: 거래일 계획과 시나리오 판본 기록
     C->>CLI: CIO 미확인 상태로 pre_open 기록
     CLI->>S: 장전 관측과 확인 여부 기록
+    C->>CLI: mnf brief로 개장 전 기준시각 조회
+    CLI-->>C: 관측 판본·보유 영향·신규 보류·다음 확인
     C->>CLI: mnf record로 장중 관측 기록
     CLI->>S: 출처·가용 시각·가격 종류를 갖춘 관측 추가
     C->>CLI: mnf day로 해당 시점의 판정 요청
@@ -246,6 +248,8 @@ sequenceDiagram
     C->>CLI: mnf day --reveal로 결과 공개 요청
     CLI->>S: 장후 과정 기록과 결과 판본 조회
     CLI-->>C: 과정과 결과를 연결한 복기
+    C->>CLI: 다음 거래일 계획 고정
+    CLI->>S: 직전 계획 ID와 복기 ID 연결
 ```
 
 범례에서 CIO는 사람, 3개 참가자는 L2의 시스템·CLI·저장소다. 번호는 호출 순서, 실선은 전달·호출, 점선은 응답이다. 가격 조건의 진입·보호 판정은 관측 결과로 남는다. [Codex 실행 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약)
