@@ -2,6 +2,8 @@
 
 > Hermes 관련 절차는 이전 운영 기록이다. 현재 인터페이스와 운영 경계는 [03 인프라 정본](03_INFRASTRUCTURE_SPEC.md)을 따른다.
 
+2026-12-04 KST 1차 원격 운영 기준으로 Lightsail 서울 4GB와 로컬 SQLite를 확정했다. 아래 VPS 표는 당시 비교 기록이다. 현행 인수 순서와 별도 배포 승인은 [목표 C4 마일스톤](12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)을 따른다.
+
 2026-11-30 KST 최초 로컬 점검. 연구만. 서버·계정·구독·키·주문 연결·외부 전송 없음. 후속 Windows Aside 연결 결과 및 적용 전 운영 설정은 [07](07_HERMES_OPERATING_PROFILE.md) 참조.
 
 ## 현재 환경과 채널
