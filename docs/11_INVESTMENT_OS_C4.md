@@ -8,7 +8,7 @@
 
 ## 구현 현황
 
-**현재 단계는 거래일 운용 경로의 구현과 저장 자료 리허설이다.** 장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 거래일 계획을 같은 계획 계보로 연결했다. 실제 거래일에 자료 제공부터 의사결정까지 운영하는 검증은 남았다.
+**현재 단계는 WSL 포워드 대기와 로컬 SQLite 인수다.** 장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 거래일 계획을 같은 계획 계보로 연결했다. 가짜 브로커는 제출 의도와 대사 이력을 별도 SQLite 원장에 기록한다. 실제 거래일 운용과 실계좌 조회는 인수 대기다.
 
 WSL 포워드 인수는 12월 7~9일 개장일과 기존 조회 소켓을 확인했다. 직전 확정 자료의 4거래일 회고 연결은 실제 시점 검증과 구분해 기록한다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md)
 
@@ -23,8 +23,11 @@ WSL 포워드 인수는 12월 7~9일 개장일과 기존 조회 소켓을 확인
 | 장전 브리핑 제품 경로 | **구현·합성 검증**. `mnf brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
 | CIO 선택지 | **구현·합성 검증**. `mnf options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `mnf record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
 | 운용 진입점 | `python3 -m research.mnf`는 표준 라이브러리와 로컬 기록으로 브리핑·선택지·복기를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [연구 CLI](../research/scenarios/__main__.py) |
-| 주문·계좌·배포 | **미연결**. 리허설은 가짜 브로커를 사용한다. 운용 환경은 로컬 WSL이며 원격 VPC와 실제 증권사 계좌·주문 연결은 별도 인수 범위다. |
+| 주문·대사 리허설 | **SQLite 합성 검증**. 타임아웃, 제출 직후 종료, 부분체결 중 잔량 취소, 승인 회수, 수기 주문, 복원 후 중복 제출 차단을 재현했다. `brief`, `day`, `options`는 요청한 리허설을 동일 합성 계획 ID와 조회 시각에서만 표시한다. [원장·복원 절차](../research/scenarios/README.md#재량-복기와-가짜-브로커) |
+| 계좌·배포 | **인수 대기**. 기존 KIS 시세 경로를 사용한다. 계좌 조회 및 원격 배포는 별도 승인 단계다. `python-kis` 2.1.6은 오프라인 요청 계약 불일치로 실행기 버전을 고정할 수 없다. [SDK 요청 대조](10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) |
 | 운용 전용 시작점 | **설계 후보**. Codex는 현재 저장소 세션이 인터페이스다. 전용 `operate/` 세션과 별도 쓰기 경계는 미적용이다. |
+
+2026-12-04 KST에 WSL의 일회성 `systemd` 서비스 두 개로 SQLite 리허설을 분리 실행했다. 체크포인트 4에서 저장·복원한 뒤 같은 ID `8af40ed70272`의 체크포인트 7까지 이어졌다. 가짜 주문 1개, 최종 보유·잔량 0, 실제 주문 0이었다. Qlib와 MCP 의존성을 갖춘 전체 회귀 158개가 통과했다. [원격 인수 절차](05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
 
 2026-12-04 KST WSL의 합성 저장소에서 별도 CLI 호출로 장전 기록 ID, 장중 보호 판정, 장후 복기 ID와 다음 계획의 직전 참조를 대조했다. 기본 회귀 150개 중 149개가 통과했다. 기본 환경에서 건너뛴 Qlib 1개는 전용 환경의 시나리오 시험 9개에 포함해 통과했다. 실자료 연결과 실제 업무 일정에서 개입·누락·소요 시간을 측정하는 검증은 남았다.
 
@@ -85,6 +88,7 @@ flowchart TB
         lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>오프라인 백테스트"]
         evidence[("<b>시장·후보·표본 연구</b><br/>저장소 · 로컬 파일<br/>KIS 이력, 후보 초안, 표본 연구 결과")]
         records[("<b>시나리오 저장소</b><br/>JSON 판본 · Qlib .bin<br/>계획·관측·복기·연구 결과")]
+        rehearsal[("<b>합성 주문 원장</b><br/>SQLite<br/>승인·의도·브로커 대사")]
     end
     codex -->|"시장 조회<br/>MCP"| market_mcp
     codex -->|"공식 원천 개별 확인<br/>CLI"| inputs
@@ -101,6 +105,8 @@ flowchart TB
     research_mcp -->|"KIS 이력 읽기·표본 연구 기록"| evidence
     operation -->|"계획·관측·선택·복기 읽기 및 쓰기"| records
     scenarios -->|"연구 자료·시나리오 판본과 결과 읽기 및 쓰기"| records
+    scenarios -->|"가짜 브로커 주문 의도·대사 저장"| rehearsal
+    operation -->|"같은 계획·시각의 리허설 조회"| rehearsal
     scenarios -->|"비교에 사용할 오프라인 작업 실행"| lean
     research_mcp -->|"정해진 오프라인 연구 호출"| lean
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
@@ -108,7 +114,7 @@ flowchart TB
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
     class market_mcp,market,inputs,screen,operation,scenarios,research_mcp,lean primary
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
-    class evidence,records store
+    class evidence,records,rehearsal store
     style ios fill:none,stroke:#747b85,stroke-dasharray:5 4
 ```
 
@@ -125,7 +131,7 @@ flowchart TB
 | 모델·점수 | **Microsoft Qlib (`pyqlib==0.9.7`)**, pandas, Qlib `LinearModel`의 Ridge | 불변 자료를 Qlib `.bin`으로 변환해 원본 값과 대조한다. 합성 자료에서 학습·검증과 표본 외 점수 비교를 실행했다. [패키지 고정값](../research/scenarios/requirements.txt) · [모델 코드](../research/scenarios/model.py) |
 | 체결 시뮬레이션 | **QuantConnect LEAN**, KIS Backtester의 `kis_backtest`, **Docker Engine 29.10.1 rootless** | 규칙과 Qlib 점수를 같은 체결·비용 조건으로 비교한다. `quantconnect/lean` Linux amd64 이미지를 다이제스트로 고정한다. [고정 실행기](../ops/kis_lean_runtime.sh) · [연구 인수](../research/scenarios/README.md#합성-인수) |
 | 시나리오·증거 저장 | **PyYAML 6.0.3**, JSON/CSV, Qlib `.bin`, Markdown/Git | YAML은 선언형 전략, JSON은 자료 판본·계획·관측·실행 결과, Markdown/Git은 정책과 연구 기록을 보존한다. [자료·판본 계약](../research/scenarios/README.md#판본과-한국-자료) |
-| 주문·대사 리허설 | **Python 가짜 브로커**, 후속 SDK **`python-kis` (import `pykis`)** | 부분 체결·타임아웃·재시작은 가짜 브로커로 검증했다. `python-kis` 실계좌·모의 주문 대사는 미연결이다. [리허설 계약](../research/scenarios/README.md#재량-복기와-가짜-브로커) · [SDK 저장소](https://github.com/Soju06/python-kis) |
+| 주문·대사 리허설 | **Python `sqlite3`**, **독립 파일 가짜 브로커** | 실행기 의도를 먼저 커밋하고 브로커 응답·대사를 별도로 저장한다. 보관한 SQLite 복원본으로 재시작해 중복 제출을 확인했다. [리허설 계약](../research/scenarios/README.md#재량-복기와-가짜-브로커) |
 
 ## C4 레벨 3 컴포넌트
 
@@ -282,6 +288,7 @@ flowchart TB
         MARKET["인스턴스 · KIS Open API REST / systemd"]
         DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
         JOURNAL[("저장소 인스턴스 · 시나리오 저장소")]
+        REHEARSAL[("저장소 인스턴스 · 합성 SQLite 주문 원장")]
         REPO[("저장소 인스턴스 · Git 워크트리")]
         subgraph DOCKER["배포 노드 · rootless Docker Engine"]
             LEAN["인스턴스 · quantconnect/lean"]
@@ -298,6 +305,8 @@ flowchart TB
     SCENARIOS -->|허용된 연구 자료 수집| SOURCES
     TOOLS -->|시장 자료·후보 초안·표본 연구| DATA
     OPERATION -->|계획·관측·CIO 판단·복기| JOURNAL
+    OPERATION -->|합성 원장 조회| REHEARSAL
+    SCENARIOS -->|가짜 브로커 대사 쓰기| REHEARSAL
     SCENARIOS -->|시나리오 판본·비교 결과| JOURNAL
     TOOLS -->|오프라인 표본 연구 요청| LEAN
     SCENARIOS -->|전략 비교 실행| LEAN

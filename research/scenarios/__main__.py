@@ -4,9 +4,10 @@ import argparse
 from datetime import timedelta
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
-from research import mnf
+from research import mnf, mnf_operations
 from . import journal
 from .data import DEFAULT_ROOT, load_dataset, locked, now, publish, read, record_failure, status, timestamp
 
@@ -96,6 +97,9 @@ def main(argv=None):
     review.add_argument("--reveal", action="store_true")
     rehearse = commands.add_parser("rehearse")
     rehearse.add_argument("--stop-after", type=int)
+    rehearse.add_argument("--fixture", type=Path, help="synthetic worker events in JSON")
+    rehearse.add_argument("--day", help="reference a frozen synthetic MNF trading day")
+    rehearse.add_argument("--backup-store", type=Path, help="restore a verified copy into a separate store")
     mnf.add_commands(commands.add_parser("mnf", help="open the daily MNF CLI (alias for python -m research.mnf)"))
     args = parser.parse_args(argv)
     if args.command == "mnf":
@@ -149,8 +153,12 @@ def main(argv=None):
             case "rehearse":
                 if args.stop_after is not None and args.stop_after < 1:
                     raise ValueError("stop-after must be positive")
-                result = rehearsal.run(root, fixtures.worker(), stop_after=args.stop_after)
-    except (KeyError, OSError, TypeError, ValueError, yaml.YAMLError, mnf_inputs.InputError) as exc:
+                book = mnf_operations.day_view(root, args.day) if args.day else None
+                fixture = read(args.fixture) if args.fixture else fixtures.worker()
+                result = rehearsal.run(root, fixture, stop_after=args.stop_after, book=book)
+                if args.backup_store:
+                    result["restored_copy"] = str(rehearsal.backup(root, result["rehearsal_id"], args.backup_store))
+    except (KeyError, OSError, TypeError, ValueError, sqlite3.Error, yaml.YAMLError, mnf_inputs.InputError) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from research import mnf_decisions
 from research.mnf_rules import plan_risk
-from research.scenarios import journal
+from research.scenarios import journal, order_ledger
 from research.scenarios.data import SYMBOL, digest, locked, now, numeric, read, session, timestamp, write
 from research.scenarios.rules import RELATIONS, integer, text
 
@@ -491,7 +491,7 @@ def _day_summary(path, book, at):
     }, (pre, intra)
 
 
-def day_view(root, day, *, at=None, reveal=False):
+def day_view(root, day, *, at=None, reveal=False, rehearsal=None):
     path, book, at = _read_day(root, day, at)
     result, (pre, intra) = _day_summary(path, book, at)
     plan = book["plan"]
@@ -512,15 +512,21 @@ def day_view(root, day, *, at=None, reveal=False):
         if not closing_review:
             raise ValueError("record the process review before viewing outcomes")
         result.update(review="outcomes_revealed", outcomes=_visible(path, "outcome", at, book))
+    if rehearsal:
+        result["rehearsal"] = order_ledger.status(root, rehearsal, book["plan_id"], at.isoformat())
     return result
 
 
-def options(root, day, request_id, focus, *, at=None):
-    view, _ = _day_summary(*_read_day(root, day, at))
-    return mnf_decisions.compare(view["decision_requests"], request_id, focus)
+def options(root, day, request_id, focus, *, at=None, rehearsal=None):
+    path, book, at = _read_day(root, day, at)
+    view, _ = _day_summary(path, book, at)
+    result = mnf_decisions.compare(view["decision_requests"], request_id, focus)
+    if rehearsal:
+        result["rehearsal"] = order_ledger.status(root, rehearsal, book["plan_id"], at.isoformat())
+    return result
 
 
-def briefing(root, day, *, at=None):
+def briefing(root, day, *, at=None, rehearsal=None):
     path, book, at = _read_day(root, day, at)
     plan = book["plan"]
     if at >= timestamp(plan["session"]["open"]):
@@ -542,7 +548,7 @@ def briefing(root, day, *, at=None):
         holdings.append({**holding, "impact": impact, "exceptions": material})
 
     entry = plan.get("entry")
-    return {
+    result = {
         "session": plan["session"], "mode": plan["mode"], "as_of": view["as_of"],
         "plan_id": view["plan_id"], "plan_evidence": plan["evidence"], "scenarios": view["scenarios"],
         "prior_plan_id": view["prior_plan_id"], "prior_post_close_id": view["prior_post_close_id"],
@@ -561,6 +567,9 @@ def briefing(root, day, *, at=None):
                         "first_check_at": entry["first_check_at"] if entry else None},
         "decision_requests": view["decision_requests"], "decisions": view["decisions"], "order_authorized": False,
     }
+    if rehearsal:
+        result["rehearsal"] = order_ledger.status(root, rehearsal, book["plan_id"], at.isoformat())
+    return result
 
 
 def week(root, monday, value=None):

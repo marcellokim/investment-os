@@ -4,6 +4,13 @@
 
 2026-12-04 KST 1차 원격 운영 기준으로 Lightsail 서울 4GB와 로컬 SQLite를 확정했다. 아래 VPS 표는 당시 비교 기록이다. 현행 인수 순서와 별도 배포 승인은 [목표 C4 마일스톤](12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)을 따른다.
 
+## Investment OS 원격 인수 절차
+
+1. **Lightsail 승인 전.** WSL 포워드 증거, SQLite 복원 결과 및 KIS 계좌 읽기·계약 결과를 확인한다. 인스턴스·IPv4·백업을 포함한 월 견적, 배포할 Git 커밋, 옮길 로컬 판본과 허용 자료 원천을 CIO가 승인한다. 키·계좌 자료는 배포 커밋과 일반 Git 이관에서 제외한다.
+2. **별도 저장소에서 원격 검증.** 서울 Lightsail의 Ubuntu LTS에 승인 커밋을 설치한다. `/etc` 배포 설정과 사용자 운용 기록을 분리한다. 합성 fixture를 일회성 `systemd` 서비스로 `rehearse --stop-after 4 --backup-store <별도 저장소>` 실행한 뒤 복원본에서 `rehearse`를 실행한다. WSL과 같은 리허설 ID·7개 체크포인트·가짜 주문 1개·최종 잔량 0을 대조한다. 실제 거래일 예약과 자료 경로는 CIO가 승인한 범위에서만 설정한다. 재시작 후 부팅·메모리·디스크·실제 청구를 확인한다. [SQLite 복원 명령](../research/scenarios/README.md#재량-복기와-가짜-브로커)
+3. **사설 EC2 인수.** 네트워크·실행·백업·알림을 포함한 별도 월비용과 배포 범위를 확정한다. CIO의 Session Manager 권한과 Codex의 조회·초안 권한을 분리한다. 실행기에서만 브로커 키를 읽을 수 있어야 한다. 고정 출구 IP, 외부 장애 알림, 주문 비활성 상태의 계좌 대사, 긴급 중단, 복원 후 첫 상태 대조를 확인한다. [AWS Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html) · [AWS NAT Gateway](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)
+4. **전환과 롤백.** 구 호스트에서 신규 작업을 잠그고 진행 중인 주문·작업을 대조한다. 원장의 일관된 백업과 근거 판본을 새 호스트의 별도 경로에 복원한다. 구 호스트의 작업을 중지한 뒤 새 호스트 하나만 활성화한다. 이상 시 새 호스트를 먼저 중지하고 최신 원장·증권사 상태를 확인하기 전에는 구 호스트 실행을 열지 않는다. 실제 거래일 소액 주문은 [별도 승인 게이트](03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)를 따른다.
+
 2026-11-30 KST 최초 로컬 점검. 연구만. 서버·계정·구독·키·주문 연결·외부 전송 없음. 후속 Windows Aside 연결 결과 및 적용 전 운영 설정은 [07](07_HERMES_OPERATING_PROFILE.md) 참조.
 
 ## 현재 환경과 채널

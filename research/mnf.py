@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 from research import mnf_operations as operations
@@ -28,6 +29,8 @@ def add_commands(parser):
     options.add_argument("request_id")
     options.add_argument("--at")
     options.add_argument("--focus", nargs="+", default=[])
+    for view in (daily, brief, options):
+        view.add_argument("--rehearsal", help="also read the matching synthetic SQLite rehearsal")
     weekly = commands.add_parser("week", help="save or read a weekly review")
     weekly.add_argument("monday")
     weekly.add_argument("--review", type=Path)
@@ -42,14 +45,15 @@ def run(args):
             case "record":
                 result = operations.record(root, args.day, args.phase, read(args.path))
             case "day":
-                result = operations.day_view(root, args.day, at=args.at, reveal=args.reveal)
+                result = operations.day_view(root, args.day, at=args.at, reveal=args.reveal, rehearsal=args.rehearsal)
             case "brief":
-                result = operations.briefing(root, args.day, at=args.at)
+                result = operations.briefing(root, args.day, at=args.at, rehearsal=args.rehearsal)
             case "options":
-                result = operations.options(root, args.day, args.request_id, args.focus, at=args.at)
+                result = operations.options(root, args.day, args.request_id, args.focus, at=args.at,
+                                            rehearsal=args.rehearsal)
             case "week":
                 result = operations.week(root, args.monday, read(args.review) if args.review else None)
-    except (KeyError, OSError, TypeError, ValueError) as exc:
+    except (KeyError, OSError, TypeError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))

@@ -8,7 +8,9 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **GitHub 연결:** WSL 사용자 PATH의 `gh`는 `marcellokim` 계정으로 인증돼 있다. 로컬 `origin`은 [비공개 `marcellokim/investment-os`](https://github.com/marcellokim/investment-os)다. 이 저장소의 `.git/config`에만 `gh` HTTPS 인증을 설정했다. `work/kis-mnf-mcp`의 작업은 `main`에 반영했다. 이후 완료한 변경은 `main`에 반영해 원격과 대조한다. GitHub PR 자동 머지는 개별 PR에서 선택할 수 있다. KIS 공식 XLSX 사본과 Windows 파일 메타데이터는 로컬에 둔다.
 
-- **C4와 구현 기준:** [장전 브리핑 CLI](research/scenarios/mnf-workflow.md#장전-브리핑)를 연결했다. 합성 저장 자료로 장전 요약, 장중 판정·보호, 장후 복기, 다음 계획의 ID를 CLI에서 대조했다. [현재 C4](docs/11_INVESTMENT_OS_C4.md)에 실자료 적용과 반복 운용의 남은 범위를 기록한다. 이후 [마일스톤](docs/12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)은 여러 거래일 검증, SQLite·가짜 브로커, Lightsail 서울 4GB, 증권사 모의, 사설 VPC, 제한 실운용 순서다. 클라우드 배포와 모의·실주문은 별도 승인을 받는다.
+- **C4와 구현 기준:** [새 마일스톤](docs/12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)은 WSL 여러 거래일, SQLite·가짜 브로커, 계좌 읽기·오프라인 KIS 계약, Lightsail 서울 4GB, AWS 서울 사설 VPC, 최대 5만 원 실거래 인수 순서다. 증권사 모의 단계는 제외했다. 계좌 조회·비용·배포·키 이전·실주문은 각각 별도 승인을 받는다. [인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
+
+- **SQLite 리허설과 SDK:** 새 `research.scenarios rehearse`는 SQLite에 제출 의도와 대사를 기록하고, `--backup-store`로 별도 저장소에 복원한다. `mnf brief/day/options --rehearsal`은 같은 합성 계획의 상태를 시간 기준으로 조회한다. 기존 파일 리허설은 보존했다. 오프라인에서 `python-kis` 2.1.6의 주문·취소·체결 조회 계약 불일치를 확인했다. SDK 고정은 보류했다. [로컬 인수](docs/11_INVESTMENT_OS_C4.md#구현-현황) · [SDK 대조](docs/10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조)
 
 - **MNF 문서 검수:** [직장인 스윙 상세 운영 절차](research/investor-methods/mnf-office-worker-operating-manual.md), [시나리오 판단·제안 규칙](research/investor-methods/mnf-scenario-judgment-rules.md), [게시글별 검수 원장](research/investor-methods/mnf-article-review.md). 12월 3일까지 182편을 ID로 정리했고 본문 근거 172편 중 38편을 해당 작업에서 직접 대조했다. 적용 조건·금지·예외를 192개 규칙으로 연결했다. 원문의 C등급 제한 허용과 현 제품의 신규 차단은 별도 판단으로 기록했다. 전체 검수에는 게시글 전체 목록과 이용 권한이 확인된 본문 묶음 또는 접근 경로가 필요하다.
 

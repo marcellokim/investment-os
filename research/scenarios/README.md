@@ -45,7 +45,17 @@ export LD_LIBRARY_PATH="$PWD/.local/scenario-libs/usr/lib/x86_64-linux-gnu${LD_L
 
 - [사전 양식](../templates/scenario.md)을 사용해 Markdown을 고정합니다. `freeze <file> <id> <version> <expires-with-offset>`는 문서의 ID·버전·해시를 보존합니다. `record <id> <version> observation <file>`과 `record <id> <version> outcome <file>`에 시각·출처·관측을 각각 기록합니다. 이벤트 JSON에는 `at`, `source`, `notes`가 필요합니다.
 - `review <id> <version>`에서 동시점 관측과 사전 가설을 먼저 봅니다. `record <id> <version> blind_review <file>`을 기록한 뒤 `review <id> <version> --reveal`로 결과를 대조합니다. `journal-fixture`는 로컬 합성 사례를 준비합니다. 연구 원본과 복기 파일은 [저널 절차](../README.md)에 따라 Git 이력도 남깁니다.
-- `rehearse --stop-after 4`로 장후 계획, 장전 무응답, 장중 보호 및 접수 후 타임아웃까지 실행합니다. 별도 프로세스에서 `rehearse`를 실행하면 누적 부분체결과 잔량을 대사합니다. 실제 보호 조건은 기존 보유에 적용하고 시장 허가가 내려간 뒤 신규 위험을 차단합니다. 가짜 승인 단위는 시나리오 버전·종목·진입 거래일입니다. `python-kis`는 실제 체결 대사 단계에서 검증할 SDK입니다. [python-kis 공식 저장소](https://github.com/Soju06/python-kis) · [승인·운영 계약](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)
+- `rehearse`는 가짜 브로커 파일과 별도 SQLite 원장을 사용합니다. `<store>/rehearsals/sqlite/<rehearsal_id>`에 승인 범위·회수, 제출 의도·키, 브로커 주문번호·체결·취소·잔량·대사를 보존합니다. 오래된 `worker.json` 리허설은 기존 경로에서 보존됩니다.
+- `--stop-after 4`로 접수 후 타임아웃에서 멈출 수 있습니다. 같은 입력으로 다시 실행하면 저장된 의도는 재전송하지 않고 브로커 상태부터 대사합니다. 체결 여부가 확인되지 않는 동안 신규 위험을 막고, 영향받은 종목의 보호에는 대사 필요를 표시합니다.
+- `--backup-store`는 SQLite의 백업 API와 무결성 검사로 별도 저장소에 복원합니다. 가짜 브로커도 잠금 아래 함께 복사합니다. 다음 명령으로 복원본을 독립 프로세스에서 끝까지 확인할 수 있습니다. 실계좌는 복원한 로컬 원장과 브로커의 현재 상태를 별도로 대사해야 합니다.
+
+```bash
+rehearsal_tmp=$(mktemp -d)
+python3 -B -m research.scenarios --store "$rehearsal_tmp/source" rehearse --stop-after 4 --backup-store "$rehearsal_tmp/restored"
+python3 -B -m research.scenarios --store "$rehearsal_tmp/restored" rehearse
+```
+
+- `rehearse --fixture <json> --day <date>`는 합성 거래일·종목 역할이 일치하는 고정 MNF 계획을 참조합니다. `rehearse --day 2025-03-11`은 해당 날짜의 합성 계획이 있을 때 기본 fixture를 연결할 수 있습니다. 날짜·판본 연결은 [운용 CLI](mnf-workflow.md#cio-검토와-답변)로 조회합니다. [SDK 요청 대조](../../docs/10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) · [운영 계약](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)
 
 ## 2026-12-03 KST 인수 기록
 

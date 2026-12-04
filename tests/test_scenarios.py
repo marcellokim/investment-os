@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from research.scenarios import fixtures, journal, rehearsal, runs
-from research.scenarios.data import cutoff, load_dataset, packet, publish, status
+from research.scenarios.data import cutoff, digest, load_dataset, packet, publish, status
 from research.scenarios.fills import protection
 from research.scenarios.model import materialize, split_indices
 from research.scenarios.providers import fdr_daily, normalize_krx
@@ -138,6 +138,69 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(final["ledger"]["pending"], {})
         self.assertEqual(len(final["ledger"]["orders"]), 1)
         self.assertEqual(rehearsal.run(self.root, fixture), final)
+
+    def test_fake_broker_crash_after_accept_and_sqlite_restore(self):
+        fixture = fixtures.worker()
+        first = rehearsal.run(self.root, fixture, stop_after=3)
+        submit = rehearsal.FakeBroker.submit
+
+        def crash(broker, intent, *, fill, timeout):
+            submit(broker, intent, fill=fill, timeout=None)
+            raise InterruptedError("process stopped after the broker wrote the receipt")
+
+        with patch.object(rehearsal.FakeBroker, "submit", crash), self.assertRaises(InterruptedError):
+            rehearsal.run(self.root, fixture, stop_after=4)
+        restored = self.root / "restored"
+        rehearsal.backup(self.root, first["rehearsal_id"], restored)
+        with patch.object(rehearsal.FakeBroker, "submit", side_effect=AssertionError("duplicate submit")):
+            final = rehearsal.run(restored, fixture)
+        self.assertEqual(final["ledger"]["positions"], {"005930": 0})
+        order, = final["ledger"]["orders"].values()
+        self.assertEqual(order["filled"], 10)
+        self.assertTrue(order["broker_ref"].startswith("fake-"))
+        self.assertEqual(len(final["intents"]), 1)
+        self.assertEqual(final, rehearsal.run(self.root, fixture))
+
+    def test_fake_broker_locks_unknown_submit_and_reconciles_cancellation_race(self):
+        fixture = fixtures.worker()
+        candidate = fixture["plans"][1]
+        candidate.update(limit_price=102, expires_at="2025-03-11T15:30:00+09:00")
+        approval = digest(candidate)
+        fixture["approvals"] = {approval: rehearsal.entry_approval(candidate)}
+        enter = {"at": "2025-03-11T10:00:00+09:00", "phase": "intraday", "market_permission": "allowed",
+                 "entry_trigger": True, "human_decision": approval, "entry_price": 100, "fills": {"000660": 4}}
+        again = {**enter, "at": "2025-03-11T10:01:00+09:00"}
+        fixture["events"] = [fixture["events"][0], {**enter, "timeout": "before_accept"}, again]
+        unknown = rehearsal.run(self.root, fixture)
+        key, = unknown["intents"]
+        self.assertEqual(unknown["audit"][-1]["unconfirmed_intents"], [key])
+        self.assertEqual(unknown["audit"][-1]["new_risk"], "reconciliation_required")
+        self.assertEqual(unknown["ledger"]["orders"], {})
+
+        revoke = {**again, "revoke": [approval], "updates": {key: {"filled": 6, "canceled": 0}}}
+        fixture["events"][1:] = [enter, revoke, {**again, "at": "2025-03-11T10:02:00+09:00"}]
+        reconcile = rehearsal.FakeBroker.reconcile
+
+        def crash(broker, changes, **kwargs):
+            receipt = reconcile(broker, changes, **kwargs)
+            if key in changes and changes[key] == {"canceled": 4}:
+                raise InterruptedError("process stopped after cancel")
+            return receipt
+
+        with patch.object(rehearsal.FakeBroker, "reconcile", crash), self.assertRaises(InterruptedError):
+            rehearsal.run(self.root, fixture)
+        final = rehearsal.run(self.root, fixture)
+        self.assertEqual(final["ledger"]["orders"][key]["filled"], 6)
+        self.assertEqual(final["ledger"]["orders"][key]["canceled"], 4)
+        self.assertEqual(final["ledger"]["positions"]["000660"], 6)
+        self.assertEqual(final["audit"][-1]["new_risk"], "approval_missing")
+
+        manual = {"client_id": "manual-1", "symbol": "035720", "side": "buy", "quantity": 1}
+        fixture["events"][1:] = [{**enter, "manual_orders": [manual], "updates": {"manual-1": {"filled": 1}}}]
+        external = rehearsal.run(self.root, fixture)
+        self.assertEqual(external["audit"][-1]["untracked_orders"], ["manual-1"])
+        self.assertEqual(external["audit"][-1]["new_risk"], "reconciliation_required")
+        self.assertEqual(external["intents"], {})
 
     def test_discretionary_outcome_hidden_until_assessment(self):
         at, expires = "2025-03-10T18:00:00+09:00", "2025-03-11T18:00:00+09:00"

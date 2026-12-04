@@ -150,6 +150,21 @@ C1/C2 공통 인수는 계획의 `tests/test_swing_replay.py`·`tests/test_mnf_w
 - **C6:** `<mcp-venv-python> -I -B tests/mnf_heartbeat_acceptance.py r-135e7415029f076443f70f81e4ecbb54`로 로컬에서 설치된 `HeartbeatManager`와 실제 읽기 전용 `get_research_run`을 연동 검증했다. 스토리지는 시험 전용이며 due·선점 복구·중복 억제·종료 뒤 무호출을 확인했다. 반복 사용자 메시지의 무전송·실제 텔레그램 세션 가동 및 실시간 감시를 증명하지 않는다. 기본 Telegram toolset이 범용 도구를 포함하므로 운영 무인 Heartbeat는 격리 검증 전 비활성이다.
 - 전체 `unittest` 102개 통과. 계좌·주문·TradingView 및 반복 시장 일정 변경 없음.
 
+## 실운용 SDK 오프라인 요청 대조
+
+2026-12-04 KST. Aside에서 KIS 개발자센터를 열고 KIS 문서 도구로 잔고·체결조회·현금 주문·정정취소를 찾았다. 평균 거래가나 계좌 데이터 없이 공식 예제 커밋 `f098dc73cd418042d74f3c09c8dc6b80ee50f6a0`과 SDK 요청을 대조했다. `python-kis` 2.1.6 wheel의 SHA-256은 `8d23ae452558f4ec0e8c9e4c7ad298b52f98c382b04b59144377a1c06bb65931`이다. 테스트에서 소켓 연결을 차단하고 합성 계좌를 담은 가짜 전송 객체를 사용했다. 증권사 호출은 0회다. [KIS 개발자센터](https://apiportal.koreainvestment.com/intro) · [SDK 2.1.6](https://pypi.org/project/python-kis/2.1.6/)
+
+| 요청 | SDK 2.1.6 | KIS 공식 예제 |
+| --- | --- | --- |
+| 국내 현금 매수 / 매도 | `TTTC0802U` / `TTTC0801U` | `TTTC0012U` / `TTTC0011U` |
+| 국내 주문 취소 | `TTTC0803U` | `TTTC0013U` |
+| 최근 주문·체결 조회 | `TTTC8001R` | `TTTC0081R` |
+| 잔고 조회 | `TTTC8434R` | `TTTC8434R` |
+
+주문·취소와 거래소를 지정한 체결조회에서 SDK의 `EXCG_ID_DVSN_CD`가 비어 있었다. SDK의 `request`는 `EGW00201` 및 `EGW00123`에서 POST도 반복한다. 제출 결과가 불확실하면 먼저 대사하는 실행 원칙을 적용하려면 이 전송 경로를 그대로 사용할 수 없다. **버전 고정은 보류한다.** 후보 SDK 변경 또는 공식 REST 어댑터는 요청·응답·오류·전송 후 대사를 다시 통과해야 한다. [공식 주문](https://github.com/koreainvestment/open-trading-api/tree/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/order_cash) · [공식 취소](https://github.com/koreainvestment/open-trading-api/tree/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/order_rvsecncl) · [공식 체결조회](https://github.com/koreainvestment/open-trading-api/tree/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/inquire_daily_ccld) · [SDK 전송 구현](https://github.com/Soju06/python-kis/blob/3be3d012a4398cded24edf761351516a0d7d7083/pykis/kis.py)
+
+격리 환경에 `python-kis==2.1.6`을 설치한 뒤 `python3 -B tests/kis_contract_probe.py`로 다시 확인한다. 불일치는 종료 코드 1과 JSON으로 확인할 수 있다. 운영 환경에는 이 SDK를 설치하지 않는다. [오프라인 검사](../tests/kis_contract_probe.py)
+
 ## 출처 번호
 
 - [1] [KIS Developers](https://apiportal.koreainvestment.com) 및 본 문서 상단의 XLSX.

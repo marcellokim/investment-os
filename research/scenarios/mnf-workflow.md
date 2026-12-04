@@ -76,6 +76,8 @@ Codex는 계획을 고정하고 확인된 자료를 기존 `pre_open` 입력으�
 
 `decision`은 계획과 근거에 묶인 연구 판단 기록입니다. `confirm_candidate`를 골랐을 때 장전 연구 확인을 반영하려면 기존 `pre_open`의 사용자 확인 절차로 기록합니다. 보호 조건 변경은 새 시나리오 판본을 사용합니다. 과거 조회는 해당 기준시각에 볼 수 있던 답변만 표시합니다. [CLI 검증](../../tests/test_mnf_operations.py)
 
+`brief`, `day`, `options`에 `--rehearsal <rehearsal_id>`를 넘기면, 동일한 고정 합성 계획과 조회 시각에 해당하는 SQLite 승인·대사 상태를 함께 볼 수 있습니다. 검사·복원 중 의도와 주문번호가 아직 대조되지 않으면 `unconfirmed_intents`로 표시됩니다. 연구 답변은 가짜 승인 원장에 쓰이지 않으며 조회 결과의 `order_authorized`는 `false`입니다. [합성 원장 재현](README.md#재량-복기와-가짜-브로커)
+
 | 입력 | 주요 필드 |
 | --- | --- |
 | 공통 근거 `evidence` | `source`, `at`(관측 시각), `available_at`, `finality`(`final`, `provisional`, `missing`, `conflicting`). 실제 장중 신규 조건의 최신성에는 `fresh_until`을 함께 적습니다. 거래일, 거래 장소, 시각에는 시간대 오프셋을 붙입니다. |

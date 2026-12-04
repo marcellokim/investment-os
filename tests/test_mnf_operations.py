@@ -146,6 +146,28 @@ class MnfOperationsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cutoff must precede"):
             mnf.briefing(self.root, MONDAY, at=at(MONDAY, "09:00"))
 
+    def test_synthetic_broker_receipts_follow_cli_plan_and_cutoff(self):
+        self.command("freeze", value=self.plan())
+        book = self.command("freeze", value=self.plan(TUESDAY, MONDAY))
+        self.command("record", TUESDAY, "pre_open", value=self.pre(TUESDAY))
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(legacy_main(["--store", str(self.root), "rehearse", "--day", TUESDAY]), 0)
+        worker = json.loads(output.getvalue())
+        identity = worker["rehearsal_id"]
+        at_open = self.command("brief", TUESDAY, "--at", at(TUESDAY, "08:45"), "--rehearsal", identity)
+        visible = at_open["rehearsal"]
+        self.assertEqual(visible["reference"]["plan_id"], book["plan_id"])
+        self.assertEqual(visible["broker_state"]["orders"], {})
+        self.assertEqual(visible["reference"]["scenarios"], book["scenarios"])
+        options = self.command("options", TUESDAY, at_open["decision_requests"][0]["request_id"],
+                               "--at", at(TUESDAY, "08:45"), "--rehearsal", identity)
+        self.assertEqual(options["rehearsal"], visible)
+        late = self.command("day", TUESDAY, "--at", at(TUESDAY, "10:06"), "--rehearsal", identity)
+        self.assertEqual(late["rehearsal"]["broker_state"]["positions"], {"005930": 3})
+        self.assertFalse(late["rehearsal"]["order_authorized"])
+        with self.assertRaisesRegex(ValueError, "does not reference"):
+            mnf.day_view(self.root, MONDAY, rehearsal=identity)
+
     def test_briefing_distinguishes_no_signal_provisional_input_and_material_correction(self):
         mnf.freeze(self.root, self.plan())
         provisional = self.pre(MONDAY, confirm=True)
