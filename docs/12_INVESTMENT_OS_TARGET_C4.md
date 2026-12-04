@@ -4,7 +4,7 @@
 
 이 문서의 구성과 계약은 **목표 설계**다. 합의된 목표와 구현 세부 설계의 결정 사항을 구분한다. [현재 구현과 검증 증거](11_INVESTMENT_OS_C4.md) · [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md) · [인프라 정본과 승인 게이트](03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
 
-**설명 순서** · [L1 참여자와 범위](#c4-레벨-1-시스템-컨텍스트) · [L2 실행 책임](#c4-레벨-2-컨테이너) · [L3 내부 책임](#c4-레벨-3-컴포넌트) · [L4 구현 계약](#c4-레벨-4-코드와-구현-계약)
+**설명 순서** · [L1 참여자와 범위](#c4-레벨-1-시스템-컨텍스트) · [L2 실행 책임](#c4-레벨-2-컨테이너) · [기술 스택](#목표-기술-스택) · [L3 내부 책임](#c4-레벨-3-컴포넌트) · [L4 구현 계약](#c4-레벨-4-코드와-구현-계약)
 
 **지원 뷰** · [시스템 랜드스케이프](#c4-지원-뷰-시스템-랜드스케이프) · [동적 · 전체 사이클](#c4-지원-뷰-동적) · [배포 · VPC](#c4-지원-뷰-배포)
 
@@ -49,35 +49,41 @@ title: Investment OS 목표 L2 - 애플리케이션과 저장소
 ---
 flowchart TB
     cio["<b>CIO</b><br/>사람<br/>승인·중단·예외 판단"]
-    codex["<b>Codex</b><br/>외부 시스템<br/>근거 해석·비교·제안"]
+    codex["<b>Codex CLI</b><br/>KIS AI Extensions<br/>근거 검토·전략 작성"]
     sources["<b>시장·공시·리서치 원천</b><br/>외부 시스템<br/>허용된 관측과 문서"]
-    broker["<b>증권사 거래 시스템</b><br/>외부 시스템<br/>주문·체결·포지션"]
+    broker["<b>KIS 거래 시스템</b><br/>KIS Open API<br/>주문·체결·포지션"]
     subgraph ios["시스템 경계 · Investment OS"]
-        ops["<b>운용 런타임</b><br/>애플리케이션 · Python / CLI 및 예약 실행<br/>시장 판단, 시나리오 수명주기, 복기"]
-        ingest["<b>근거 수집기</b><br/>애플리케이션 · Python / 기존 CLI·MCP<br/>조회·시각 정규화·자료 판본"]
+        ops["<b>운용 런타임</b><br/>MNF 운용 CLI<br/>Python · 시장 판정·복기"]
+        ingest["<b>근거 수집기</b><br/>FastMCP · Python CLI<br/>KIS REST · KRX · OpenDART · ECB"]
+        research["<b>연구·검증 CLI</b><br/>Qlib / pyqlib · PyYAML<br/>FDR · pykrx · KRX 원가격"]
+        lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>비용·체결 시뮬레이션"]
         approval["<b>CIO 승인 경로</b><br/>애플리케이션 · 독립 인증, 인터페이스 미정<br/>권한 확인, 승인·회수·중단 접수"]
-        exec["<b>주문 실행·대사 서비스</b><br/>애플리케이션 · 격리된 Python 서비스<br/>승인 검증, 위험 제한, 주문·체결·잔고 대사"]
+        exec["<b>주문 실행·대사</b><br/>Python 서비스<br/>python-kis 예정"]
         journal[("<b>운용 원장</b><br/>저장소 · 불변 자료 판본 / 지속 저장 형식 미정<br/>증거, 시나리오, 주문 의도·상태, 복기")]
         approvals[("<b>권한 원장</b><br/>저장소 · 보호된 지속 저장 형식 미정<br/>승인 범위, 유효기간, 회수·중단 이력")]
     end
     cio -->|"현황·선택지 검토"| codex
     cio -->|"본인 확인 후 승인·회수"| approval
     codex -->|"조회·제안<br/>운용 도구"| ops
+    codex -->|"전략 검증 요청<br/>CLI"| research
     ingest -->|"공식·허용 자료 읽기<br/>공급자 API·문서"| sources
     ingest -->|"관측과 자료 판본 기록"| journal
+    research -->|"연구 원천 수집<br/>KRX · FDR 캐시 · pykrx"| sources
+    research -->|"판본 읽기·비교 근거 기록"| journal
+    research -->|"규칙·Qlib 점수로 백테스트"| lean
     ops -->|"증거 읽기·계획과 복기 기록"| journal
     ops -->|"시나리오 판본의 승인 상태 조회"| approvals
     ops -->|"판본을 지정해 주문 의도 전달<br/>계약 인터페이스 미정"| exec
     approval -->|"승인·중단 기록"| approvals
     exec -->|"유효성·회수·중단 조회"| approvals
-    exec -->|"제출·취소·상태 조회<br/>증권사 API"| broker
+    exec -->|"제출·취소·상태 조회<br/>python-kis → KIS Open API"| broker
     exec -->|"주문 이벤트·대사 결과 기록"| journal
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     class cio actor
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
     class codex,sources,broker external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
-    class ops,ingest,approval,exec primary
+    class ops,ingest,research,lean,approval,exec primary
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
     class journal,approvals store
     style ios fill:none,stroke:#747b85,stroke-dasharray:5 4
@@ -88,13 +94,27 @@ flowchart TB
 | 경계 | 입력과 출력 | 책임 |
 | --- | --- | --- |
 | 근거 수집기 | 원문·시세·거래일별 자료 → 출처, 관측·가용·조회 시각, 판본, 결측 상태 | 기존 KIS·KRX·DART·ECB 조회를 재사용한다. 리포트는 원문 접근과 이용 권한을 확인한 경우 후보 근거로 쓴다. |
+| 연구·검증 CLI / LEAN | 고정 자료와 전략 YAML → 후보 점수, 체결 재현, 위험·비용 비교 | Qlib으로 피처와 모델 점수를 만들고, QuantConnect LEAN에서 규칙·모델을 동일한 조건으로 대조한다. 승인된 새 규칙만 운용에 적용한다. |
 | 운용 런타임 | 근거·포지션·고정 계획 → 비교, 조건 판정, 주문 의도, 복기 | 결정론적 규칙은 재현 가능하게 계산한다. Codex는 맥락·반증·선택지에 근거를 붙인다. 승인 경계 밖의 새 위험은 CIO 검토로 보낸다. |
 | CIO 승인 경로 | 시나리오 판본·위험 요약·유효기간 → 확인된 승인·회수·중단 | CIO 신원과 사용 권한을 검증하고 승인 이력을 보호한다. |
 | 주문 실행·대사 | 주문 의도·시세·승인·계좌 상태 → 주문 및 대사 결과 | 브로커 주문 키는 격리된 실행 권한에서 관리한다. 제출 직전 승인과 위험을 재검증한다. |
 | 운용 원장 | 거래일·시나리오 판본·근거·주문 의도 ID·브로커 참조 | 계획, 관측, 승인 참조, 실제 체결, 복기를 연결한다. 장후 및 주간 연구가 동일한 판본을 사용한다. |
 | 권한 원장 | 확인된 승인·회수·중단과 효력 범위 | 권한의 정본이다. Codex는 제안을 남긴다. 승인·회수 쓰기 권한은 승인 경로에 둔다. |
 
-연구 검증에는 기존 Lean·Qlib 경로를 재사용한다. 시나리오 운영과 동일한 자료 판본을 참조하고 연구 결과를 다음 규칙 변경 제안에 연결한다. Codex 진입점은 [제안] `operate/AGENTS.md`의 투자 운용 세션과 상위 저장소의 개발 세션으로 나눈다. 투자 운용 세션은 근거 조회, 제안, 허용된 기록 작업을 맡는다. 개발 세션은 코드·정책·배포 변경을 다룬다. 실제 접근 범위는 OS 및 실행 권한으로 검증한다.
+연구·검증 CLI는 기존 `python -m research.scenarios`를 연구 작업에 재사용한다. 실행할 때만 별도 연구 프로세스로 기동하는 구성을 전제로 한다. Codex 진입점은 [제안] `operate/AGENTS.md`의 투자 운용 세션과 상위 저장소의 개발 세션으로 나눈다. 투자 운용 세션은 근거 조회, 제안, 허용된 기록 작업을 맡는다. 개발 세션은 코드·정책·배포 변경을 다룬다. 실제 접근 범위는 OS 및 실행 권한으로 검증한다.
+
+### 목표 기술 스택
+
+| 영역 | 기술과 배치 | 적용 상태·확인 사항 |
+| --- | --- | --- |
+| 투자 인터페이스 | **Codex CLI**, **KIS AI Extensions**, MCP Python SDK `FastMCP` / stdio | 기존 CLI와 MCP를 재사용한다. `kis-code`와 `kis-strategy`는 명세·초안 검토에, `kis-strategy-builder`·`kis-backtester`는 대화형 연구에 사용한다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions) |
+| 시장·공시 입력 | **KIS Open API REST** 조회 전용 서비스, **KRX Open API**, **OpenDART**, **ECB** | 기존 조회를 활용해 시각·출처·결측이 명시된 판본을 만든다. 자동 갱신과 장전·장중 결측 대응은 인수 대상이다. [원천 목록과 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
+| 연구 데이터 | **FinanceDataReader(FDR) 공개 KRX 캐시**, **pykrx**, **KRX Open API** | FDR은 일봉·지수, pykrx는 종목별 외국인·기관 순매수, KRX 공식 API는 체결용 원가격·기준일별 종목군을 담당한다. 통합 판본과 가용 시점 검증이 남아 있다. [국내 자료 계약](../research/scenarios/README.md#판본과-한국-자료) |
+| 연구 모델·백테스트 | **Microsoft Qlib (`pyqlib`)**, **QuantConnect LEAN**, KIS Backtester `kis_backtest`, **rootless Docker** | Qlib은 `.bin`·피처·모델 점수, LEAN은 체결·비용·위험 비교를 맡는다. 기존 합성 검증의 기준 모델은 Ridge다. [Qlib](https://github.com/microsoft/qlib) · [QuantConnect LEAN](https://github.com/QuantConnect/Lean) · [연구 인수](../research/scenarios/README.md#합성-인수) |
+| 스윙 운용 | **Python**, 기존 **MNF 운용 CLI**, **PyYAML**, **systemd** | 계획·장전·장중·장후 판정 계약을 재사용한다. 승인된 예약과 재시작 절차는 후속 VPC 검증 대상으로 둔다. [MNF 명령 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 독립 주문 실행기 | **Python**, 승인 계획의 **`python-kis` (모듈 `pykis`)**, **KIS Open API REST** | Codex의 연구 도구와 별도 프로세스에서 운용한다. SDK 버전은 모의 환경에서 주문·체결·정정·취소·재시작 대사를 확인한 뒤 고정한다. 실시간 WebSocket 사용은 보호 전송과 재접속·대사 계약의 검증이 필요하다. [SDK 저장소](https://github.com/Soju06/python-kis) · [WebSocket 및 SDK 검증](10_KIS_CAPABILITY_MATRIX.md) |
+| 저장·승인 | **Markdown/Git**, **YAML·JSON/CSV**, **Qlib `.bin`** 재사용. **SQLite**는 거래 상태 저장 후보 | 정책·연구·자료는 기존 형식을 활용한다. 승인 인증 방식과 권한 원장 구현은 미정이다. 거래 상태는 중복 방지·동시 쓰기·장애 복원 시험 후 저장 방식을 선택한다. [인프라 기술 기준](03_INFRASTRUCTURE_SPEC.md#35-현재-채택-기술) |
+| 배포 | **Linux VPC**, **systemd**, 연구용 **rootless Docker**, **Git/GitHub** | 주문 실행기를 Codex·연구 런타임과 권한 분리한다. 클라우드 공급자, 사설 접근 방식, 비밀 저장 서비스와 호스트 수는 미정이다. [VPC 배포 뷰](#c4-지원-뷰-배포) |
 
 ## C4 레벨 3 컴포넌트
 
@@ -148,15 +168,15 @@ flowchart TB
     broker["<b>증권사 거래 시스템</b><br/>외부 시스템<br/>주문·취소·체결·잔고"]
     subgraph exec["애플리케이션 경계 · 주문 실행·대사 서비스"]
         gate["<b>실행 전 검사</b><br/>컴포넌트 · Python / 결정론적 검사<br/>판본·효력·한도·거래일·계좌 최신성을 검사한다"]
-        order["<b>주문 수명주기</b><br/>컴포넌트 · Python / 지속 상태<br/>의도 ID를 고정하고 중복 제출·정정·취소를 통제한다"]
-        reconcile["<b>체결·잔고 대사</b><br/>컴포넌트 · Python / 브로커 조회<br/>부분 체결·미체결·잔고를 비교하고 재시작 상태를 복구한다"]
+        order["<b>주문 수명주기</b><br/>Python · python-kis 예정<br/>의도 ID·중복 제출·정정·취소"]
+        reconcile["<b>체결·잔고 대사</b><br/>Python · KIS Open API 조회<br/>부분 체결·미체결·잔고·재시작"]
     end
     ops -->|"주문 의도와 시나리오 판본 전달"| gate
     gate -->|"승인·회수·중단 조회"| approvals
     gate -->|"허용된 의도 전달"| order
     order -->|"제출 상태와 브로커 참조 저장"| journal
-    order -->|"주문·정정·취소<br/>증권사 API"| broker
-    reconcile -->|"주문·체결·잔고 조회<br/>증권사 API"| broker
+    order -->|"주문·정정·취소<br/>python-kis / REST"| broker
+    reconcile -->|"주문·체결·잔고 조회<br/>KIS Open API REST"| broker
     reconcile -->|"대조 결과와 불일치 기록"| journal
     gate -->|"신규 실행 전 최신 대사 상태 확인"| journal
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
@@ -286,13 +306,19 @@ flowchart TB
     BROKER["외부 시스템 · 증권사"]
     subgraph VPC["VPC · 사설 운영 네트워크"]
         subgraph OPS["배포 노드 · 운용 영역"]
-            CLIENT["인스턴스 · Codex 운용 세션"]
-            INGEST["인스턴스 · 근거 수집기"]
-            RUN["인스턴스 · 운용 런타임"]
+            CLIENT["인스턴스 · Codex CLI 운용 세션"]
+            INGEST["인스턴스 · FastMCP / Python 근거 수집기"]
+            RUN["인스턴스 · Python MNF 운용 / systemd"]
+        end
+        subgraph RESEARCH["배포 노드 · 격리된 연구 실행 환경"]
+            STUDY["인스턴스 · 연구 CLI / Qlib"]
+            subgraph DOCKER["배포 노드 · rootless Docker"]
+                LEAN["인스턴스 · quantconnect/lean"]
+            end
         end
         subgraph TRUST["배포 노드 · 승인·주문 권한 영역"]
             APPROVAL["인스턴스 · CIO 승인 경로"]
-            EXEC["인스턴스 · 주문 실행·대사"]
+            EXEC["인스턴스 · Python / python-kis 예정"]
         end
         subgraph STORE["배포 노드 · 지속 저장 영역"]
             J[("저장소 인스턴스 · 운용 원장")]
@@ -303,6 +329,10 @@ flowchart TB
     CIO -->|승인·긴급 중단| APPROVAL
     CLIENT -->|허용된 근거와 질의| MODEL
     CLIENT -->|운용 도구| RUN
+    CLIENT -->|연구 요청| STUDY
+    STUDY -->|허용된 연구 자료 조회| DATA
+    STUDY -->|규칙·점수 검증| LEAN
+    STUDY -->|고정 판본·비교 결과| J
     INGEST -->|승인된 외부 조회| DATA
     INGEST -->|시장·공시·리서치 판본 기록| J
     RUN -->|판본을 지정한 의도| EXEC

@@ -2,7 +2,7 @@
 
 현재 구현, 실행 구조, 검증 증거를 기록한다. 기본 브랜치는 `main`이다. 제품의 [목표 C4와 인수 기준](12_INVESTMENT_OS_TARGET_C4.md), 투자·권한의 [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md)과 [인프라 정본](03_INFRASTRUCTURE_SPEC.md)을 함께 참조한다.
 
-**읽는 순서** · [검증 범위](#구현-현황) · [L1 시스템 컨텍스트](#c4-레벨-1-시스템-컨텍스트) · [L2 컨테이너](#c4-레벨-2-컨테이너) · [L3 컴포넌트](#c4-레벨-3-컴포넌트) · [L4 코드](#c4-레벨-4-코드)
+**읽는 순서** · [검증 범위](#구현-현황) · [기술 스택](#현재-기술-스택) · [L1 시스템 컨텍스트](#c4-레벨-1-시스템-컨텍스트) · [L2 컨테이너](#c4-레벨-2-컨테이너) · [L3 컴포넌트](#c4-레벨-3-컴포넌트) · [L4 코드](#c4-레벨-4-코드)
 
 **지원 뷰** · [시스템 랜드스케이프](#c4-지원-뷰-시스템-랜드스케이프) · [동적](#c4-지원-뷰-동적) · [배포](#c4-지원-뷰-배포)
 
@@ -40,16 +40,18 @@ flowchart TB
     krx["<b>한국거래소 KRX</b><br/>외부 시스템<br/>과거 시장 폭과 거래 통계"]
     dart["<b>금융감독원 DART</b><br/>외부 시스템<br/>공시 원문·정정"]
     ecb["<b>ECB</b><br/>외부 시스템<br/>기준 환율"]
+    fdr["<b>FDR 공개 자료</b><br/>외부 시스템<br/>연구용 일봉·지수"]
     cio -->|"질문·검토·연구 결정"| codex
     codex -->|"조회·계획 작성·판정 및 복기"| ios
     ios -->|"시장 자료 조회"| kis
     ios -->|"과거 표본 확인"| krx
     ios -->|"공시 원문 및 정정 확인"| dart
     ios -->|"환율 표본 확인"| ecb
+    ios -->|"연구용 일봉·지수 판본 확인"| fdr
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     class cio actor
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
-    class codex,kis,krx,dart,ecb external
+    class codex,kis,krx,dart,ecb,fdr external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
     class ios primary
 ```
@@ -65,19 +67,19 @@ Investment OS의 호출 가능한 애플리케이션과 지속 기록을 보여�
 title: Investment OS 현재 L2 - 애플리케이션과 저장소
 ---
 flowchart TB
-    codex["<b>Codex</b><br/>외부 시스템<br/>사용자 인터페이스"]
-    kis["<b>KIS 시장정보 API</b><br/>외부 시스템<br/>공개 시장 자료"]
-    sources["<b>KRX · DART · ECB</b><br/>외부 시스템<br/>개별 입력 원천"]
+    codex["<b>Codex CLI</b><br/>외부 시스템<br/>KIS AI Extensions 참고"]
+    kis["<b>KIS Open API</b><br/>외부 시스템<br/>시장정보 REST"]
+    sources["<b>KRX · DART · ECB · FDR</b><br/>외부 시스템<br/>개별 입력·연구 원천"]
     subgraph ios["시스템 경계 · Investment OS"]
-        market_mcp["<b>시장 조회 MCP</b><br/>애플리케이션 · Python / MCP stdio<br/>조회 요청을 로컬 서비스로 중계한다"]
-        market["<b>KIS 시장 조회 서비스</b><br/>애플리케이션 · Python / systemd<br/>조회 권한을 보유하고 KIS를 호출한다"]
-        inputs["<b>공식 원천 입력 CLI</b><br/>애플리케이션 · Python CLI<br/>개별 시세·공시·환율 입력을 확인한다"]
-        screen["<b>MNF 후보 MCP</b><br/>애플리케이션 · Python / MCP stdio<br/>저장 일봉에서 후보와 초안을 만든다"]
-        scenarios["<b>시나리오·MNF 운용 CLI</b><br/>애플리케이션 · Python CLI<br/>계획 고정·조건 판정·복기·전략 비교"]
-        research_mcp["<b>KIS 연구 MCP</b><br/>애플리케이션 · Python / MCP stdio<br/>저장 자료로 제한된 연구 작업을 호출한다"]
-        lean["<b>Lean 연구 런타임</b><br/>애플리케이션 · Lean / Docker<br/>오프라인 비교·백테스트 작업을 수행한다"]
+        market_mcp["<b>시장 조회 MCP</b><br/>FastMCP / stdio<br/>kis-market"]
+        market["<b>KIS 시장 조회 서비스</b><br/>Python 3.12 / systemd<br/>KIS Open API REST 호출"]
+        inputs["<b>공식 원천 입력 CLI</b><br/>Python / HTTP<br/>KRX Open API · OpenDART · ECB"]
+        screen["<b>MNF 후보 MCP</b><br/>FastMCP / stdio<br/>mnf-observation"]
+        scenarios["<b>시나리오·MNF 운용 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
+        research_mcp["<b>KIS 연구 MCP</b><br/>FastMCP / stdio<br/>kis-research"]
+        lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>오프라인 백테스트"]
         evidence[("<b>시장·후보·표본 연구</b><br/>저장소 · 로컬 파일<br/>KIS 이력, 후보 초안, 표본 연구 결과")]
-        records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 JSON과 자료 판본<br/>계획·관측·복기와 연구 결과")]
+        records[("<b>시나리오 저장소</b><br/>JSON 판본 · Qlib .bin<br/>계획·관측·복기·연구 결과")]
     end
     codex -->|"시장 조회<br/>MCP"| market_mcp
     codex -->|"공식 원천 개별 확인<br/>CLI"| inputs
@@ -87,6 +89,7 @@ flowchart TB
     market_mcp -->|"조회 요청<br/>Unix socket"| market
     market -->|"시세·지수·거래일 조회<br/>REST"| kis
     inputs -->|"자료 취득·표본 확인<br/>HTTP"| sources
+    scenarios -->|"연구 판본 수집<br/>KRX · FDR 캐시 · pykrx"| sources
     market_mcp -->|"조회 이력 보존"| evidence
     screen -->|"일봉 읽기·초안 쓰기"| evidence
     research_mcp -->|"KIS 이력 읽기·표본 연구 기록"| evidence
@@ -104,6 +107,19 @@ flowchart TB
 
 범례에서 컨테이너는 애플리케이션, 저장소는 지속 기록이다. 화살표는 호출 또는 기록의 방향이다. Qlib 자료 변환은 시나리오 CLI가 호출하는 Python 코드로 실행된다. 정책·시나리오 설명은 Git의 Markdown에서 관리한다. 로컬 런타임 원본·판본은 별도 파일에 둔다. [시장 조회 MCP](../ops/kis_market_mcp.py) · [시장 조회 서비스](../ops/kis_market_service.py) · [원천 입력 CLI](../ops/mnf_inputs.py) · [후보 MCP](../ops/mnf_mcp.py) · [연구 MCP](../ops/kis_research_mcp.py)
 
+### 현재 기술 스택
+
+| 영역 | 패키지·도구 | 적용 상태와 연결 |
+| --- | --- | --- |
+| Codex 인터페이스 | **Codex CLI**, MCP Python SDK의 `FastMCP` / stdio, **KIS AI Extensions** | `kis-code`로 공식 API 명세와 예제를 찾고 `kis-strategy`로 프리셋·지표·초안 YAML을 확인한다. `kis-strategy-builder`와 `kis-backtester`는 대화형 작성·검증을 보조한다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions) · [KIS 도구 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
+| 시장 조회 | **KIS Open API REST**, Python 3.12, Unix domain socket, 시스템 `systemd` | `kis-market` → 조회 전용 서비스 → KIS. 로컬 서비스는 `DynamicUser`와 `LoadCredentialEncrypted`를 사용한다. [조회 서비스 유닛](../ops/kis-investment-market.service) |
+| 공식 근거 | **KRX Open API**, **OpenDART**, **ECB 기준 환율** | 원천별 입력·표본을 조회·보존한다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
+| 국내 연구 데이터 | **FinanceDataReader(FDR) 공개 KRX 캐시**, **pykrx 1.2.8**, KRX Open API | FDR 일봉·지수 CSV는 고정 Git 커밋에서 읽는다. KRX 원가격·기준일 종목군과 pykrx 종목별 외국인·기관 순매수는 수집기 경로가 있다. FDR 4종목·2지수는 대조했다. 세 원천 통합과 수급 인수는 남아 있다. [수집기](../research/scenarios/providers.py) · [인수 기록](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
+| 모델·점수 | **Microsoft Qlib (`pyqlib==0.9.7`)**, pandas, Qlib `LinearModel`의 Ridge | 불변 자료를 Qlib `.bin`으로 변환해 원본 값과 대조한다. 합성 자료에서 학습·검증과 표본 외 점수 비교를 실행했다. [패키지 고정값](../research/scenarios/requirements.txt) · [모델 코드](../research/scenarios/model.py) |
+| 체결 시뮬레이션 | **QuantConnect LEAN**, KIS Backtester의 `kis_backtest`, **Docker Engine 29.10.1 rootless** | 규칙과 Qlib 점수를 같은 체결·비용 조건으로 비교한다. `quantconnect/lean` Linux amd64 이미지를 다이제스트로 고정한다. [고정 실행기](../ops/kis_lean_runtime.sh) · [연구 인수](../research/scenarios/README.md#합성-인수) |
+| 시나리오·증거 저장 | **PyYAML 6.0.3**, JSON/CSV, Qlib `.bin`, Markdown/Git | YAML은 선언형 전략, JSON은 자료 판본·계획·관측·실행 결과, Markdown/Git은 정책과 연구 기록을 보존한다. [자료·판본 계약](../research/scenarios/README.md#판본과-한국-자료) |
+| 주문·대사 리허설 | **Python 가짜 브로커**, 후속 SDK **`python-kis` (import `pykis`)** | 부분 체결·타임아웃·재시작은 가짜 브로커로 검증했다. `python-kis` 실계좌·모의 주문 대사는 미연결이다. [리허설 계약](../research/scenarios/README.md#재량-복기와-가짜-브로커) · [SDK 저장소](https://github.com/Soju06/python-kis) |
+
 ## C4 레벨 3 컴포넌트
 
 시나리오·MNF 운용 CLI 하나를 확대한다. Codex 또는 사람이 CLI를 호출한다. Qlib 변환과 가짜 브로커 리허설은 이 CLI의 코드 경로다.
@@ -120,7 +136,7 @@ flowchart TB
         cli["<b>명령 진입점</b><br/>컴포넌트 · Python argparse<br/>검증된 명령을 각 모듈에 전달한다"]
         mnf["<b>MNF 거래일 운용</b><br/>컴포넌트 · mnf_operations.py<br/>동결·관측·시점별 판정·주간 교정"]
         journal["<b>시나리오 기록</b><br/>컴포넌트 · journal.py<br/>계획 버전과 관측·복기를 남긴다"]
-        research["<b>자료 판본·전략 비교</b><br/>컴포넌트 · data.py / model.py / runs.py<br/>판본 검증·Qlib 변환·Lean 비교"]
+        research["<b>자료 판본·전략 비교</b><br/>providers.py · model.py · runs.py<br/>FDR·pykrx / Qlib Ridge / LEAN"]
         rehearsal["<b>가짜 브로커 리허설</b><br/>컴포넌트 · rehearsal.py<br/>부분 체결·장애·재시작을 합성 검증한다"]
     end
     codex -->|"연구·MNF 운용 명령<br/>CLI"| cli
@@ -182,6 +198,7 @@ flowchart TB
     KRX["<b>KRX</b><br/>시장 통계"]
     DART["<b>DART</b><br/>공시·정정"]
     ECB["<b>ECB</b><br/>환율"]
+    FDR["<b>FDR 공개 자료</b><br/>연구용 일봉·지수"]
     CIO -->|"질문·판단·검토"| CODEX
     CIO -->|"문서·변경 이력 검토"| GITHUB
     CODEX -->|"자료·계획·판정·복기 호출"| IOS
@@ -190,10 +207,11 @@ flowchart TB
     IOS -->|"과거 통계 표본 확인"| KRX
     IOS -->|"공시 표본 확인"| DART
     IOS -->|"환율 표본 확인"| ECB
+    IOS -->|"일봉·지수 판본 확인"| FDR
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     classDef system fill:#f0f1f4,stroke:#747b85,color:#232833
     class CIO actor
-    class CODEX,IOS,GITHUB,KIS,KRX,DART,ECB system
+    class CODEX,IOS,GITHUB,KIS,KRX,DART,ECB,FDR system
 ```
 
 범례에서 남색은 사람, 회색은 소프트웨어 시스템이다. 화살표는 사용, 조회 또는 동기화 방향이다. GitHub 동기화는 운영자의 Git 작업이다. [로컬 운영 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) · [인수인계](../HANDOFF.md#현재-작업)
@@ -234,7 +252,7 @@ sequenceDiagram
 
 ## C4 지원 뷰 배포
 
-환경은 **현재 로컬 운용·연구용 WSL2**다. MCP는 Codex 세션에서 호출된다. 시장 조회 서비스는 WSL의 사용자 `systemd` 소켓에서 기동한다. Lean은 필요한 연구에서만 Docker로 실행한다. [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
+환경은 **현재 로컬 운용·연구용 WSL2 Ubuntu**다. Codex CLI는 FastMCP 도구를 stdio로 호출한다. KIS 시세 서비스는 시스템 `systemd` 소켓에서 기동한다. LEAN은 필요한 연구에서만 사용자 `systemd`로 기동하는 rootless Docker에서 실행한다. [조회 서비스 설치 경로](../ops/kis_market_install.sh) · [LEAN 환경](09_KIS_LOCAL_SETUP.md#kis-연구-앱-실행-환경) · [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
 
 ```mermaid
 ---
@@ -242,18 +260,18 @@ title: Investment OS 현재 배포 뷰 - 로컬 WSL2
 ---
 flowchart TB
     CIO["CIO · 사용자"]
-    SOURCES["외부 시스템 · KIS·KRX·DART·ECB"]
+    SOURCES["외부 시스템 · KIS·KRX·DART·ECB·FDR"]
     GH["외부 시스템 · 비공개 GitHub 저장소"]
     subgraph WSL["배포 노드 · 개인 PC WSL2"]
-        SESSION["인스턴스 · Codex 세션"]
-        TOOLS["인스턴스 · 시장·후보·연구 MCP와 원천 입력 CLI"]
-        SCENARIOS["인스턴스 · 시나리오·MNF 운용 CLI"]
-        MARKET["인스턴스 · KIS 조회 서비스"]
+        SESSION["인스턴스 · Codex CLI"]
+        TOOLS["인스턴스 · FastMCP stdio와 원천 입력 CLI"]
+        SCENARIOS["인스턴스 · Python 시나리오 CLI / Qlib"]
+        MARKET["인스턴스 · KIS Open API REST / systemd"]
         DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
         JOURNAL[("저장소 인스턴스 · 시나리오 저장소")]
         REPO[("저장소 인스턴스 · Git 워크트리")]
-        subgraph DOCKER["배포 노드 · Docker"]
-            LEAN["인스턴스 · Lean 연구 작업"]
+        subgraph DOCKER["배포 노드 · rootless Docker Engine"]
+            LEAN["인스턴스 · quantconnect/lean"]
         end
     end
     CIO -->|로컬 운용| SESSION
@@ -263,6 +281,7 @@ flowchart TB
     TOOLS -->|시장 조회 소켓| MARKET
     MARKET -->|KIS 시장정보 요청| SOURCES
     TOOLS -->|공식 자료 개별 확인| SOURCES
+    SCENARIOS -->|허용된 연구 자료 수집| SOURCES
     TOOLS -->|시장 자료·후보 초안·표본 연구| DATA
     SCENARIOS -->|계획·관측·복기·비교 결과| JOURNAL
     TOOLS -->|오프라인 표본 연구 요청| LEAN
