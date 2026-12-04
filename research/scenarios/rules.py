@@ -6,8 +6,6 @@ from pathlib import Path
 import re
 from statistics import mean
 
-import yaml
-
 from .data import FIELDS, MARKETS, SYMBOL, available, cutoff, numeric, session
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
@@ -15,19 +13,6 @@ OPERATIONS = {"price", "sma", "return", "relative_strength", "volume", "average_
               "foreign_net", "institution_net"}
 RELATIONS = {"gt": gt, "ge": ge, "lt": lt, "le": le, "eq": eq}
 RANK_CRITERIA = ["rank_ic_improves", "net_return_improves", "mdd_not_worse"]
-
-
-class ScenarioLoader(yaml.SafeLoader):
-    def compose_node(self, parent, index):
-        if self.check_event(yaml.AliasEvent):
-            raise ValueError("YAML aliases are unsupported")
-        return super().compose_node(parent, index)
-
-    def construct_mapping(self, node, deep=False):
-        keys = [self.construct_object(key, deep=deep) for key, _ in node.value]
-        if len(keys) != len(set(keys)):
-            raise ValueError("duplicate YAML key")
-        return super().construct_mapping(node, deep=deep)
 
 
 def yaml_file(path):
@@ -39,6 +24,20 @@ def yaml_file(path):
 def yaml_payload(payload):
     if len(payload) > 65536:
         raise ValueError("YAML exceeds size limit")
+    import yaml
+
+    class ScenarioLoader(yaml.SafeLoader):
+        def compose_node(self, parent, index):
+            if self.check_event(yaml.AliasEvent):
+                raise ValueError("YAML aliases are unsupported")
+            return super().compose_node(parent, index)
+
+        def construct_mapping(self, node, deep=False):
+            keys = [self.construct_object(key, deep=deep) for key, _ in node.value]
+            if len(keys) != len(set(keys)):
+                raise ValueError("duplicate YAML key")
+            return super().construct_mapping(node, deep=deep)
+
     return yaml.load(payload, Loader=ScenarioLoader)
 
 

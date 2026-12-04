@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import date, timedelta
 
 from research import mnf_decisions
-from research.mnf_workflow import _risk
+from research.mnf_rules import plan_risk
 from research.scenarios import journal
 from research.scenarios.data import SYMBOL, digest, locked, now, numeric, read, session, timestamp, write
 from research.scenarios.rules import RELATIONS, integer, text
@@ -112,7 +112,7 @@ def _entry_plan(value, active, previous, opening, closing):
     start, expires = timestamp(entry["first_check_at"]), timestamp(entry["expires_at"])
     if not opening <= start < expires <= closing:
         raise ValueError("entry window must lie inside the session")
-    risk_status, _ = _risk(entry["risk"])
+    risk_status, _ = plan_risk(entry["risk"])
     if risk_status != "valid":
         raise ValueError(f"entry risk: {risk_status}")
     _condition(entry["confirmation"], BASIS)
@@ -179,12 +179,13 @@ def freeze(root, value):
             raise ValueError("active entry outlives its frozen scenario")
         if value["mode"] == "forward" and any(timestamp(link["frozen_at"]) > recorded_at for link in links.values()):
             raise ValueError("linked scenario must already be frozen")
-        previous_path = _path(root, previous.date().isoformat()) / "plan.json"
-        previous_plan = read(previous_path) if previous_path.exists() else None
+        previous_path = _path(root, previous.date().isoformat())
+        previous_plan = read(previous_path / "plan.json") if (previous_path / "plan.json").exists() else None
         previous_close = None
         if previous_plan:
-            prior = day_view(root, previous.date().isoformat(), at=available.isoformat())
-            previous_close = prior["post_close"]["record_id"] if prior["post_close"] is not None else None
+            _check_cutoff(previous_plan, available)
+            prior = _closing_review(previous_path, previous_plan, available)
+            previous_close = prior["record_id"] if prior else None
             old_holdings = {row["symbol"]: row for row in previous_plan["plan"]["holdings"]}
             new_holdings = {row["symbol"]: row for row in holdings}
             resolutions = value.get("closed_holdings", {})
@@ -311,7 +312,7 @@ def record(root, day, phase, value):
             cutoff = _event_time(receipt, plan["mode"])
             if cutoff.date().isoformat() != day:
                 raise ValueError("decision must be available on its trading date")
-            view = day_view(root, day, at=cutoff.isoformat())
+            view, _ = _day_summary(path, book, cutoff)
             receipt["request"] = mnf_decisions.validate(view["decision_requests"], value)
             receipt["order_authorized"] = False
         for existing in (path / phase).glob("*.json"):
@@ -438,24 +439,39 @@ def _entry_view(plan, pre, intraday, at):
     return {"status": state, "symbol": code}
 
 
-def day_view(root, day, *, at=None, reveal=False):
+def _check_cutoff(book, at):
+    plan = book["plan"]
+    effective = timestamp(book["recorded_at"] if plan["mode"] == "forward" else plan["evidence"]["available_at"])
+    if effective > at:
+        raise ValueError("plan did not yet exist at the cutoff")
+
+
+def _read_day(root, day, at):
     path = _path(root, day)
     at = timestamp(at or now())
     if at > timestamp(now()):
         raise ValueError("cannot view a future decision")
     book = read(path / "plan.json")
+    _check_cutoff(book, at)
+    return path, book, at
+
+
+def _closing_review(path, book, at):
+    rows = _visible(path, "post_close", at, book)
+    return rows[-1] if rows else None
+
+
+def _day_summary(path, book, at):
     plan = book["plan"]
-    effective = timestamp(book["recorded_at"] if plan["mode"] == "forward" else plan["evidence"]["available_at"])
-    if effective > at:
-        raise ValueError("plan did not yet exist at the cutoff")
     _, _, opening, closing = _session(plan["session"])
-    pre, intra, post, decisions = (_visible(path, stage, at, book)
-                                  for stage in ("pre_open", "intraday", "post_close", "decision"))
+    pre = _visible(path, "pre_open", at, book)
+    intra = _visible(path, "intraday", at, book) if at >= opening else []
     intra.sort(key=lambda event: _event_time(event, plan["mode"]))
     if plan["mode"] == "forward":
         pre = [row for row in pre if timestamp(row["recorded_at"]) < opening]
     pre_open = pre[-1] if pre else None
-    closing_review = post[-1] if post else None
+    closing_review = _closing_review(path, book, at) if at >= closing else None
+    decisions = _visible(path, "decision", at, book)
     exceptions = [item for _, item in mnf_decisions.exceptions(pre)]
     if pre_open:
         exceptions.extend(item for item in pre_open["value"]["exceptions"] if item["material"] is False)
@@ -464,26 +480,34 @@ def day_view(root, day, *, at=None, reveal=False):
         pre_entry = _entry_block(plan, pre, ()) or entry
     else:
         pre_entry = entry
+    return {
+        **book, "as_of": at.isoformat(), "pre_open": pre_open,
+        "pre_open_status": "recorded" if pre_open else "missed" if at >= opening else "pending",
+        "pre_open_exceptions": exceptions, "entry": entry, "next_checks": {"entry": pre_entry},
+        "decision_requests": mnf_decisions.requests(book["plan_id"], plan, pre_entry, pre, intra,
+                                                   closing_review, decisions, at),
+        "decisions": decisions, "post_close": closing_review,
+        "post_close_status": "recorded" if closing_review else "missing" if at >= closing else "pending",
+    }, (pre, intra)
+
+
+def day_view(root, day, *, at=None, reveal=False):
+    path, book, at = _read_day(root, day, at)
+    result, (pre, intra) = _day_summary(path, book, at)
+    plan = book["plan"]
+    closing_review = result["post_close"]
     checkpoints = [_event_time(event, plan["mode"]) for event in intra]
     discoveries = {item["symbol"]: {**item, "record_id": event["record_id"]}
                    for event in intra for item in event["value"].get("discoveries", [])}
-    result = {**book, "as_of": at.isoformat(), "pre_open": pre_open,
-              "pre_open_status": "recorded" if pre_open else "missed" if at >= opening else "pending",
-              "pre_open_exceptions": exceptions,
-              "pre_open_checklist": list(PRE_OPEN), "intraday_checkpoints": list(INTRADAY),
-              "post_close_checklist": list(POST_CLOSE),
-              "entry": entry, "next_checks": {"entry": pre_entry},
-              "decision_requests": mnf_decisions.requests(book["plan_id"], plan, pre_entry, pre, intra,
-                                                          closing_review, decisions, at),
-              "decisions": decisions,
-              "intraday": [{"record": event, "held_protection": _protection(plan, event["value"]),
-                            "entry": _entry_view(plan, pre, intra[:bisect_right(checkpoints, tick)], tick)}
-                           for event, tick in zip(intra, checkpoints)],
-              "post_close": closing_review,
-              "post_close_status": "recorded" if post else "missing" if at >= closing else "pending",
-              "deferred_candidates": list(discoveries.values()),
-              "close_protection": _protection(plan, closing_review["value"], closing=True) if closing_review else [],
-              "review": "outcome_blind"}
+    result.update(
+        pre_open_checklist=list(PRE_OPEN), intraday_checkpoints=list(INTRADAY), post_close_checklist=list(POST_CLOSE),
+        intraday=[{"record": event, "held_protection": _protection(plan, event["value"]),
+                   "entry": _entry_view(plan, pre, intra[:bisect_right(checkpoints, tick)], tick)}
+                  for event, tick in zip(intra, checkpoints)],
+        deferred_candidates=list(discoveries.values()),
+        close_protection=_protection(plan, closing_review["value"], closing=True) if closing_review else [],
+        review="outcome_blind",
+    )
     if reveal:
         if not closing_review:
             raise ValueError("record the process review before viewing outcomes")
@@ -492,15 +516,16 @@ def day_view(root, day, *, at=None, reveal=False):
 
 
 def options(root, day, request_id, focus, *, at=None):
-    view = day_view(root, day, at=at)
+    view, _ = _day_summary(*_read_day(root, day, at))
     return mnf_decisions.compare(view["decision_requests"], request_id, focus)
 
 
 def briefing(root, day, *, at=None):
-    view = day_view(root, day, at=at)
-    plan = view["plan"]
-    if timestamp(view["as_of"]) >= timestamp(plan["session"]["open"]):
+    path, book, at = _read_day(root, day, at)
+    plan = book["plan"]
+    if at >= timestamp(plan["session"]["open"]):
         raise ValueError("briefing cutoff must precede session opening; use --at to replay")
+    view, _ = _day_summary(path, book, at)
 
     record = view["pre_open"]
     observed = record["value"] if record else {}
@@ -560,17 +585,17 @@ def week(root, monday, value=None):
     measured = {key: [] for key in METRICS}
     for day in trading_days:
         try:
-            view = day_view(root, day, at=value["evidence"]["available_at"])
+            day_path, book, _ = _read_day(root, day, at.isoformat())
         except FileNotFoundError:
             missing.append(day)
             continue
-        if view["post_close_status"] == "pending":
+        if at < timestamp(book["plan"]["session"]["close"]):
             raise ValueError("weekly review precedes the last declared close")
-        if view["post_close"] is None:
+        review = _closing_review(day_path, book, at)
+        if review is None:
             missing.append(day)
             continue
-        review = view["post_close"]
-        rows.append({"day": day, "plan_id": view["plan_id"], "review_id": review["record_id"], "mode": view["plan"]["mode"]})
+        rows.append({"day": day, "plan_id": book["plan_id"], "review_id": review["record_id"], "mode": book["plan"]["mode"]})
         codes.update(code for action in review["value"]["actions"] for code in action["error_codes"])
         for key, item in review["value"]["metrics"].items():
             if item is not None:

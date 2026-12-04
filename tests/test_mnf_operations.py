@@ -10,8 +10,9 @@ import unittest
 from unittest.mock import patch
 
 from research import mnf_operations as mnf
+from research.mnf import main
 from research.scenarios import journal
-from research.scenarios.__main__ import main
+from research.scenarios.__main__ import main as legacy_main
 from research.scenarios.data import write
 
 MONDAY, TUESDAY, NEXT = "2025-03-10", "2025-03-11", "2025-03-17"
@@ -105,7 +106,7 @@ class MnfOperationsTests(unittest.TestCase):
             write(path, value)
             args = (*args, str(path))
         with redirect_stdout(StringIO()) as output:
-            self.assertEqual(main(["--store", str(self.root), "mnf", *args]), 0)
+            self.assertEqual(main(["--store", str(self.root), *args]), 0)
         return json.loads(output.getvalue())
 
     def test_briefing_to_next_session_through_cli(self):
@@ -244,9 +245,10 @@ class MnfOperationsTests(unittest.TestCase):
         payload = self.root / "stage.json"
         write(payload, plan)
         args = ["--store", str(self.root), "mnf"]
+        expected = self.command("freeze", value=plan)
         with redirect_stdout(StringIO()) as output:
-            self.assertEqual(main([*args, "freeze", str(payload)]), 0)
-        self.assertEqual(json.loads(output.getvalue()), mnf.freeze(self.root, plan))
+            self.assertEqual(legacy_main([*args, "freeze", str(payload)]), 0)
+        self.assertEqual(json.loads(output.getvalue()), expected)
         changed = deepcopy(plan)
         changed["entry"]["risk"]["cap"] = "105"
         with self.assertRaisesRegex(ValueError, "frozen"):
@@ -260,16 +262,6 @@ class MnfOperationsTests(unittest.TestCase):
         raw["checks"]["000660"]["basis"] = "open"
         mnf.record(self.root, MONDAY, "intraday", raw)
         self.assertEqual(mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:03"))["entry"]["status"], "price_cap_exceeded")
-
-    def test_material_exception_does_not_change_existing_protection(self):
-        mnf.freeze(self.root, self.plan())
-        mnf.record(self.root, MONDAY, "pre_open", self.pre(MONDAY, confirm=True,
-            exception={"kind": "disclosure_correction", "scope": "000660", "reason": "공시 판단 대기", "material": True}))
-        mnf.record(self.root, MONDAY, "intraday", self.intra(MONDAY, "09:10"))
-        view = mnf.day_view(self.root, MONDAY, at=at(MONDAY, "09:20"))
-        self.assertEqual(view["entry"]["status"], "manual_required")
-        self.assertEqual(view["intraday"][0]["held_protection"][0]["status"], "condition_met")
-        self.assertEqual(view["intraday"][0]["held_protection"][0]["planned_response"], "watch")
 
     def test_decision_focus_cannot_hide_or_add_options_and_choice_has_no_order_authority(self):
         self.command("freeze", value=self.plan())

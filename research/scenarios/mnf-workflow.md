@@ -37,20 +37,21 @@ Codex에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·�
 
 Codex는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로 먼저 등록합니다. 그 ID와 버전을 거래일의 보유·활성 후보·관찰 대상에 연결합니다. 예전 후보 화면은 [보존된 후보 초안](../investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설)에서 다시 열고, 출처와 반증을 오늘 계획에 같이 기록합니다. 관찰하는 시나리오와 그날 쓸 신규 계획의 유효 기간은 따로 유지합니다.
 
+거래일 운용 명령은 저장소 루트에서 `python3 -m research.mnf`로 실행합니다. 별도 연구 파이썬이 필요한 전략 비교와 리허설은 `python -m research.scenarios`에서 실행합니다. 기존 `python -m research.scenarios mnf`도 같은 운용 명령을 호출합니다. 두 운용 진입점은 기본 `.local/scenarios`와 동일한 저장 형식을 사용합니다.
+
 ```bash
-scenario_python="$PWD/.local/scenario-venv/bin/python"
-"$scenario_python" -B -m research.scenarios mnf freeze "$plan_file"
-"$scenario_python" -B -m research.scenarios mnf record "$day" pre_open "$pre_open_file"
-"$scenario_python" -B -m research.scenarios mnf brief "$day"
-"$scenario_python" -B -m research.scenarios mnf options "$day" "$request_id" --focus request_evidence defer_new_risk
-"$scenario_python" -B -m research.scenarios mnf record "$day" decision "$cio_decision_file"
-"$scenario_python" -B -m research.scenarios mnf record "$day" intraday "$observation_file"
-"$scenario_python" -B -m research.scenarios mnf day "$day"
-"$scenario_python" -B -m research.scenarios mnf record "$day" post_close "$review_file"
-"$scenario_python" -B -m research.scenarios mnf record "$day" outcome "$outcome_file"
-"$scenario_python" -B -m research.scenarios mnf day "$day" --reveal
-"$scenario_python" -B -m research.scenarios mnf freeze "$next_plan_file"
-"$scenario_python" -B -m research.scenarios mnf week "$monday" --review "$week_file"
+python3 -B -m research.mnf freeze "$plan_file"
+python3 -B -m research.mnf record "$day" pre_open "$pre_open_file"
+python3 -B -m research.mnf brief "$day"
+python3 -B -m research.mnf options "$day" "$request_id" --focus request_evidence defer_new_risk
+python3 -B -m research.mnf record "$day" decision "$cio_decision_file"
+python3 -B -m research.mnf record "$day" intraday "$observation_file"
+python3 -B -m research.mnf day "$day"
+python3 -B -m research.mnf record "$day" post_close "$review_file"
+python3 -B -m research.mnf record "$day" outcome "$outcome_file"
+python3 -B -m research.mnf day "$day" --reveal
+python3 -B -m research.mnf freeze "$next_plan_file"
+python3 -B -m research.mnf week "$monday" --review "$week_file"
 ```
 
 ### 장전 브리핑

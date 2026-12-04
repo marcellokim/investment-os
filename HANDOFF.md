@@ -22,6 +22,8 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **운용 판단 감사·재구성:** [감사 보고서](docs/14_MNF_OPERATING_AUDIT.md). `mnf brief`·`mnf day`가 계획과 근거에 묶인 검토 요청을 제공한다. `mnf options`에서 전체 대안과 강조 목록을 대조하고 CIO가 선택한 응답은 `mnf record … decision`에 연구 기록으로 저장한다. 후속 메모가 미해결 예외를 해제하던 문제, 늦은 입력으로 과거 판정이 바뀌던 문제, 보호가 이하 신규 판정을 수정했다. 실제 거래일에서 선택지 누락·검토 소요 시간을 확인하는 인수가 다음 범위다.
 
+- **제품 구조 정리:** [거래일 운용](research/scenarios/mnf-workflow.md#codex-실행-계약)은 표준 라이브러리로 실행하는 `python3 -m research.mnf`를 사용한다. 기존 `research.scenarios mnf`는 같은 운용 명령으로 연결된다. 선택지와 장전 조회는 요약을 읽고 주간 복기와 다음 계획은 필요한 장후 기록만 읽는다. 전략 비교·Qlib·가짜 브로커는 [연구 CLI](research/scenarios/README.md)에 있다.
+
 - **MNF 직장인 스윙 제품 흐름:** [원문 대조·운용표·Codex 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
 
 - **시나리오 제품 첫 납품:** [WSL 실행 및 인수 기록](research/scenarios/README.md). 불변 자료 판본에서 추세·평균회귀·Qlib을 동일 Lean 조건으로 실행했다. 재량의 결과 가림 복기와 가짜 브로커 부분체결·타임아웃·재시작을 검증했다. 다음 확인은 이용권한이 확인된 KRX 원가격·FDR·pykrx의 한국 소표본 결합이다. FDR 4종목·2지수는 원본과 Qlib `.bin`을 대조했고, 공식 KRX 키와 pykrx 접근이 없는 세션에서 통합은 보류했다.
@@ -35,7 +37,7 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 - **실데이터 리허설:** KIS에서 다시 조회한 일봉으로 후보를 압축하고 기아 1건을 관찰했다. 시장 허가 근거가 부족해 진입 보류를 유지했고, 다음 두 세션을 별도 복기에 기록했다. 최근 완료 일봉과 시장 폭·거래대금·업종의 장중 스냅샷은 후속 KIS 조회에서 검증했다. 장중 스냅샷과 확정봉은 판단에 섞지 않는다. [사전 기록](research/2025-03-27-mnf-krx/scenario-v1.md) · [복기와 AlgoLab 대조](research/2025-03-27-mnf-krx/review-2026-12-03.md)
 
 - **공개 구현 적용:** AlgoLab 공개 사례 52건의 판단과 대표 오픈소스의 적용을 [기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)에 기록했다.
-- **로컬 회귀:** `"$HOME/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python" -B -m unittest discover -s tests -q`로 135개 통과했다.
+- **로컬 회귀:** 일상 운용 변경은 `python3 -B -m unittest discover -s tests -p 'test_mnf_operations.py' -q`로 확인한다. 제품 정리 후 기본 환경 회귀는 155개 중 154개 통과했고, 기본 환경에서 건너뛴 Qlib 검사는 전용 환경의 시나리오 회귀에서 통과했다. [거래일 검증](docs/13_MNF_DAILY_FLOW_REPORT.md#현재-운용-경계)
 
 ## 운영 전환 · 2026-12-03 KST
 

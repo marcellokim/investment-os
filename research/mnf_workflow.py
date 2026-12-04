@@ -8,12 +8,13 @@ scenario revision; fixture attestations carry no production authority.
 
 import json
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from research.swing_replay import _price, _time, evaluate, reconcile_exit
+from research.mnf_rules import nonnegative_decimal as _number, plan_risk, positive_int as _integer, price as _price
+from research.swing_replay import _time, evaluate, reconcile_exit
 
 DEFAULT_FIXTURE = Path(__file__).with_name("synthetic-mnf-lifecycle-v1.json")
 KIND = "synthetic-mnf-lifecycle-v1"
@@ -41,19 +42,6 @@ def _digest(value):
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip())
-
-
-def _integer(value):
-    return type(value) is int and value > 0
-
-
-def _number(value):
-    if not isinstance(value, str):
-        raise ValueError("expected decimal string")
-    result = Decimal(value)
-    if not result.is_finite() or result < 0:
-        raise ValueError("expected finite nonnegative decimal")
-    return result
 
 
 def _status(status, *events, **details) -> dict[str, Any]:
@@ -259,26 +247,6 @@ def _candidates(view, at, market):
                    decision=_data(choice) or None)
 
 
-def _risk(plan):
-    """Synthetic long case; directions, fees and limits are not production defaults."""
-    try:
-        quantity, tranches = plan["quantity"], plan["tranches"]
-        if not (_integer(quantity) and isinstance(tranches, list) and all(map(_integer, tranches))
-                and sum(tranches) == quantity):
-            return "invalid_quantity", None
-        trigger, cap, protect, target, stress = (_price(plan[k]) for k in ("trigger", "cap", "protect", "target", "stress_exit"))
-        if not stress <= protect < trigger <= cap < target:
-            return "invalid_price_constraints", None
-        fees = _number(plan["cost_per_unit"])
-        risk, stress_risk, exposure = (cap - protect + fees) * quantity, (cap - stress + fees) * quantity, cap * quantity
-        budget, concentration, total = (_price(plan[k]) for k in ("risk_budget", "max_position_value", "max_total_exposure"))
-        if risk > budget or stress_risk > budget or exposure > concentration or exposure + _number(plan["existing_exposure"]) > total:
-            return "risk_limit_blocked", format(risk.normalize(), "f")
-        return "valid", format(risk.normalize(), "f")
-    except (KeyError, ValueError, TypeError, InvalidOperation):
-        return "manual_required", None
-
-
 def _risk_priority(view, at, plan_event):
     """A priority selects which pending intent to observe; existing exposure is never waived."""
     conflicts = _latest_slot([e for e in view.rows_at("risk_conflict", at) if _data(e).get("plan_id") == plan_event["id"]])
@@ -335,7 +303,7 @@ def _entry(view, at):
             or plan.get("asset") != candidates["selected"] or not choice or plan.get("evidence_id") != choice["id"]
             or any(plan.get(k) != view.scope[k] for k in ("venue", "session"))):
         return _status("blocked", *context, plan_event, reason="plan_scope_or_revision_mismatch", **details)
-    status, details["planned_risk"] = _risk(plan)
+    status, details["planned_risk"] = plan_risk(plan)
     if status != "valid" or not _text(plan.get("thesis")):
         return _status(status if status != "valid" else "manual_required", *context, plan_event, **details)
     try:

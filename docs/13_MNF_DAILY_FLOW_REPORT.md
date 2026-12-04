@@ -61,8 +61,8 @@ Codex 세션은 저장할 근거를 정리하고 명령을 호출한다. CLI는 
 
 판단 재구성 후 브리핑과 일일 조회에 전체 CIO 검토 대안·제외 사유·근거가 함께 나온다. 선택한 연구 답변은 계획·요청 ID에 묶여 별도로 남고, 당시 가용했던 기록만 이전 기준시각에서 보인다. [운용 감사](14_MNF_OPERATING_AUDIT.md)
 
-리허설을 다시 확인하려면 저장소 루트에서 아래 회귀를 실행한다. 테스트는 임시 저장소를 사용한다.
+거래일 운용을 다시 확인하려면 저장소 루트에서 아래 회귀를 실행한다. 테스트는 표준 라이브러리와 임시 저장소를 사용한다.
 
 ```bash
-.local/scenario-venv/bin/python -B -m unittest discover -s tests -p 'test_mnf_operations.py' -v
+python3 -B -m unittest discover -s tests -p 'test_mnf_operations.py' -q
 ```

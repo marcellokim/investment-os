@@ -20,6 +20,7 @@
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
 | 장전 브리핑 제품 경로 | **구현·합성 검증**. `mnf brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
 | CIO 선택지 | **구현·합성 검증**. `mnf options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `mnf record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
+| 운용 진입점 | `python3 -m research.mnf`는 표준 라이브러리와 로컬 기록으로 브리핑·선택지·복기를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [연구 CLI](../research/scenarios/__main__.py) |
 | 주문·계좌·배포 | **미연결**. 리허설은 가짜 브로커를 사용한다. 운용 환경은 로컬 WSL이며 원격 VPC와 실제 증권사 계좌·주문 연결은 별도 인수 범위다. |
 | 운용 전용 시작점 | **설계 후보**. Codex는 현재 저장소 세션이 인터페이스다. 전용 `operate/` 세션과 별도 쓰기 경계는 미적용이다. |
 
@@ -76,7 +77,8 @@ flowchart TB
         market["<b>KIS 시장 조회 서비스</b><br/>Python 3.12 / systemd<br/>KIS Open API REST 호출"]
         inputs["<b>공식 원천 입력 CLI</b><br/>Python / HTTP<br/>KRX Open API · OpenDART · ECB"]
         screen["<b>MNF 후보 MCP</b><br/>FastMCP / stdio<br/>mnf-observation"]
-        scenarios["<b>시나리오·MNF 운용 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
+        operation["<b>MNF 운용 CLI</b><br/>Python 표준 라이브러리<br/>계획·판정·CIO 선택·복기"]
+        scenarios["<b>시나리오 연구 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
         research_mcp["<b>KIS 연구 MCP</b><br/>FastMCP / stdio<br/>kis-research"]
         lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>오프라인 백테스트"]
         evidence[("<b>시장·후보·표본 연구</b><br/>저장소 · 로컬 파일<br/>KIS 이력, 후보 초안, 표본 연구 결과")]
@@ -85,7 +87,8 @@ flowchart TB
     codex -->|"시장 조회<br/>MCP"| market_mcp
     codex -->|"공식 원천 개별 확인<br/>CLI"| inputs
     codex -->|"후보 압축·초안 근거<br/>MCP"| screen
-    codex -->|"계획·판정·복기<br/>CLI"| scenarios
+    codex -->|"계획·판정·CIO 선택·복기<br/>CLI"| operation
+    codex -->|"자료 판본·검증·리허설<br/>CLI"| scenarios
     codex -->|"저장 자료 검증<br/>MCP"| research_mcp
     market_mcp -->|"조회 요청<br/>Unix socket"| market
     market -->|"시세·지수·거래일 조회<br/>REST"| kis
@@ -94,13 +97,14 @@ flowchart TB
     market_mcp -->|"조회 이력 보존"| evidence
     screen -->|"일봉 읽기·초안 쓰기"| evidence
     research_mcp -->|"KIS 이력 읽기·표본 연구 기록"| evidence
-    scenarios -->|"계획·관측·연구 읽기 및 쓰기"| records
+    operation -->|"계획·관측·선택·복기 읽기 및 쓰기"| records
+    scenarios -->|"연구 자료·시나리오 판본과 결과 읽기 및 쓰기"| records
     scenarios -->|"비교에 사용할 오프라인 작업 실행"| lean
     research_mcp -->|"정해진 오프라인 연구 호출"| lean
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
     class codex,kis,sources external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
-    class market_mcp,market,inputs,screen,scenarios,research_mcp,lean primary
+    class market_mcp,market,inputs,screen,operation,scenarios,research_mcp,lean primary
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
     class evidence,records store
     style ios fill:none,stroke:#747b85,stroke-dasharray:5 4
@@ -123,43 +127,39 @@ flowchart TB
 
 ## C4 레벨 3 컴포넌트
 
-시나리오·MNF 운용 CLI 하나를 확대한다. Codex 또는 사람이 CLI를 호출한다. Qlib 변환과 가짜 브로커 리허설은 이 CLI의 코드 경로다.
+거래일 운용 CLI를 확대한다. 시나리오 Markdown 판본은 연구 CLI에서 고정하고, 거래일 계획은 그 판본을 참조한다. 위험 계산 함수는 로컬 운용과 연구 리플레이에서 함께 읽는다.
 
 ```mermaid
 ---
-title: Investment OS 현재 L3 - 시나리오·MNF 운용 CLI
+title: Investment OS 현재 L3 - MNF 운용 CLI
 ---
 flowchart TB
     codex["<b>Codex</b><br/>외부 시스템<br/>연구·운용 호출"]
     records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 파일<br/>자료 판본·계획·관측·결과")]
-    lean["<b>Lean 연구 런타임</b><br/>애플리케이션 · Lean / Docker<br/>오프라인 비교 실행"]
-    subgraph scenarios["애플리케이션 경계 · 시나리오·MNF 운용 CLI"]
-        cli["<b>명령 진입점</b><br/>컴포넌트 · Python argparse<br/>검증된 명령을 각 모듈에 전달한다"]
-        mnf["<b>MNF 거래일 운용</b><br/>컴포넌트 · mnf_operations.py<br/>동결·관측·시점별 판정·주간 교정"]
-        journal["<b>시나리오 기록</b><br/>컴포넌트 · journal.py<br/>계획 버전과 관측·복기를 남긴다"]
-        research["<b>자료 판본·전략 비교</b><br/>providers.py · model.py · runs.py<br/>FDR·pykrx / Qlib Ridge / LEAN"]
-        rehearsal["<b>가짜 브로커 리허설</b><br/>컴포넌트 · rehearsal.py<br/>부분 체결·장애·재시작을 합성 검증한다"]
+    research["<b>시나리오 연구 CLI</b><br/>애플리케이션 · research.scenarios<br/>Markdown 고정·전략 비교·리허설"]
+    subgraph operation["애플리케이션 경계 · MNF 운용 CLI"]
+        cli["<b>운용 명령 진입점</b><br/>컴포넌트 · research.mnf<br/>brief · day · options · record · week"]
+        mnf["<b>거래일 운용</b><br/>컴포넌트 · mnf_operations.py<br/>판본·근거·판정과 복기 조회"]
+        choices["<b>CIO 검토</b><br/>컴포넌트 · mnf_decisions.py<br/>대안·제외 사유·답변 검증"]
+        risk["<b>공유 위험 계산</b><br/>컴포넌트 · mnf_rules.py<br/>계획 가격·수량·노출 한도 검증"]
     end
-    codex -->|"연구·MNF 운용 명령<br/>CLI"| cli
-    cli -->|"mnf freeze / record / brief / day / week"| mnf
-    cli -->|"freeze / record / review"| journal
-    cli -->|"collect / import / derive / compare"| research
-    cli -->|"rehearse"| rehearsal
-    mnf -->|"거래일 계획·관측·주간 결과"| records
-    journal -->|"일지와 복기"| records
-    research -->|"판본·비교 결과"| records
-    research -->|"고정된 자료로 비교 실행"| lean
-    rehearsal -->|"리허설 상태·결과"| records
+    codex -->|"운용 명령"| cli
+    codex -->|"연구 명령"| research
+    cli -->|"조회 또는 기록 호출"| mnf
+    mnf -->|"계획과 근거를 비교 입력으로 전달"| choices
+    mnf -->|"최대 위험 계산"| risk
+    mnf -->|"거래일 기록 및 참조할 판본 조회"| records
+    research -->|"판본과 연구 결과"| records
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
     class codex external
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
     class records store
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
-    class lean,cli,mnf,journal,research,rehearsal primary
-    style scenarios fill:none,stroke:#747b85,stroke-dasharray:5 4
+    class cli,mnf,choices,risk,research primary
+    style operation fill:none,stroke:#747b85,stroke-dasharray:5 4
 ```
 
-범례에서 컴포넌트는 같은 CLI 내의 코드 책임이다. 시나리오 저장소와 Lean은 컨테이너 바깥의 직접 의존성이다. 화살표는 호출 및 기록 방향이다. [CLI 진입점](../research/scenarios/__main__.py) · [MNF 거래일 운용](../research/mnf_operations.py) · [시나리오 기록](../research/scenarios/journal.py) · [자료 판본](../research/scenarios/data.py) · [Qlib 변환](../research/scenarios/model.py) · [Lean 비교](../research/scenarios/runs.py) · [리허설](../research/scenarios/rehearsal.py)
+범례에서 컴포넌트는 운용 CLI의 코드 책임이다. 화살표는 호출 및 기록 방향이다. [운용 진입점](../research/mnf.py) · [거래일 운용](../research/mnf_operations.py) · [CIO 검토](../research/mnf_decisions.py) · [공유 규칙](../research/mnf_rules.py) · [연구 진입점](../research/scenarios/__main__.py)
 
 ## C4 레벨 4 코드
 
@@ -168,19 +168,24 @@ MNF 거래일 운용 컴포넌트 중 `day_view()`의 구현을 보여준다. �
 ```mermaid
 flowchart LR
     VIEW["함수 · day_view()"]
+    BRIEF["함수 · briefing() / options()"]
+    SUMMARY["함수 · _day_summary()"]
     PLAN[("파일 · plan.json")]
     VISIBLE["함수 · _visible()"]
     OBS[("파일 · 장전·장중·장후 관측과 결과")]
     ENTRY["함수 · _entry_view()"]
     GUARD["함수 · _protection()"]
-    VIEW -->|판본 및 기준시각 검증| PLAN
-    VIEW -->|기준시각까지의 관측 요청| VISIBLE
+    VIEW -->|공통 판정 요청| SUMMARY
+    BRIEF -->|요약과 선택지만 요청| SUMMARY
+    SUMMARY -->|판본 및 기준시각이 확인된 계획| PLAN
+    SUMMARY -->|필요한 단계의 관측을 조회| VISIBLE
     VISIBLE -->|판본과 가용 시각 확인| OBS
-    VIEW -->|장전·장중 진입 조건 평가| ENTRY
+    SUMMARY -->|현재 진입 조건 평가| ENTRY
+    VIEW -->|장중 관측별 진입 이력 평가| ENTRY
     VIEW -->|장중·종가 보호 조건 평가| GUARD
 ```
 
-범례에서 사각형은 실제 Python 함수, 원통은 읽는 파일의 역할, 화살표는 함수 호출 또는 파일 읽기다. `briefing()`은 같은 `day_view()`와 신규 진입 선행 조건을 재사용한다. 기본 복기는 `outcome_blind`다. `--reveal`은 기준시각에 장후 과정 기록이 있을 때만 결과를 공개한다. [briefing](../research/mnf_operations.py#L462) · [day_view](../research/mnf_operations.py#L422) · [_visible](../research/mnf_operations.py#L313) · [_entry_view](../research/mnf_operations.py#L379) · [_protection](../research/mnf_operations.py#L336)
+범례에서 사각형은 실제 Python 함수, 원통은 읽는 파일의 역할, 화살표는 데이터의 요청 방향이다. 브리핑과 선택지 조회는 거래일 판정에 쓰는 요약을 공유한다. 전체 장중 이력과 보호·복기 상세는 `day`로 읽는다. `--reveal`은 기준시각에 장후 과정 기록이 있을 때 결과를 공개한다. [거래일 판정 코드](../research/mnf_operations.py)
 
 ## C4 지원 뷰 시스템 랜드스케이프
 
@@ -227,7 +232,7 @@ sequenceDiagram
     autonumber
     actor CIO
     participant C as Codex
-    participant CLI as 시나리오·MNF 운용 CLI
+    participant CLI as MNF 운용 CLI
     participant S as 시나리오 저장소
     CIO->>C: 거래일 계획과 기존 보호 검토
     C->>CLI: 기존 판본을 참조해 mnf freeze
@@ -270,7 +275,8 @@ flowchart TB
     subgraph WSL["배포 노드 · 개인 PC WSL2"]
         SESSION["인스턴스 · Codex CLI"]
         TOOLS["인스턴스 · FastMCP stdio와 원천 입력 CLI"]
-        SCENARIOS["인스턴스 · Python 시나리오 CLI / Qlib"]
+        OPERATION["인스턴스 · Python MNF 운용 CLI"]
+        SCENARIOS["인스턴스 · Python 시나리오 연구 CLI / Qlib"]
         MARKET["인스턴스 · KIS Open API REST / systemd"]
         DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
         JOURNAL[("저장소 인스턴스 · 시나리오 저장소")]
@@ -281,14 +287,16 @@ flowchart TB
     end
     CIO -->|로컬 운용| SESSION
     SESSION -->|MCP와 입력 CLI 호출| TOOLS
-    SESSION -->|계획·판정·복기 명령| SCENARIOS
+    SESSION -->|계획·판정·복기 명령| OPERATION
+    SESSION -->|자료 판본·검증·리허설| SCENARIOS
     SESSION -->|정책·기록 읽기| REPO
     TOOLS -->|시장 조회 소켓| MARKET
     MARKET -->|KIS 시장정보 요청| SOURCES
     TOOLS -->|공식 자료 개별 확인| SOURCES
     SCENARIOS -->|허용된 연구 자료 수집| SOURCES
     TOOLS -->|시장 자료·후보 초안·표본 연구| DATA
-    SCENARIOS -->|계획·관측·복기·비교 결과| JOURNAL
+    OPERATION -->|계획·관측·CIO 판단·복기| JOURNAL
+    SCENARIOS -->|시나리오 판본·비교 결과| JOURNAL
     TOOLS -->|오프라인 표본 연구 요청| LEAN
     SCENARIOS -->|전략 비교 실행| LEAN
     REPO -->|문서·코드 동기화| GH

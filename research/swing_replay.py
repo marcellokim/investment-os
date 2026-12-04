@@ -1,8 +1,12 @@
 """Offline, read-only synthetic replay. This is not a strategy or order path."""
 import json
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+if __package__:
+    from .mnf_rules import price as _price
+else:
+    from mnf_rules import price as _price
 
 DEFAULT_FIXTURE = Path(__file__).with_name("synthetic-swing-v1.json")
 
@@ -11,18 +15,6 @@ def _time(value):
     result = datetime.fromisoformat(value)
     if result.utcoffset() is None:
         raise ValueError("fixture timestamps must include a UTC offset")
-    return result
-
-
-def _price(value):
-    if not isinstance(value, str):
-        raise ValueError("fixture prices must be decimal strings")
-    try:
-        result = Decimal(value)
-    except InvalidOperation as exc:
-        raise ValueError("invalid fixture price") from exc
-    if not result.is_finite() or result <= 0:
-        raise ValueError("fixture prices must be finite and positive")
     return result
 
 

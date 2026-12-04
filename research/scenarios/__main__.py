@@ -6,19 +6,17 @@ import json
 from pathlib import Path
 import sys
 
-import yaml
-
-from ops import mnf_inputs
-from research import mnf_operations
-from . import fixtures, journal, rehearsal, runs
+from research import mnf
+from . import journal
 from .data import DEFAULT_ROOT, load_dataset, locked, now, publish, read, record_failure, status, timestamp
-from .providers import PRICE_BASIS, collect
-from .rules import scenario, yaml_file
 
 EXAMPLES = Path(__file__).with_name("examples")
 
 
 def _collection(args):
+    from ops import mnf_inputs
+    from .providers import PRICE_BASIS, collect
+
     try:
         config = read(args.spec)
         coverage = {"calendar": config["calendar_source"], "price_basis": PRICE_BASIS,
@@ -98,29 +96,16 @@ def main(argv=None):
     review.add_argument("--reveal", action="store_true")
     rehearse = commands.add_parser("rehearse")
     rehearse.add_argument("--stop-after", type=int)
-    mnf = commands.add_parser("mnf", help="freeze and review the MNF employee swing routine")
-    operations = mnf.add_subparsers(dest="operation", required=True)
-    operations.add_parser("freeze").add_argument("path", type=Path)
-    log = operations.add_parser("record")
-    log.add_argument("day")
-    log.add_argument("phase", choices=sorted(mnf_operations.STAGES))
-    log.add_argument("path", type=Path)
-    daily = operations.add_parser("day")
-    daily.add_argument("day")
-    daily.add_argument("--at")
-    daily.add_argument("--reveal", action="store_true")
-    brief = operations.add_parser("brief", help="show the frozen plan and evidence available before opening")
-    brief.add_argument("day")
-    brief.add_argument("--at", help="pre-open cutoff with a timezone offset")
-    options = operations.add_parser("options", help="compare options for a current CIO review request")
-    options.add_argument("day")
-    options.add_argument("request_id")
-    options.add_argument("--at")
-    options.add_argument("--focus", nargs="+", default=[])
-    weekly = operations.add_parser("week")
-    weekly.add_argument("monday")
-    weekly.add_argument("--review", type=Path)
+    mnf.add_commands(commands.add_parser("mnf", help="open the daily MNF CLI (alias for python -m research.mnf)"))
     args = parser.parse_args(argv)
+    if args.command == "mnf":
+        return mnf.run(args)
+
+    import yaml
+    from ops import mnf_inputs
+    from . import fixtures, rehearsal, runs
+    from .rules import scenario, yaml_file
+
     args.store = args.store.resolve()
     root = args.store
     try:
@@ -165,20 +150,6 @@ def main(argv=None):
                 if args.stop_after is not None and args.stop_after < 1:
                     raise ValueError("stop-after must be positive")
                 result = rehearsal.run(root, fixtures.worker(), stop_after=args.stop_after)
-            case "mnf":
-                match args.operation:
-                    case "freeze":
-                        result = mnf_operations.freeze(root, read(args.path))
-                    case "record":
-                        result = mnf_operations.record(root, args.day, args.phase, read(args.path))
-                    case "day":
-                        result = mnf_operations.day_view(root, args.day, at=args.at, reveal=args.reveal)
-                    case "brief":
-                        result = mnf_operations.briefing(root, args.day, at=args.at)
-                    case "options":
-                        result = mnf_operations.options(root, args.day, args.request_id, args.focus, at=args.at)
-                    case "week":
-                        result = mnf_operations.week(root, args.monday, read(args.review) if args.review else None)
     except (KeyError, OSError, TypeError, ValueError, yaml.YAMLError, mnf_inputs.InputError) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
