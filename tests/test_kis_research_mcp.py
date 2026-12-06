@@ -19,7 +19,10 @@ class ResearchMcpTests(unittest.TestCase):
         command = ['/usr/bin/unshare', '-Urn', sys.executable, '-B', '-c',
                    'from ops.kis_research_mcp import _runtime_directory; print(_runtime_directory())']
         check = subprocess.run(command, capture_output=True, text=True, timeout=10)
-        if 'unshare failed: Operation not permitted' in check.stderr:
+        if check.returncode and check.stderr.strip() in {
+            'unshare: unshare failed: Operation not permitted',
+            'unshare: write failed /proc/self/uid_map: Operation not permitted',
+        }:
             self.skipTest('unprivileged user namespaces are disabled')
         self.assertEqual(check.returncode, 0, check.stderr)
         self.assertEqual(check.stdout.strip(), f'/run/user/{os.getuid()}')
