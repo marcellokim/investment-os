@@ -6,7 +6,7 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 ## 현재 작업
 
-- **로컬 개발·원격 Hermes 배치:** `operate/codex-ops`에서 합성 계획·CIO 선택지·복기 계보를 실제 Codex 세션으로 확인했다. 원격 패키지에는 거래일 관찰 유닛, Unix 소켓, Hermes 조회·연구 답변과 SQLite 발송 대기열이 포함된다. 기존 12월 7~9일 WSL 예약은 그 범위로 계속한다. Lightsail, 실제 DM 발송, 계좌 조회, VPC와 실거래는 각각 인수·승인 대상이다. [원격 인수 절차](docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차) · [현재 C4](docs/11_INVESTMENT_OS_C4.md#구현-현황)
+- **로컬 개발·원격 Hermes 배치:** `operate/codex-ops`에서 합성 계획·CIO 선택지·복기 계보를 실제 Codex 세션으로 확인했다. 원격 패키지에는 거래일 관찰 유닛, Unix 소켓, Hermes 조회·연구 답변과 SQLite 발송 대기열이 포함된다. 12월 6일 11:24:11 KST에 실제 Telegram 개인 DM의 합성 장전 브리핑 요청·응답 한 건을 대조했고, 테스트 세션을 종료했다. Lightsail 상시 운용, 실제 DM의 연구 답변·자동 발송, 계좌 조회, VPC와 실거래는 각각 인수·승인 대상이다. [원격 인수 절차](docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차) · [현재 C4](docs/11_INVESTMENT_OS_C4.md#구현-현황)
 
 - **GitHub 연결:** WSL 사용자 PATH의 `gh`는 `marcellokim` 계정으로 인증돼 있다. 로컬 `origin`은 [비공개 `marcellokim/investment-os`](https://github.com/marcellokim/investment-os)다. 이 저장소의 `.git/config`에만 `gh` HTTPS 인증을 설정했다. `work/kis-mnf-mcp`의 작업은 `main`에 반영했다. 이후 완료한 변경은 `main`에 반영해 원격과 대조한다. GitHub PR 자동 머지는 개별 PR에서 선택할 수 있다. KIS 공식 XLSX 사본과 Windows 파일 메타데이터는 로컬에 둔다.
 
