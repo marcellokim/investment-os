@@ -6,7 +6,7 @@ platforms:
       command_menu:
         max_commands: 4
         priority_mode: replace
-        priority: [mnf, mnf_day, mnf_brief, mnf_week]
+        priority: [invest, invest_day, invest_brief, invest_week]
 plugins:
   enabled:
     - investment-os-mnf

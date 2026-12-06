@@ -61,7 +61,7 @@ def run(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="invest", description=__doc__)
     parser.add_argument("--store", type=Path, default=DEFAULT_ROOT)
     add_commands(parser)
     return run(parser.parse_args(argv))

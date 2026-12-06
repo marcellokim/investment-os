@@ -87,7 +87,7 @@ class RemoteOperationsTests(unittest.TestCase):
             self.assertIn("장전 브리핑 · 2025-03-10", brief)
             self.assertIn("신규 000660 · 보류 · 공시 정정 영향 확인 대기", brief)
             self.assertIn("보유 005930 · 보호 기준 별도 검토", brief)
-            self.assertIn(f"`/mnf_options {day} {identifier[:12]} 08:47:00`", brief)
+            self.assertIn(f"`/invest_options {day} {identifier[:12]} 08:47:00`", brief)
             self.assertNotIn(book["plan_id"], brief)
             self.assertNotIn(update["exceptions"][0]["reason"], brief)
             self.assertLess(len(brief), 600)
@@ -96,15 +96,15 @@ class RemoteOperationsTests(unittest.TestCase):
                 self.assertIn(choice["label"], options)
                 self.assertIn(choice["effect"], options)
             self.assertIn("제외 · 후보 검토 확인 (해결되지 않은 예외)", options)
-            self.assertIn(f"/mnf_decide {day} {identifier}", options)
+            self.assertIn(f"/invest_decide {day} {identifier}", options)
             self.assertIn("근거가 바뀌었어요", respond("decide", f"{day} {old} defer_new_risk stale"))
             self.assertIn("선택할 수 없는 답변", respond("decide", f"{day} {identifier} confirm_candidate blocked"))
             with patch.object(mnf_gateway, "now", return_value=at(day, "09:01")):
                 historical = respond("options", f"{day} {identifier[:12]} 08:47")
                 self.assertIn("조회 전용", historical)
-                self.assertNotIn("/mnf_decide", historical)
+                self.assertNotIn("/invest_decide", historical)
             group = SimpleNamespace(**{**vars(source), "chat_type": "group"})
-            event = SimpleNamespace(source=group, text="/mnf_decide", get_command=lambda: "mnf_decide")
+            event = SimpleNamespace(source=group, text="/invest_decide", get_command=lambda: "invest_decide")
             self.assertEqual(hermes_mnf.restrict(event, identity=IDENTITY)["action"], "skip")
             event.source = source
             event.get_command = lambda: "cron"
@@ -150,15 +150,22 @@ class RemoteOperationsTests(unittest.TestCase):
         }):
             hermes_mnf.register(ctx)
             start = SimpleNamespace(text="/start", get_command=lambda: "start", source=SOURCE)
-            self.assertEqual(hooks["pre_gateway_dispatch"](start, gateway=None)["text"], "/mnf")
+            self.assertEqual(hooks["pre_gateway_dispatch"](start, gateway=None)["text"], "/invest")
+            old = f"{day} {new['request_id']} defer_new_risk 공시 근거 확인"
+            legacy = SimpleNamespace(text=f"/mnf_decide {old}", get_command=lambda: "mnf_decide",
+                                     get_command_args=lambda: old, source=SOURCE)
+            self.assertEqual(hooks["pre_gateway_dispatch"](legacy, gateway=None)["text"], f"/invest_decide {old}")
+            legacy.source = SimpleNamespace(**{**vars(SOURCE), "user_id": "333"})
+            self.assertEqual(hooks["pre_gateway_dispatch"](legacy, gateway=None)["action"], "skip")
             start.source = SimpleNamespace(**{**vars(SOURCE), "delivered_via_upstream_relay": True})
             self.assertEqual(hooks["pre_gateway_dispatch"](start, gateway=None)["action"], "skip")
-            self.assertIn("개인 DM", commands["mnf"]("", source=start.source))
+            self.assertIn("개인 DM", commands["invest"]("", source=start.source))
 
             actions[:] = ["review", new["request_id"], "근거 보기", "선택지 보기", "연구 답변 작성",
                           "defer_new_risk", "현재 근거에서 신규 위험을 늘리지 않음", "취소"]
-            self.assertIn("저장하지 않았", commands["mnf"]("", source=SOURCE))
+            self.assertIn("저장하지 않았", commands["invest"]("", source=SOURCE))
             self.assertFalse(mnf.briefing(self.store, day, at=self.clock)["decisions"])
+            self.assertTrue(screens[0][0].startswith("Investment OS · 오늘"))
             self.assertLess(len(screens[0][0]), 360)
             self.assertLess(len(screens[0][0].splitlines()), 10)
             self.assertTrue(screens[1][1][0].startswith("보유 005930"))
@@ -171,19 +178,19 @@ class RemoteOperationsTests(unittest.TestCase):
                 self.assertNotIn(pre["exceptions"][0]["reason"], question + str(labels))
 
             actions[:] = ["review", holding["request_id"], "연구 답변 작성", "other"]
-            self.assertIn("/mnf_reason", commands["mnf"]("", source=SOURCE))
-            self.assertIn("저장하지 않았어요", commands["mnf-cancel"]("", source=SOURCE))
-            self.assertIn("초안이 없어요", commands["mnf-reason"]("초안 취소 뒤 사유", source=SOURCE))
+            self.assertIn("/invest_reason", commands["invest"]("", source=SOURCE))
+            self.assertIn("저장하지 않았어요", commands["invest-cancel"]("", source=SOURCE))
+            self.assertIn("초안이 없어요", commands["invest-reason"]("초안 취소 뒤 사유", source=SOURCE))
             actions[:] = ["review", holding["request_id"], "연구 답변 작성", "other"]
-            self.assertIn("/mnf_reason", commands["mnf"]("", source=SOURCE))
-            self.assertIn("1~500자", commands["mnf-reason"]("", source=SOURCE))
+            self.assertIn("/invest_reason", commands["invest"]("", source=SOURCE))
+            self.assertIn("1~500자", commands["invest-reason"]("", source=SOURCE))
             actions[:] = ["연구 답변 기록"]
-            self.assertIn("기록 완료", commands["mnf-reason"]("종가 관측을 재확인", source=SOURCE))
+            self.assertIn("기록 완료", commands["invest-reason"]("종가 관측을 재확인", source=SOURCE))
             self.assertIn("종가 관측을 재확인", screens[-1][0])
             saved, = mnf.day_view(self.store, day, at=self.clock)["decisions"]
             self.assertEqual(saved["value"]["reason"], "종가 관측을 재확인")
             self.assertFalse(saved["order_authorized"])
-            self.assertIn("기록된 연구 답변", commands["mnf-day"]("", source=SOURCE))
+            self.assertIn("기록된 연구 답변", commands["invest-day"]("", source=SOURCE))
 
     def test_final_confirmation_rejects_changed_request_and_expired_draft(self):
         case = self.live_fixture()
@@ -206,13 +213,13 @@ class RemoteOperationsTests(unittest.TestCase):
                 return "연구 답변 기록"
 
             flow = hermes_mnf.Interaction(ask, query)
-            self.assertIn("근거가 바뀌었어요", flow.run("mnf", ""))
+            self.assertIn("근거가 바뀌었어요", flow.run("invest", ""))
             self.assertFalse(mnf.day_view(self.store, day, at=self.clock)["decisions"])
 
             identifier = mnf.day_view(self.store, day, at=self.clock)["decision_requests"][0]["request_id"]
             choices = iter(["review", identifier, "연구 답변 작성", "other"])
             flow = hermes_mnf.Interaction(lambda *_: next(choices), query)
-            self.assertIn("/mnf_reason", flow.run("mnf", ""))
+            self.assertIn("/invest_reason", flow.run("invest", ""))
             self.assertIn("초안이 없어요", hermes_mnf.Interaction(ask, query).run("reason", "재시작 전 사유"))
             with patch("ops.hermes_mnf.interaction.monotonic", return_value=flow.draft["expires"]):
                 self.assertIn("초안이 없어요", flow.run("reason", "이미 만료된 사유"))
@@ -276,7 +283,8 @@ class RemoteOperationsTests(unittest.TestCase):
         tick("08:52")
         notice = queue.claim("222")
         self.assertIn("장전 점검", notice["text"])
-        self.assertIn("/mnf", notice["text"])
+        self.assertIn("/invest", notice["text"])
+        self.assertIn("Investment OS", notice["text"])
         tick("10:00", "error")
         tick("10:02")
         incident = queue.claim("222")

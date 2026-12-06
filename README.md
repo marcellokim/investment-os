@@ -4,7 +4,7 @@
 
 | 할 일 | 진입점 |
 | --- | --- |
-| 장전 브리핑, 장중 조회, CIO 선택지와 거래일 복기 | `python3 -m research.mnf`. Python 표준 라이브러리와 저장된 기록을 사용한다. [운용표](research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 장전 브리핑, 장중 조회, CIO 선택지와 거래일 복기 | WSL `./operate/invest` · 승인된 Telegram DM `/invest`. [운용표](research/scenarios/mnf-workflow.md#codex-실행-계약) |
 | 시나리오 판본, 전략 비교, Qlib과 합성 리허설 | `python -m research.scenarios`. 연구 환경을 사용한다. [시나리오 검증](research/scenarios/README.md) |
 | KIS·KRX·DART·ECB 자료 확인 | 승인된 조회 도구를 필요할 때 사용한다. [입력 근거](research/investor-methods/mnf-input-sources.md) |
 

@@ -10,14 +10,14 @@ from ops.mnf_gateway import SOCKET, call, configured_identity
 
 
 COMMANDS = {
-    "mnf": "오늘 · 검토할 일과 복기",
-    "mnf-brief": "장전 브리핑",
-    "mnf-day": "거래일 상태와 복기",
-    "mnf-options": "CIO 요청의 전체 선택지",
-    "mnf-week": "주간 복기",
-    "mnf-reason": "열린 연구 초안에 사유 입력",
-    "mnf-cancel": "연구 초안 취소",
-    "mnf-decide": "CIO 연구 답변 기록",
+    "invest": "오늘 · 검토할 일과 복기",
+    "invest-brief": "장전 브리핑",
+    "invest-day": "거래일 상태와 복기",
+    "invest-options": "CIO 요청의 전체 선택지",
+    "invest-week": "주간 복기",
+    "invest-reason": "열린 연구 초안에 사유 입력",
+    "invest-cancel": "연구 초안 취소",
+    "invest-decide": "CIO 연구 답변 기록",
 }
 
 
@@ -31,12 +31,18 @@ def allowed(source, identity):
 
 def restrict(event, *, identity, **_):
     command = event.get_command() if isinstance(getattr(event, "text", None), str) else None
-    eligible = command and (command == "start" or command.replace("_", "-") in COMMANDS)
-    if not eligible or not allowed(getattr(event, "source", None), identity):
-        return {"action": "skip", "reason": "outside MNF personal DM commands"}
-    if command == "start":
-        return {"action": "rewrite", "text": "/mnf"}
-    return None
+    if not command or not allowed(getattr(event, "source", None), identity):
+        return {"action": "skip", "reason": "outside Investment OS personal DM commands"}
+    normalized = command.replace("_", "-")
+    if normalized == "start":
+        return {"action": "rewrite", "text": "/invest"}
+    if normalized in COMMANDS:
+        return None
+    if normalized == "mnf" or normalized.startswith("mnf-"):
+        target = "invest" + normalized[3:]
+        if target in COMMANDS:
+            return {"action": "rewrite", "text": f"/{target.replace('-', '_')} {event.get_command_args()}".rstrip()}
+    return {"action": "skip", "reason": "outside Investment OS personal DM commands"}
 
 
 def guard(event, *, gateway, identity, **_):
@@ -97,7 +103,7 @@ def respond(raw_args, *, operation, identity, socket_path=SOCKET, source=None):
     if len(parts) not in expected[operation]:
         arguments = {"decide": "거래일 요청ID 선택지ID 사유", "options": "거래일 요청ID [기준시각]",
                      "week": "월요일 날짜"}.get(operation, "거래일 [기준시각]")
-        return f"사용법 /mnf_{operation} {arguments}"
+        return f"사용법 /invest_{operation} {arguments}"
     packet = {"day": parts[0]}
     if operation == "decide":
         packet.update(request_id=parts[1], option_id=parts[2], reason=parts[3])
@@ -130,8 +136,8 @@ def register(ctx):
     socket_path = os.environ.get("MNF_SOCKET", SOCKET)
     interaction = Interaction(ctx.ask_choice, partial(query, socket_path, identity))
     for name, description in COMMANDS.items():
-        suffix = name.removeprefix("mnf-")
-        if suffix in {"mnf", "reason", "cancel"}:
+        suffix = name.removeprefix("invest-")
+        if suffix in {"invest", "reason", "cancel"}:
             handler = partial(interact, command=suffix, identity=identity, interaction=interaction)
         else:
             handler = partial(respond, operation=suffix, identity=identity, socket_path=socket_path)

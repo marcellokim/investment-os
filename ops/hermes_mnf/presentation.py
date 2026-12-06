@@ -1,4 +1,4 @@
-"""Render the deterministic MNF data as short Telegram messages."""
+"""Render Investment OS swing operations as short Telegram messages."""
 
 from collections import Counter
 
@@ -42,12 +42,12 @@ ERRORS = {
     "expected the complete request ID": "연구 답변에는 선택지 화면의 전체 요청 ID를 사용하세요.",
     "ambiguous request ID; use the full ID": "같은 짧은 ID가 두 건 이상 있어요. 전체 요청 ID를 사용하세요.",
     "only a forward plan can accept a Telegram research reply": "합성·회고 계획은 조회 전용이에요.",
-    "record is outside its trading date or phase": "이 거래일의 답변 시간이 지났어요. /mnf 에서 현재 상태를 확인하세요.",
-    "plan did not yet exist at the cutoff": "그 시각에는 고정된 계획이 없었어요. /mnf 에서 현재 계획을 확인하세요.",
+    "record is outside its trading date or phase": "이 거래일의 답변 시간이 지났어요. /invest 에서 현재 상태를 확인하세요.",
+    "plan did not yet exist at the cutoff": "그 시각에는 고정된 계획이 없었어요. /invest 에서 현재 계획을 확인하세요.",
     "cannot view a future decision": "미래 시각의 기록은 조회할 수 없어요.",
     "record the process review before viewing outcomes": "과정 복기를 기록한 뒤 성과 기록을 열 수 있어요.",
     "expected an ISO trading date": "거래일을 YYYY-MM-DD 형식으로 입력해 주세요.",
-    "자료가 없거나 요청을 처리할 수 없습니다.": "운용 원장을 읽지 못했어요. /mnf 에서 다시 확인해 주세요.",
+    "자료가 없거나 요청을 처리할 수 없습니다.": "운용 원장을 읽지 못했어요. /invest 에서 다시 확인해 주세요.",
 }
 PHASES = {"pre_open": "장전", "intraday": "장중", "post_close": "장후"}
 MODES = {"synthetic": "합성 테스트", "retrospective": "회고"}
@@ -78,7 +78,7 @@ def render_stage(operation, day, result):
     as_of = result["as_of"][11:19]
     title = "장전 브리핑" if operation == "brief" else "거래일 점검"
     mode = {"synthetic": " · 합성 테스트", "retrospective": " · 회고"}.get(result["mode"], "")
-    lines = [f"{title} · {day}{mode}", f"기준 {as_of[:5]} KST", ""]
+    lines = [f"Investment OS · {title} · {day}{mode}", f"기준 {as_of[:5]} KST", ""]
     requests = result["decision_requests"]
     lines.append(entry_line(result))
     lines.extend(holding_line(item) for item in result["holdings"])
@@ -100,7 +100,7 @@ def render_stage(operation, day, result):
             full = row["request_id"]
             identifier = full[:12] if prefixes[full[:12]] == 1 else full
             state = " · 답변 기록됨" if row["cio_record"] else ""
-            lines.extend([f"{scope(row)} {row['symbol']}{timing(row)}{state}", f"`/mnf_options {day} {identifier} {as_of}`"])
+            lines.extend([f"{scope(row)} {row['symbol']}{timing(row)}{state}", f"`/invest_options {day} {identifier} {as_of}`"])
     lines += ["", "주문 권한 없음"]
     return "\n".join(lines)
 
@@ -125,13 +125,13 @@ def render_options(day, result, *, guided=False):
     if result["can_record"] and not guided:
         if result["allows_other"]:
             lines += ["", "다른 의견은 선택지 ID `other`로 기록할 수 있어요."]
-        lines += ["", f"`/mnf_decide {day} {result['request_id']} 선택지ID 사유`"]
+        lines += ["", f"`/invest_decide {day} {result['request_id']} 선택지ID 사유`"]
     lines += ["", "연구 답변 · 주문 권한 없음"]
     return "\n".join(lines)
 
 
 def render_week(result):
-    lines = [f"주간 복기 · {result['monday']} 주간"]
+    lines = [f"Investment OS · 주간 복기 · {result['monday']} 주간"]
     modes = Counter(MODES.get(row["mode"], "시점 기록") for row in result.get("sessions", []))
     if modes:
         lines.append("복기 범위 · " + " · ".join(f"{label} {count}일" for label, count in modes.items()))
@@ -195,6 +195,7 @@ def render_home(home):
     day, state = home["day"], home["state"]
     today = home["as_of"][:10]
     title = "오늘" if day == today else "다음 계획" if day > today and state == "ready" else "거래일 기록"
+    title = f"Investment OS · {title}"
     if state != "ready":
         message = {"holiday": "등록된 휴장일이에요.", "unknown_calendar": "이 날짜는 확인된 거래일 달력 밖이에요.",
                    "missing_plan": "등록된 거래일이에요. 고정 계획을 아직 확인하지 못했어요.",
@@ -288,5 +289,5 @@ def render_day(home):
         lines += ["", "기록된 연구 답변"]
         lines.extend(f"{row['at'][11:16]} KST · {scope(row)} {row['symbol']} · {row['choice']}"
                      for row in result["decisions"])
-    lines.append("\n/mnf 오늘 · /mnf YYYY-MM-DD 거래일 이동")
+    lines.append("\n/invest 오늘 · /invest YYYY-MM-DD 거래일 이동")
     return "\n".join(lines)

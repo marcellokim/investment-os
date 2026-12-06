@@ -107,7 +107,7 @@ def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
         if phase == "intraday":
             continue
         label = "장전 점검" if phase == "pre_open" else "장후 복기"
-        text = [f"{day} · {label} · {at[11:16]} KST 확인"]
+        text = [f"{day} · Investment OS · {label} · {at[11:16]} KST 확인"]
         if status in OBSERVATIONS or status.startswith("blocked_"):
             text.append(OBSERVATIONS.get(status, "운용 점검 필요 · 고정 계획 또는 자료를 확인해 주세요."))
         elif status == "provisional":
@@ -125,7 +125,7 @@ def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
             if pending:
                 first = min(pending, key=priority)
                 text.append(f"CIO 검토 {len(pending)}건 · {scope(first)} {first['symbol']}{timing(first)}")
-        text += ["", "/mnf 오늘 · 검토와 근거 보기", f"/mnf_day {day} 거래일 기록"]
+        text += ["", "/invest 오늘 · 검토와 근거 보기", f"/invest_day {day} 거래일 기록"]
         legacy = {key: val for key, val in receipt.items() if key != "available_at"}
         queue.enqueue(digest([chat_id, legacy]), chat_id, "\n".join(text))
 
@@ -151,7 +151,7 @@ def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
     lines = labels[:4] or ["직전 확인 항목이 현재 목록에서 해제됐어요. 처리 내역은 오늘 기록에서 확인하세요."]
     if len(labels) > 4:
         lines.append(f"외 {len(labels) - 4}건 · 오늘 기록에서 보기")
-    text = "\n".join([f"{day} · 장중 상태 변경 · {at[11:16]} KST", *lines, "", "/mnf 현재 검토 열기"])
+    text = "\n".join([f"{day} · Investment OS · 장중 상태 변경 · {at[11:16]} KST", *lines, "", "/invest 현재 검토 열기"])
     queue.transition(day, chat_id, json.dumps(labels, ensure_ascii=False), text)
 
 

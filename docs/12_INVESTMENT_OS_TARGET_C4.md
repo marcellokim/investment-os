@@ -55,7 +55,7 @@ flowchart TB
     sources["<b>시장·공시·리서치 원천</b><br/>외부 시스템<br/>허용된 관측과 문서"]
     broker["<b>KIS 거래 시스템</b><br/>KIS Open API<br/>주문·체결·포지션"]
     subgraph ios["시스템 경계 · Investment OS"]
-        ops["<b>운용 런타임</b><br/>MNF 운용 CLI<br/>Python · 시장 판정·복기"]
+        ops["<b>운용 런타임</b><br/>스윙 운용 CLI<br/>Python · 시장 판정·복기"]
         ingest["<b>근거 수집기</b><br/>FastMCP · Python CLI<br/>KIS REST · KRX · OpenDART · ECB"]
         research["<b>연구·검증 CLI</b><br/>Qlib / pyqlib · PyYAML<br/>FDR · pykrx · KRX 원가격"]
         lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>비용·체결 시뮬레이션"]
@@ -113,7 +113,7 @@ flowchart TB
 | 시장·공시 입력 | **KIS Open API REST** 조회 전용 서비스, **KRX Open API**, **OpenDART**, **ECB** | 기존 조회를 활용해 시각·출처·결측이 명시된 판본을 만든다. 자동 갱신과 장전·장중 결측 대응은 인수 대상이다. [원천 목록과 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
 | 연구 데이터 | **FinanceDataReader(FDR) 공개 KRX 캐시**, **pykrx**, **KRX Open API** | FDR은 일봉·지수, pykrx는 종목별 외국인·기관 순매수, KRX 공식 API는 체결용 원가격·기준일별 종목군을 담당한다. 통합 판본과 가용 시점 검증이 남아 있다. [국내 자료 계약](../research/scenarios/README.md#판본과-한국-자료) |
 | 연구 모델·백테스트 | **Microsoft Qlib (`pyqlib`)**, **QuantConnect LEAN**, KIS Backtester `kis_backtest`, **rootless Docker** | Qlib은 `.bin`·피처·모델 점수, LEAN은 체결·비용·위험 비교를 맡는다. 기존 합성 검증의 기준 모델은 Ridge다. [Qlib](https://github.com/microsoft/qlib) · [QuantConnect LEAN](https://github.com/QuantConnect/Lean) · [연구 인수](../research/scenarios/README.md#합성-인수) |
-| 스윙 운용 | **Python**, 기존 **MNF 운용 CLI**, **PyYAML**, **systemd** | 계획·장전·장중·장후 판정 계약을 재사용한다. 승인된 예약과 재시작 절차는 후속 VPC 검증 대상으로 둔다. [MNF 명령 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 스윙 운용 | **Python**, 기존 **스윙 운용 CLI**, **PyYAML**, **systemd** | 계획·장전·장중·장후 판정 계약을 재사용한다. 승인된 예약과 재시작 절차는 후속 VPC 검증 대상으로 둔다. [스윙 운용 명령 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
 | 독립 주문 실행기 | **Python**, **KIS Open API REST**, SDK 후보 **`python-kis` (모듈 `pykis`)** | Codex의 연구 도구와 별도 프로세스에서 운용한다. SDK는 현재 공식 계약, 오프라인 응답, 전송 후 대사와 재시도 경계를 통과한 버전만 채택한다. [SDK 검증](10_KIS_CAPABILITY_MATRIX.md) |
 | 저장·승인 | **SQLite** 단일 호스트 운용 원장. **Markdown/Git**, **YAML·JSON/CSV**, **Qlib `.bin`** 재사용 | 주문 의도·상태·대사 이벤트를 SQLite에 저장하고 근거 판본을 참조한다. 승인은 보호된 경로를 거치며 정본의 쓰기 권한을 분리한다. 여러 VPC 호스트가 DB에 직접 접근하면 PostgreSQL을 검토한다. [인프라 기술 기준](03_INFRASTRUCTURE_SPEC.md#35-현재-채택-기술) · [SQLite 적용 기준](https://sqlite.org/whentouse.html) |
 | 배포 | **WSL2 → Lightsail 서울 4GB → AWS 서울 사설 VPC**, **systemd**, 연구용 **rootless Docker**, **Git/GitHub** | Lightsail에서 무주문 원격 운용을 확인한다. 사설 EC2의 독립 실행기와 CIO 승인 권한을 Codex·연구에서 분리한다. [배포 뷰](#c4-지원-뷰-배포) |
@@ -134,7 +134,7 @@ flowchart TB
     journal[("<b>운용 원장</b><br/>저장소 · 지속 저장소<br/>관측·계획·대사 결과")]
     subgraph ops["애플리케이션 경계 · 운용 런타임"]
         cycle["<b>거래일 진행</b><br/>컴포넌트 · Python / 거래일 시계<br/>장전·장중·장후에 해당 작업을 기동한다"]
-        evaluate["<b>MNF 조건 평가</b><br/>컴포넌트 · Python / 기존 판정<br/>시장 허가·후보·보유 보호를 평가한다"]
+        evaluate["<b>스윙 조건 평가</b><br/>컴포넌트 · Python / 기존 판정<br/>시장 허가·후보·보유 보호를 평가한다"]
         plan["<b>시나리오 관리</b><br/>컴포넌트 · Python / 기존 계획 계약<br/>초안·판본·만료·활성 상태와 근거를 연결한다"]
         review["<b>복기와 다음 계획</b><br/>컴포넌트 · Python / 기존 복기 계약<br/>당시 판단과 실제를 대조하고 주간 교정으로 이월한다"]
     end
@@ -155,7 +155,7 @@ flowchart TB
     style ops fill:none,stroke:#747b85,stroke-dasharray:5 4
 ```
 
-거래일 진행이 밤사이 자료, 개장 전 기준시각, 장중 관측, 장후 대사 결과를 구분한다. 확정봉·잠정 값·미확인 입력을 함께 계산해야 할 경우 판정별로 허용 범위를 적용한다. MNF 운용의 신규 진입 시나리오는 한 번에 하나다. 기존 보유 보호와 신규 진입은 별도 조건으로 평가한다. 규칙의 출처와 적용 예외는 [MNF 운영 절차](../research/investor-methods/mnf-office-worker-operating-manual.md) · [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [시나리오 판단 규칙](../research/investor-methods/mnf-scenario-judgment-rules.md) · [Codex 판단 지침](../research/investor-methods/mnf-ai-market-judgment.md)을 따른다.
+거래일 진행이 밤사이 자료, 개장 전 기준시각, 장중 관측, 장후 대사 결과를 구분한다. 확정봉·잠정 값·미확인 입력을 함께 계산해야 할 경우 판정별로 허용 범위를 적용한다. 스윙 운용의 신규 진입 시나리오는 한 번에 하나다. 기존 보유 보호와 신규 진입은 별도 조건으로 평가한다. 규칙의 출처와 적용 예외는 [MNF 운영 절차](../research/investor-methods/mnf-office-worker-operating-manual.md) · [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [시나리오 판단 규칙](../research/investor-methods/mnf-scenario-judgment-rules.md) · [Codex 판단 지침](../research/investor-methods/mnf-ai-market-judgment.md)을 따른다.
 
 ### 주문 실행·대사 서비스
 
@@ -313,7 +313,7 @@ flowchart TB
     subgraph LIGHTSAIL["배포 노드 · Lightsail 서울 단일 Linux 인스턴스"]
         CLIENT["인스턴스 · Hermes Gateway"]
         INGEST["인스턴스 · FastMCP / 원천 입력 CLI"]
-        RUN["인스턴스 · MNF 운용 CLI / systemd"]
+        RUN["인스턴스 · 스윙 운용 CLI / systemd"]
         STATE[("로컬 디스크 · SQLite 운용 원장")]
         EVIDENCE[("로컬 디스크 · 운용에 쓰는 근거 판본")]
     end
@@ -358,7 +358,7 @@ flowchart TB
         subgraph OPS["권한 영역 · 무주문 운용"]
             HERMES["인스턴스 · Hermes Gateway"]
             INGEST["인스턴스 · FastMCP / Python 근거 수집기"]
-            RUN["인스턴스 · Python MNF 운용 / systemd"]
+            RUN["인스턴스 · Python 스윙 운용 / systemd"]
         end
         subgraph TRUST["권한 영역 · 승인·주문"]
             APPROVAL["인스턴스 · CIO 승인 경로"]
@@ -417,7 +417,7 @@ flowchart TB
 | 2. WSL에서 여러 거래일 반복 | 보유를 다음 거래일에 이월하고, 필요한 공식 근거와 일간·주간 복기를 연결한다. | 복수 거래일의 관측과 복기를 같은 계획 계보에서 조회한다. 모델 호출 없이도 규칙·보호 판정이 재현되고, 미정의 예외가 CIO에게 넘어가며, 모델의 근거 정리를 원문으로 대조할 수 있는지 확인한다. 실제 개입·누락·소요 시간을 기록하고 주간 교정 한 가지를 다음 계획까지 추적한다. |
 | 3. WSL에서 SQLite와 가짜 브로커 인수 | 기존 리허설을 SQLite 운용 원장에 연결한다. 시나리오 판본, 주문 의도, 브로커 참조, 이벤트를 재시작 후 조회한다. | 중복 의도, 부분 체결, 취소, 제출 후 타임아웃, 승인 회수, 수기 개입을 재현한다. 복원본에서 대사를 끝내기 전 신규 실행을 막고 중복 제출이 없는지 확인한다. |
 | 4. WSL 실계좌 읽기·KIS 계약 | **별도 계좌 조회 승인** 후 기존 연결의 잔고·보유·주문·체결 내역을 읽는다. | 증권사 앱과 수량·상태를 대조한다. 주문·취소·대사는 공식 명세와 합성 응답으로 검증하고 SDK 전송·재시도 경계를 확인한다. |
-| 5. Lightsail 4GB 원격 운용 | **별도 비용·배포 승인** 후 서울 Linux에서 조회·MNF·SQLite 무주문 운용을 검증한다. Hermes는 개인 DM 조회·전달 후보로 검증한다. | 인증된 접근, 동일 판본 재현, 단일 활성 인스턴스, SQLite 백업·복원, 자원·실제 월비용을 확인한다. DM 발송 범위는 별도 승인한다. |
+| 5. Lightsail 4GB 원격 운용 | **별도 비용·배포 승인** 후 서울 Linux에서 시세 조회, SQLite 원장, 무주문 스윙 운용을 검증한다. Hermes는 개인 DM 조회·전달 후보로 검증한다. | 인증된 접근, 동일 판본 재현, 단일 활성 인스턴스, SQLite 백업·복원, 자원·실제 월비용을 확인한다. DM 발송 범위는 별도 승인한다. |
 | 6. 최종 사설 VPC 이전 | **별도 비용·배포·키 이전 승인** 후 AWS 서울에서 승인·실행 권한을 분리한다. | 사설 접근·고정 출구 IP·외부 장애 알림·백업 복원·롤백을 검증한다. Codex 세션 종료 뒤에도 승인된 작업과 보호가 이어지고 실행 인스턴스는 하나여야 한다. |
 | 7. 최대 5만 원 실거래 인수 | **별도 실주문 승인** 후 국내 현물 1종목·1주·지정가 한 사이클을 인수한다. | 주문 접수·체결·보호·청산·잔고 대사·복기를 같은 승인 판본으로 연결한다. 실제로 관측한 동작만 실거래 증거로 기록하고 완료 후 실행을 비활성화한다. |
 

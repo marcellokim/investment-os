@@ -20,9 +20,9 @@ WSL 포워드 인수는 12월 7~9일 개장일과 기존 조회 소켓을 확인
 | 장중·장후·주간 | **구현·합성 검증**. 무응답·허가 하향·가격 종류·만료, 기존 보유의 보호, 결과 가림 복기, 다음 거래일과 주간 교정 이월. 기존 실자료 사례에는 관찰과 미진입 복기 기록이 있다. [운용 회귀](../tests/test_mnf_operations.py) · [기존 미진입 사례](../research/2025-03-27-mnf-krx/review-2026-12-03.md) |
 | MNF를 읽는 Codex | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
-| 장전 브리핑 제품 경로 | **구현·합성 검증**. `mnf brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
-| CIO 선택지 | **구현·합성 검증**. `mnf options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `mnf record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
-| 운용 진입점 | `python3 -m research.mnf`는 표준 라이브러리와 로컬 기록으로 브리핑·선택지·복기를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [연구 CLI](../research/scenarios/__main__.py) |
+| 장전 브리핑 제품 경로 | **구현·합성 검증**. `./operate/invest brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
+| CIO 선택지 | **구현·합성 검증**. `./operate/invest options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `./operate/invest record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
+| 운용 진입점 | `./operate/invest`는 표준 라이브러리와 로컬 기록으로 브리핑·선택지·복기를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [연구 CLI](../research/scenarios/__main__.py) |
 | 주문·대사 리허설 | **SQLite 합성 검증**. 타임아웃, 제출 직후 종료, 부분체결 중 잔량 취소, 승인 회수, 수기 주문, 복원 후 중복 제출 차단을 재현했다. `brief`, `day`, `options`는 요청한 리허설을 동일 합성 계획 ID와 조회 시각에서만 표시한다. [원장·복원 절차](../research/scenarios/README.md#재량-복기와-가짜-브로커) |
 | 계좌·배포 | **인수 대기**. 기존 KIS 시세 경로를 사용한다. 계좌 조회 및 원격 배포는 별도 승인 단계다. `python-kis` 2.1.6은 오프라인 요청 계약 불일치로 실행기 버전을 고정할 수 없다. [SDK 요청 대조](10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) |
 | 운용 전용 시작점 | **로컬 Codex 인수**. `operate/codex-ops`의 실제 읽기 전용 Codex 세션에서 합성 계획, 선택지와 제외 사유, 장중 보호, 장후 복기, 다음 계획 연결을 대조했다. |
@@ -86,8 +86,8 @@ flowchart TB
         market_mcp["<b>시장 조회 MCP</b><br/>FastMCP / stdio<br/>kis-market"]
         market["<b>KIS 시장 조회 서비스</b><br/>Python 3.12 / systemd<br/>KIS Open API REST 호출"]
         inputs["<b>공식 원천 입력 CLI</b><br/>Python / HTTP<br/>KRX Open API · OpenDART · ECB"]
-        screen["<b>MNF 후보 MCP</b><br/>FastMCP / stdio<br/>mnf-observation"]
-        operation["<b>MNF 운용 CLI</b><br/>Python 표준 라이브러리<br/>계획·판정·CIO 선택·복기"]
+        screen["<b>후보 검토 MCP</b><br/>FastMCP / stdio<br/>mnf-observation"]
+        operation["<b>스윙 운용 CLI</b><br/>Python 표준 라이브러리<br/>계획·판정·CIO 선택·복기"]
         scenarios["<b>시나리오 연구 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
         research_mcp["<b>KIS 연구 MCP</b><br/>FastMCP / stdio<br/>kis-research"]
         lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>오프라인 백테스트"]
@@ -144,13 +144,13 @@ flowchart TB
 
 ```mermaid
 ---
-title: Investment OS 현재 L3 - MNF 운용 CLI
+title: Investment OS 현재 L3 - 스윙 운용 CLI
 ---
 flowchart TB
     codex["<b>Codex</b><br/>외부 시스템<br/>연구·운용 호출"]
     records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 파일<br/>자료 판본·계획·관측·결과")]
     research["<b>시나리오 연구 CLI</b><br/>애플리케이션 · research.scenarios<br/>Markdown 고정·전략 비교·리허설"]
-    subgraph operation["애플리케이션 경계 · MNF 운용 CLI"]
+    subgraph operation["애플리케이션 경계 · 스윙 운용 CLI"]
         cli["<b>운용 명령 진입점</b><br/>컴포넌트 · research.mnf<br/>brief · day · options · record · week"]
         mnf["<b>거래일 운용</b><br/>컴포넌트 · mnf_operations.py<br/>판본·근거·판정과 복기 조회"]
         choices["<b>CIO 검토</b><br/>컴포넌트 · mnf_decisions.py<br/>대안·제외 사유·답변 검증"]
@@ -176,7 +176,7 @@ flowchart TB
 
 ## C4 레벨 4 코드
 
-MNF 거래일 운용 컴포넌트 중 `day_view()`의 구현을 보여준다. 계획 유효 시점, 관측, 신규 진입 조건, 기존 보유의 보호 조건을 같은 거래일에 대조한다.
+거래일 운용 컴포넌트 중 `day_view()`의 구현을 보여준다. 계획 유효 시점, 관측, 신규 진입 조건, 기존 보유의 보호 조건을 같은 거래일에 대조한다.
 
 ```mermaid
 flowchart LR
@@ -245,18 +245,18 @@ sequenceDiagram
     autonumber
     actor CIO
     participant C as Codex
-    participant CLI as MNF 운용 CLI
+    participant CLI as 스윙 운용 CLI
     participant S as 시나리오 저장소
     CIO->>C: 거래일 계획과 기존 보호 검토
-    C->>CLI: 기존 판본을 참조해 mnf freeze
+    C->>CLI: 기존 판본을 참조해 invest freeze
     CLI->>S: 거래일 계획과 시나리오 판본 기록
     C->>CLI: CIO 미확인 상태로 pre_open 기록
     CLI->>S: 장전 관측과 확인 여부 기록
-    C->>CLI: mnf brief로 개장 전 기준시각 조회
+    C->>CLI: invest brief로 개장 전 기준시각 조회
     CLI-->>C: 관측 판본·보유 영향·신규 보류·다음 확인
-    C->>CLI: mnf record로 장중 관측 기록
+    C->>CLI: invest record로 장중 관측 기록
     CLI->>S: 출처·가용 시각·가격 종류를 갖춘 관측 추가
-    C->>CLI: mnf day로 해당 시점의 판정 요청
+    C->>CLI: invest day로 해당 시점의 판정 요청
     CLI->>S: 계획과 기준시각에 가용한 관측 읽기
     CLI-->>C: 장전 확인이 필요한 신규 보류와 기존 보유 보호 판정
     C->>CIO: 보류 사유와 보호 조건 표시
@@ -264,7 +264,7 @@ sequenceDiagram
     CLI->>S: 과정 기록과 분리해 결과 보존
     C->>CLI: 보고된 행동과 과정을 post_close로 기록
     CLI->>S: 과정 복기 기록
-    C->>CLI: mnf day --reveal로 결과 공개 요청
+    C->>CLI: invest day --reveal로 결과 공개 요청
     CLI->>S: 장후 과정 기록과 결과 판본 조회
     CLI-->>C: 과정과 결과를 연결한 복기
     C->>CLI: 다음 거래일 계획 고정
@@ -288,7 +288,7 @@ flowchart TB
     subgraph WSL["배포 노드 · 개인 PC WSL2"]
         SESSION["인스턴스 · Codex CLI"]
         TOOLS["인스턴스 · FastMCP stdio와 원천 입력 CLI"]
-        OPERATION["인스턴스 · Python MNF 운용 CLI"]
+        OPERATION["인스턴스 · Python 스윙 운용 CLI"]
         SCENARIOS["인스턴스 · Python 시나리오 연구 CLI / Qlib"]
         MARKET["인스턴스 · KIS Open API REST / systemd"]
         DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
