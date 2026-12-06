@@ -4,7 +4,7 @@
 
 **원격 운영 기준 [결정].** AWS Lightsail 서울 Linux 4GB와 호스트 로컬 SQLite에서 무주문 원격 운용을 인수한다. 최종 AWS 서울 사설 VPC는 이후에 구축한다. 증권사 모의 단계는 제외한다. 로컬 가짜 브로커, 실계좌 읽기 검증, 오프라인 KIS 계약과 VPC 복구를 거쳐 소액 실거래를 별도 인수한다. [단계별 마일스톤](#단계별-마일스톤)
 
-이 문서의 구성과 계약은 **목표 설계**다. 합의된 목표와 구현 세부 설계의 결정 사항을 구분한다. [현재 구현과 검증 증거](11_INVESTMENT_OS_C4.md) · [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md) · [인프라 정본과 승인 게이트](03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
+이 문서의 구성과 계약은 **목표 설계**다. 기능 뷰는 Codex에서 검증한 운용 계약을 설명한다. 아래 배포 뷰에는 로컬 개발·연구와 원격 Hermes 운용을 분리하는 배치 제안을 반영했다. [현재 구현과 검증 증거](11_INVESTMENT_OS_C4.md) · [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md) · [개발과 운용 분리 제안](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리-제안)
 
 **설명 순서** · [L1 참여자와 범위](#c4-레벨-1-시스템-컨텍스트) · [L2 실행 책임](#c4-레벨-2-컨테이너) · [기술 스택](#목표-기술-스택) · [L3 내부 책임](#c4-레벨-3-컴포넌트) · [L4 구현 계약](#c4-레벨-4-코드와-구현-계약)
 
@@ -295,9 +295,9 @@ sequenceDiagram
 
 ## C4 지원 뷰 배포
 
-### 1차 원격 운영 · Lightsail 서울
+### 1차 원격 운영 · Lightsail 서울 [제안]
 
-단일 호스트에서 Codex 운용 세션, 자료 조회, 거래일 작업과 SQLite 복원을 확인한다. 가격표 기준 인스턴스는 월 **$24**이며 백업·세금·모델·데이터 비용은 별도다. Linux 로컬 디스크에 SQLite를 두고 운용 프로세스가 쓰기를 담당한다. 승인 정본은 CIO 승인 경로의 권한을 따르며 Codex에는 근거 조회·초안 작성에 필요한 권한을 준다. [AWS Lightsail 요금](https://aws.amazon.com/lightsail/pricing/) · [SQLite 백업 API](https://sqlite.org/backup.html)
+WSL에서 Codex로 개발·연구하고 Git에서 검증한 운용 코드만 Lightsail에 배포한다. Lightsail에서 자료 조회, `systemd` 거래일 작업, SQLite 복원, Hermes 개인 DM 조회·전달을 검증한다. 판정·기록은 운용 코드가 맡고 Hermes는 결과와 예외를 전달한다. [SQLite 백업 API](https://sqlite.org/backup.html) · [Hermes Telegram 문서](https://hermes-agent.nousresearch.com/docs/user-guide/messaging/telegram)
 
 ```mermaid
 ---
@@ -305,19 +305,24 @@ title: Investment OS 1차 원격 배포 - AWS Lightsail 서울 4GB
 ---
 flowchart TB
     CIO["CIO · 사용자 단말"]
-    MODEL["외부 시스템 · Codex 모델 서비스"]
+    BOT["외부 시스템 · Telegram 개인 DM"]
+    subgraph WSL["배포 노드 · 로컬 WSL 개발·연구"]
+        DEV["인스턴스 · Codex CLI / 연구 CLI / Qlib / Lean"]
+    end
     DATA["외부 시스템 · 허용된 시세·공시 원천"]
     subgraph LIGHTSAIL["배포 노드 · Lightsail 서울 단일 Linux 인스턴스"]
-        CLIENT["인스턴스 · Codex CLI"]
+        CLIENT["인스턴스 · Hermes Gateway"]
         INGEST["인스턴스 · FastMCP / 원천 입력 CLI"]
-        RUN["인스턴스 · MNF 운용 CLI"]
+        RUN["인스턴스 · MNF 운용 CLI / systemd"]
         STATE[("로컬 디스크 · SQLite 운용 원장")]
-        EVIDENCE[("로컬 디스크 · 원천 판본과 연구 파일")]
+        EVIDENCE[("로컬 디스크 · 운용에 쓰는 근거 판본")]
     end
-    CIO -->|"인증된 접근"| CLIENT
-    CLIENT -->|"허용된 질의"| MODEL
-    CLIENT -->|"근거 조회"| INGEST
-    CLIENT -->|"계획·거래일 조회"| RUN
+    CIO -->|"연구·개발"| DEV
+    CIO <-->|"개인 DM에서 브리핑·예외 확인"| BOT
+    CLIENT <-->|"승인된 조회·전달"| BOT
+    DEV -->|"검증한 커밋 배포"| RUN
+    CLIENT -->|"권한을 제한한 계획·거래일 조회"| RUN
+    RUN -->|"승인된 거래일 자료 조회"| INGEST
     INGEST -->|"조회 전용 경로"| DATA
     INGEST -->|"시점·출처·해시 기록"| EVIDENCE
     RUN -->|"근거 판본 참조"| EVIDENCE
@@ -326,9 +331,9 @@ flowchart TB
 
 그림은 1차 무주문 원격 운용 범위다. 원통은 같은 호스트의 로컬 저장, 화살표는 접속·조회·기록 방향이다. 실계좌 읽기 검증은 WSL에서 별도 승인 후 수행한다.
 
-### 최종 실운영 · 사설 VPC
+### 최종 실운영 · 사설 VPC [제안]
 
-Lightsail 무주문 운용을 인수한 뒤 AWS 서울 사설 VPC로 이전한다. 사설 EC2 한 대에 거래일 작업과 독립 실행기를 분리 배치한다. Session Manager와 고정 출구 IP, 권한 분리, 비용·복원 검증은 실운용의 전제다. [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
+Lightsail 무주문 운용을 인수한 뒤 AWS 서울 사설 VPC로 이전한다. 사설 EC2 한 대에 Hermes와 거래일 작업을 두고, 별도 인수 후 독립 실행기와 CIO 승인 경로를 분리 배치한다. Session Manager와 고정 출구 IP, 권한 분리, 비용·복원 검증은 실운용의 전제다. [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
 
 ```mermaid
 ---
@@ -337,10 +342,11 @@ title: Investment OS 목표 배포 뷰 - 실운영 VPC
 flowchart TB
     CIO["CIO · 사용자 단말"]
     MODEL["외부 시스템 · Codex 모델 서비스"]
+    BOT["외부 시스템 · Telegram 개인 DM"]
     DATA["외부 시스템 · 시장·공시·리서치 원천"]
     BROKER["외부 시스템 · 증권사"]
     subgraph WSL["배포 노드 · CIO의 WSL"]
-        CLIENT["인스턴스 · Codex CLI 운용 세션"]
+        CLIENT["인스턴스 · Codex CLI 개발·연구 세션"]
         subgraph DOCKER["배포 노드 · rootless Docker"]
             LEAN["인스턴스 · QuantConnect Lean"]
         end
@@ -350,6 +356,7 @@ flowchart TB
     subgraph VPC["AWS 서울 VPC · 사설 서브넷"]
       subgraph HOST["배포 노드 · 사설 EC2 한 대"]
         subgraph OPS["권한 영역 · 무주문 운용"]
+            HERMES["인스턴스 · Hermes Gateway"]
             INGEST["인스턴스 · FastMCP / Python 근거 수집기"]
             RUN["인스턴스 · Python MNF 운용 / systemd"]
         end
@@ -361,17 +368,20 @@ flowchart TB
         A[("저장소 인스턴스 · 권한 원장")]
       end
     end
-    CIO -->|조회·초안 작성| CLIENT
+    CIO -->|연구·초안 작성| CLIENT
+    CIO <-->|브리핑·예외·조회| BOT
+    HERMES <-->|승인된 개인 DM 조회·전달| BOT
     CIO -->|별도 인증 및 권한| ACCESS
     ACCESS -->|승인·긴급 중단| APPROVAL
     CLIENT -->|허용된 근거와 질의| MODEL
-    CLIENT -->|승인된 조회·초안 경로| RUN
+    CLIENT -->|검증한 커밋·허용된 계획 판본| RUN
     CLIENT -->|연구 요청| STUDY
     STUDY -->|허용된 연구 자료 조회| DATA
     STUDY -->|규칙·점수 검증| LEAN
     STUDY -->|고정 판본·비교 결과| CLIENT
     INGEST -->|승인된 외부 조회| DATA
     INGEST -->|시장·공시·리서치 판본 기록| J
+    HERMES -->|권한을 제한한 읽기| RUN
     RUN -->|판본을 지정한 의도| EXEC
     RUN -->|근거 읽기·계획·복기 기록| J
     RUN -->|승인 상태 조회| A
@@ -381,7 +391,7 @@ flowchart TB
     APPROVAL -->|승인 및 중단 기록| A
 ```
 
-큰 경계는 VPC 또는 WSL, 원통은 로컬 저장소, 화살표는 허용하려는 연결이다. Codex 운용 세션은 WSL에 둔다. 외부 모델·자료 원천·브로커 연결마다 허용된 자료와 송신 범위를 정한다. 브로커 키와 CIO 승인 쓰기는 격리한다. 복원 후 실행 권한을 가진 활성 인스턴스 하나를 확인한다. [클라우드 배포와 장애 대응 정본](03_INFRASTRUCTURE_SPEC.md#6-클라우드-배포-결정별도-비용-승인)
+큰 경계는 VPC 또는 WSL, 원통은 로컬 저장소, 화살표는 허용하려는 연결이다. Codex 개발·연구는 WSL에, 거래일 작업과 Hermes 운영 창구는 원격에 둔다. 외부 전달 자료는 승인한 항목과 개인 DM으로 제한한다. 브로커 키와 CIO 승인 쓰기는 격리한다. 복원 후 실행 권한을 가진 활성 인스턴스 하나를 확인한다. [개발과 운용 분리 제안](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리-제안)
 
 ## CIO와 논의할 결정
 
@@ -389,7 +399,7 @@ flowchart TB
 | --- | --- | --- |
 | 승인 내용 | 신규 진입의 승인 단위는 종목과 진입 거래일. 추가·축소·청산과 예외의 재승인 기준은 논의. | CIO가 실제 무엇을 보고 승인하는지, 승인 후 어디까지 자동 집행되는지 결정. |
 | 만료·미응답·중단 | 새 위험은 보류. 기존 보호는 유효한 권한과 실제 집행 가능성을 따로 검사. | 휴가, 갭, 보호 주문 실패, 계좌 불일치에서 무엇을 유지·취소·차단하고 누구에게 알리는지 결정. |
-| Codex 사용 위치와 개입 | Codex에서 설명·조회·질의. 확인된 사람의 승인과 긴급 중단은 권한 경계를 통과. | 기존 계획을 볼 때, 승인 요청이 뜰 때, 장중 장애 때 CIO가 각각 사용하는 경로 확인. |
+| 운용 채널과 CIO 개입 | 로컬 Codex로 개발·연구하고 원격 Hermes로 브리핑·조회·예외를 확인하는 배치 제안. 승인과 긴급 중단은 권한 경계를 통과. | 같은 계획에 대한 양쪽 결과와 사용 시간을 대조. Hermes 중단과 로컬 PC 종료에서도 거래일 작업 상태를 확인. |
 | 근거와 판단의 범위 | 계산과 상태 판정은 코드, 원문·코드 결과를 대조할 수 있는 보조 작업은 LLM, 공시 의미·업종 변화·보유 가설처럼 사전 규칙을 넘어서는 판단은 CIO가 담당. | 어떤 정의를 코드로 고정할지, 검산 가능한 모델 작업의 기준, CIO 확인이 필요한 경우, 결측·상충·무응답 처리의 검증. |
 | 시장조사 입력 | 우선 기존 공식 자료를 연결. 리포트는 발행 원문과 이용 권한 및 실제 판단 개선으로 검토. | 밤사이 변화, 보유 영향, 후보 판단에 자료가 각각 어떤 빈틈을 채우는지 확인. |
 | 브로커·최종 VPC | 계좌·지원 주문 유형, 체결·취소·대사 계약, 권한 분리, 출구 IP·복원을 검증. | Lightsail 이후 AWS 서울 사설 EC2 한 대와 로컬 SQLite. 배포 전 월예산·알림 수신 경로를 CIO가 승인. |
@@ -407,7 +417,7 @@ flowchart TB
 | 2. WSL에서 여러 거래일 반복 | 보유를 다음 거래일에 이월하고, 필요한 공식 근거와 일간·주간 복기를 연결한다. | 복수 거래일의 관측과 복기를 같은 계획 계보에서 조회한다. 모델 호출 없이도 규칙·보호 판정이 재현되고, 미정의 예외가 CIO에게 넘어가며, 모델의 근거 정리를 원문으로 대조할 수 있는지 확인한다. 실제 개입·누락·소요 시간을 기록하고 주간 교정 한 가지를 다음 계획까지 추적한다. |
 | 3. WSL에서 SQLite와 가짜 브로커 인수 | 기존 리허설을 SQLite 운용 원장에 연결한다. 시나리오 판본, 주문 의도, 브로커 참조, 이벤트를 재시작 후 조회한다. | 중복 의도, 부분 체결, 취소, 제출 후 타임아웃, 승인 회수, 수기 개입을 재현한다. 복원본에서 대사를 끝내기 전 신규 실행을 막고 중복 제출이 없는지 확인한다. |
 | 4. WSL 실계좌 읽기·KIS 계약 | **별도 계좌 조회 승인** 후 기존 연결의 잔고·보유·주문·체결 내역을 읽는다. | 증권사 앱과 수량·상태를 대조한다. 주문·취소·대사는 공식 명세와 합성 응답으로 검증하고 SDK 전송·재시도 경계를 확인한다. |
-| 5. Lightsail 4GB 원격 운용 | **별도 비용·배포 승인** 후 서울 Linux에서 조회·MNF·SQLite 무주문 운용을 검증한다. | 인증된 접근, 동일 판본 재현, 단일 활성 인스턴스, SQLite 백업·복원, 자원·실제 월비용을 확인한다. |
+| 5. Lightsail 4GB 원격 운용 | **별도 비용·배포 승인** 후 서울 Linux에서 조회·MNF·SQLite 무주문 운용을 검증한다. Hermes는 개인 DM 조회·전달 후보로 검증한다. | 인증된 접근, 동일 판본 재현, 단일 활성 인스턴스, SQLite 백업·복원, 자원·실제 월비용을 확인한다. DM 발송 범위는 별도 승인한다. |
 | 6. 최종 사설 VPC 이전 | **별도 비용·배포·키 이전 승인** 후 AWS 서울에서 승인·실행 권한을 분리한다. | 사설 접근·고정 출구 IP·외부 장애 알림·백업 복원·롤백을 검증한다. Codex 세션 종료 뒤에도 승인된 작업과 보호가 이어지고 실행 인스턴스는 하나여야 한다. |
 | 7. 최대 5만 원 실거래 인수 | **별도 실주문 승인** 후 국내 현물 1종목·1주·지정가 한 사이클을 인수한다. | 주문 접수·체결·보호·청산·잔고 대사·복기를 같은 승인 판본으로 연결한다. 실제로 관측한 동작만 실거래 증거로 기록하고 완료 후 실행을 비활성화한다. |
 
