@@ -1,0 +1,10 @@
+[Unit]
+Description=Deliver pending authorized MNF notices
+
+[Timer]
+OnCalendar=*-*-* *:*:20
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

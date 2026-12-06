@@ -1,0 +1,10 @@
+[Unit]
+Description=Check enrolled MNF phase windows
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

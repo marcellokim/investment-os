@@ -6,10 +6,24 @@
 
 ## Investment OS 원격 인수 절차
 
+### 배포 패키지와 계정 경계
+
+- 비공개 저장소의 `Verify Investment OS operations`가 회귀 후 `investment-os-runtime`을 만든다. `manifest.json`의 승인 커밋과 `sha256`을 대조해 root 소유의 `/opt/investment-os/releases/<commit>`에 패키지 내용을 푼다. `/opt/investment-os/current`는 관리자가 그 경로로 원자적으로 교체하는 심볼릭 링크다. 패키지에는 운용 코드·유닛만 들어간다. CI는 서버에 접속하지 않는다.
+- Ubuntu에 manifest의 시스템 패키지를 설치한다. Hermes 소스는 manifest의 커밋으로 `/opt/hermes`에 고정한 뒤 `uv sync --frozen --no-dev --extra telegram`으로 전용 `.venv`를 준비한다. Hermes 실행 계정은 의존성을 갱신할 수 없다. 첫 검증에서 같은 시나리오와 플러그인을 그 버전으로 구동한다. [Hermes 플러그인 문서](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins)
+- 로그인 셸·sudo가 없는 `mnf-runtime`과 `mnf-hermes` 시스템 사용자를 각각 만든다. `mnf-runtime`이 `/var/lib/investment-os`를 쓴다. Hermes는 `mnf-ops.socket`을 통해 접근한다. 파일 접근이 필요한 관리자 업무는 별도 계정에서 수행한다. `ops/systemd/`의 유닛을 설치하고 `systemd-analyze verify`로 대조한다.
+- 운영 프로필에는 `ops/hermes_mnf/config.yaml`을 적용하고 플러그인 `__init__.py`와 `plugin.yaml`을 그 프로필의 `plugins/investment-os-mnf/`에 설치한다. 설정과 플러그인은 root가 소유하며 운영 계정에는 읽기 권한만 준다. 모델 키, Webapp, 범용 도구·기존 Cron·연구 데이터는 포함하지 않는다. 승인된 DM은 `/etc/investment-os/telegram.env`의 `MNF_TELEGRAM_USER_ID`, `MNF_TELEGRAM_CHAT_ID`에 설정한다. 토큰은 root 전용 `telegram.token`에 두고 `systemd` 자격증명으로 Hermes와 발송기에만 공급한다.
+- 승인된 `/etc/investment-os/calendar.json`은 `source`와 `sessions`를 담는다. 각 세션은 `date`, `previous_close`, `open`, `close`를 ISO 8601 KST로 지정한다. 휴일과 특수 개장 시각을 원출처와 대조한다. 실행 창은 개장 10분 전·개장 60분 후·폐장 15분 후부터 각각 5분이다. 닫힌 창은 소급하지 않는다. 기존 KIS 시세 서비스의 운영 UID는 `mnf-runtime`으로 설치한다. 계좌 조회와 시장 자료 인증의 승인 범위는 따로 확인한다.
+
+### 검증·전환 절차
+
 1. **Lightsail 승인 전.** WSL 포워드 증거, SQLite 복원 결과 및 KIS 계좌 읽기·계약 결과를 확인한다. 인스턴스·IPv4·백업을 포함한 월 견적, 배포할 Git 커밋, 옮길 로컬 판본과 허용 자료 원천을 CIO가 승인한다. 키·계좌 자료는 배포 커밋과 일반 Git 이관에서 제외한다.
 2. **별도 저장소에서 원격 검증.** 서울 Lightsail의 Ubuntu LTS에 승인 커밋을 설치한다. `/etc` 배포 설정과 사용자 운용 기록을 분리한다. 합성 fixture를 일회성 `systemd` 서비스로 `rehearse --stop-after 4 --backup-store <별도 저장소>` 실행한 뒤 복원본에서 `rehearse`를 실행한다. WSL과 같은 리허설 ID·7개 체크포인트·가짜 주문 1개·최종 잔량 0을 대조한다. 실제 거래일 예약과 자료 경로는 CIO가 승인한 범위에서만 설정한다. 재시작 후 부팅·메모리·디스크·실제 청구를 확인한다. [SQLite 복원 명령](../research/scenarios/README.md#재량-복기와-가짜-브로커)
 3. **사설 EC2 인수.** 네트워크·실행·백업·알림을 포함한 별도 월비용과 배포 범위를 확정한다. CIO의 Session Manager 권한과 Codex의 조회·초안 권한을 분리한다. 실행기에서만 브로커 키를 읽을 수 있어야 한다. 고정 출구 IP, 외부 장애 알림, 주문 비활성 상태의 계좌 대사, 긴급 중단, 복원 후 첫 상태 대조를 확인한다. [AWS Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html) · [AWS NAT Gateway](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)
 4. **전환과 롤백.** 구 호스트에서 신규 작업을 잠그고 진행 중인 주문·작업을 대조한다. 원장의 일관된 백업과 근거 판본을 새 호스트의 별도 경로에 복원한다. 구 호스트의 작업을 중지한 뒤 새 호스트 하나만 활성화한다. 이상 시 새 호스트를 먼저 중지하고 최신 원장·증권사 상태를 확인하기 전에는 구 호스트 실행을 열지 않는다. 실제 거래일 소액 주문은 [별도 승인 게이트](03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)를 따른다.
+
+전환 전 후보 호스트는 먼저 합성 저장소로 검사한다. 승인 후 `mnf-ops.socket`, `mnf-observer.timer`를 활성화하고 기록을 대조한다. Telegram 발송 승인이 있으면 `mnf-hermes.service`, `mnf-notify.timer`를 활성화한다. `/mnf_brief`, `/mnf_day`, `/mnf_options`, `/mnf_week`는 조회 전용이다. `/mnf_decide <거래일> <요청ID> <선택지ID> <사유>`는 DM에서 신원을 확인하고 연구 답변만 저장한다. 개인 DM의 답변과 Codex의 조회 결과에서 계획 ID와 요청 ID를 대조한다.
+
+백업할 때 `mnf-observer.timer`, `mnf-notify.timer`, `mnf-hermes.service`, `mnf-ops.socket`을 먼저 중지한다. 관련 서비스까지 모두 멈춘 뒤 `python3 -B -m ops.mnf_backup /var/lib/investment-os <새 백업 경로>`를 실행한다. 일치하는 릴리스와 승인된 설정은 별도 보존한다. 복원본을 검증한 뒤 원격 활성 인스턴스를 하나로 제한한다. `journalctl`에서 조회 누락과 발송 결과를 확인한다. `uncertain`은 발송 수락 여부를 확인할 수 없다는 뜻으로, 받았는지 확인하기 전 재전송하지 않는다.
 
 2026-11-30 KST 최초 로컬 점검. 연구만. 서버·계정·구독·키·주문 연결·외부 전송 없음. 후속 Windows Aside 연결 결과 및 적용 전 운영 설정은 [07](07_HERMES_OPERATING_PROFILE.md) 참조.
 

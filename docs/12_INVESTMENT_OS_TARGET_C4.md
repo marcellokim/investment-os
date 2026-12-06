@@ -4,7 +4,7 @@
 
 **원격 운영 기준 [결정].** AWS Lightsail 서울 Linux 4GB와 호스트 로컬 SQLite에서 무주문 원격 운용을 인수한다. 최종 AWS 서울 사설 VPC는 이후에 구축한다. 증권사 모의 단계는 제외한다. 로컬 가짜 브로커, 실계좌 읽기 검증, 오프라인 KIS 계약과 VPC 복구를 거쳐 소액 실거래를 별도 인수한다. [단계별 마일스톤](#단계별-마일스톤)
 
-이 문서의 구성과 계약은 **목표 설계**다. 기능 뷰는 Codex에서 검증한 운용 계약을 설명한다. 아래 배포 뷰에는 로컬 개발·연구와 원격 Hermes 운용을 분리하는 배치 제안을 반영했다. [현재 구현과 검증 증거](11_INVESTMENT_OS_C4.md) · [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md) · [개발과 운용 분리 제안](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리-제안)
+이 문서의 구성과 계약은 **목표 설계**다. 기능 뷰는 Codex에서 검증한 운용 계약을 설명한다. 배포 뷰에는 로컬 개발·연구와 원격 Hermes 운용을 분리하는 결정을 반영했다. [현재 구현과 검증 증거](11_INVESTMENT_OS_C4.md) · [투자 운영 정본](02_INVESTMENT_PLAYBOOK.md) · [개발과 운용 분리](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리)
 
 **설명 순서** · [L1 참여자와 범위](#c4-레벨-1-시스템-컨텍스트) · [L2 실행 책임](#c4-레벨-2-컨테이너) · [기술 스택](#목표-기술-스택) · [L3 내부 책임](#c4-레벨-3-컴포넌트) · [L4 구현 계약](#c4-레벨-4-코드와-구현-계약)
 
@@ -295,7 +295,7 @@ sequenceDiagram
 
 ## C4 지원 뷰 배포
 
-### 1차 원격 운영 · Lightsail 서울 [제안]
+### 1차 원격 운영 · Lightsail 서울
 
 WSL에서 Codex로 개발·연구하고 Git에서 검증한 운용 코드만 Lightsail에 배포한다. Lightsail에서 자료 조회, `systemd` 거래일 작업, SQLite 복원, Hermes 개인 DM 조회·전달을 검증한다. 판정·기록은 운용 코드가 맡고 Hermes는 결과와 예외를 전달한다. [SQLite 백업 API](https://sqlite.org/backup.html) · [Hermes Telegram 문서](https://hermes-agent.nousresearch.com/docs/user-guide/messaging/telegram)
 
@@ -321,7 +321,7 @@ flowchart TB
     CIO <-->|"개인 DM에서 브리핑·예외 확인"| BOT
     CLIENT <-->|"승인된 조회·전달"| BOT
     DEV -->|"검증한 커밋 배포"| RUN
-    CLIENT -->|"권한을 제한한 계획·거래일 조회"| RUN
+    CLIENT -->|"권한을 제한한 조회·CIO 연구 답변"| RUN
     RUN -->|"승인된 거래일 자료 조회"| INGEST
     INGEST -->|"조회 전용 경로"| DATA
     INGEST -->|"시점·출처·해시 기록"| EVIDENCE
@@ -331,7 +331,7 @@ flowchart TB
 
 그림은 1차 무주문 원격 운용 범위다. 원통은 같은 호스트의 로컬 저장, 화살표는 접속·조회·기록 방향이다. 실계좌 읽기 검증은 WSL에서 별도 승인 후 수행한다.
 
-### 최종 실운영 · 사설 VPC [제안]
+### 최종 실운영 · 사설 VPC
 
 Lightsail 무주문 운용을 인수한 뒤 AWS 서울 사설 VPC로 이전한다. 사설 EC2 한 대에 Hermes와 거래일 작업을 두고, 별도 인수 후 독립 실행기와 CIO 승인 경로를 분리 배치한다. Session Manager와 고정 출구 IP, 권한 분리, 비용·복원 검증은 실운용의 전제다. [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
 
@@ -381,7 +381,7 @@ flowchart TB
     STUDY -->|고정 판본·비교 결과| CLIENT
     INGEST -->|승인된 외부 조회| DATA
     INGEST -->|시장·공시·리서치 판본 기록| J
-    HERMES -->|권한을 제한한 읽기| RUN
+    HERMES -->|권한을 제한한 조회·CIO 연구 답변| RUN
     RUN -->|판본을 지정한 의도| EXEC
     RUN -->|근거 읽기·계획·복기 기록| J
     RUN -->|승인 상태 조회| A
@@ -391,7 +391,7 @@ flowchart TB
     APPROVAL -->|승인 및 중단 기록| A
 ```
 
-큰 경계는 VPC 또는 WSL, 원통은 로컬 저장소, 화살표는 허용하려는 연결이다. Codex 개발·연구는 WSL에, 거래일 작업과 Hermes 운영 창구는 원격에 둔다. 외부 전달 자료는 승인한 항목과 개인 DM으로 제한한다. 브로커 키와 CIO 승인 쓰기는 격리한다. 복원 후 실행 권한을 가진 활성 인스턴스 하나를 확인한다. [개발과 운용 분리 제안](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리-제안)
+큰 경계는 VPC 또는 WSL, 원통은 로컬 저장소, 화살표는 허용하려는 연결이다. Codex 개발·연구는 WSL에, 거래일 작업과 Hermes 운영 창구는 원격에 둔다. 외부 전달 자료는 승인한 항목과 개인 DM으로 제한한다. 브로커 키와 CIO 승인 쓰기는 격리한다. 복원 후 실행 권한을 가진 활성 인스턴스 하나를 확인한다. [개발과 운용 분리](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리)
 
 ## CIO와 논의할 결정
 

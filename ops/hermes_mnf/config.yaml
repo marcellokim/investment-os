@@ -1,0 +1,5 @@
+platform_toolsets:
+  telegram: []
+plugins:
+  enabled:
+    - investment-os-mnf

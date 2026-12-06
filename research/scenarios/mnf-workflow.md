@@ -39,6 +39,8 @@ Codex는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로
 
 거래일 운용 명령은 저장소 루트에서 `python3 -m research.mnf`로 실행합니다. 별도 연구 파이썬이 필요한 전략 비교와 리허설은 `python -m research.scenarios`에서 실행합니다. 기존 `python -m research.scenarios mnf`도 같은 운용 명령을 호출합니다. 두 운용 진입점은 기본 `.local/scenarios`와 동일한 저장 형식을 사용합니다.
 
+`./operate/codex-ops`는 WSL에서 읽기 전용 Codex 운용 세션을 열고 `./operate/mnf`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/mnf --store <경로> <명령>`을 사용합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/mnf_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
+
 ```bash
 python3 -B -m research.mnf freeze "$plan_file"
 python3 -B -m research.mnf record "$day" pre_open "$pre_open_file"

@@ -1,0 +1,12 @@
+[Unit]
+Description=Investment OS private local operations socket
+
+[Socket]
+ListenStream=/run/investment-os.sock
+SocketUser=mnf-runtime
+SocketGroup=mnf-hermes
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

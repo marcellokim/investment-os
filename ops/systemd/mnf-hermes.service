@@ -1,0 +1,29 @@
+[Unit]
+Description=Hermes Telegram gateway for Investment OS
+Wants=network-online.target mnf-ops.socket
+After=network-online.target mnf-ops.socket
+ConditionPathExists=/etc/investment-os/telegram.token
+
+[Service]
+User=mnf-hermes
+Group=mnf-hermes
+UMask=0077
+StateDirectory=investment-os-hermes
+StateDirectoryMode=0700
+WorkingDirectory=/opt/investment-os/current
+Environment=HERMES_HOME=/var/lib/investment-os-hermes
+Environment=HERMES_INSTALL_STATE_DIR=/var/lib/investment-os-hermes/install-state
+Environment=PYTHONPATH=/opt/investment-os/current:/opt/hermes
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/investment-os/telegram.env
+LoadCredential=telegram-token:/etc/investment-os/telegram.token
+ExecStart=/bin/bash /opt/investment-os/current/ops/hermes_mnf/start
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

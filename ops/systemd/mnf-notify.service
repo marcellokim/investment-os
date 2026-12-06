@@ -1,0 +1,20 @@
+[Unit]
+Description=Send one Investment OS Telegram delivery
+Wants=network-online.target mnf-ops.socket
+After=network-online.target mnf-ops.socket
+ConditionPathExists=/etc/investment-os/telegram.token
+
+[Service]
+Type=oneshot
+User=mnf-hermes
+Group=mnf-hermes
+UMask=0077
+WorkingDirectory=/opt/investment-os/current
+EnvironmentFile=/etc/investment-os/telegram.env
+LoadCredential=telegram-token:/etc/investment-os/telegram.token
+ExecStart=/usr/bin/python3 -B -m ops.mnf_notify
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

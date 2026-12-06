@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export TELEGRAM_BOT_TOKEN
+TELEGRAM_BOT_TOKEN=$(<"$CREDENTIALS_DIRECTORY/telegram-token")
+export TELEGRAM_ALLOWED_USERS="$MNF_TELEGRAM_USER_ID"
+exec /opt/hermes/.venv/bin/python -B -m ops.hermes_mnf

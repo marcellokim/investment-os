@@ -283,13 +283,23 @@ def _record_shape(phase, value, plan):
         _required(value, ("summary",))
 
 
-def record(root, day, phase, value):
+def record(root, day, phase, value, *, one_cio_reply=False):
     if phase not in STAGES:
         raise ValueError("unknown MNF phase")
     path = _path(root, day)
     with locked(path):
         book = read(path / "plan.json")
         plan = book["plan"]
+        if one_cio_reply:
+            if phase != "decision":
+                raise ValueError("one_cio_reply requires a research decision")
+            for saved in (read(file) for file in (path / phase).glob("*.json")):
+                prior = saved["value"]
+                if prior["request_id"] != value["request_id"]:
+                    continue
+                if all(prior[key] == value[key] for key in ("decided_by", "option_id", "reason")):
+                    return saved
+                raise ValueError("a research reply is already recorded for this request")
         _, _, opening, closing = _session(plan["session"])
         observed, available = _source(value["evidence"])
         if (observed.date().isoformat() != day
@@ -314,6 +324,9 @@ def record(root, day, phase, value):
                 raise ValueError("decision must be available on its trading date")
             view, _ = _day_summary(path, book, cutoff)
             receipt["request"] = mnf_decisions.validate(view["decision_requests"], value)
+            deadline = receipt["request"]["deadline"]
+            if one_cio_reply and deadline is not None and cutoff >= timestamp(deadline):
+                raise ValueError("the research request expired")
             receipt["order_authorized"] = False
         for existing in (path / phase).glob("*.json"):
             prior = read(existing)["value"]

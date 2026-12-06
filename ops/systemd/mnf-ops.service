@@ -1,0 +1,19 @@
+[Unit]
+Description=Investment OS private Hermes operations bridge
+Requires=mnf-ops.socket
+
+[Service]
+User=mnf-runtime
+Group=mnf-runtime
+UMask=0077
+StateDirectory=investment-os
+StateDirectoryMode=0700
+WorkingDirectory=/opt/investment-os/current
+EnvironmentFile=/etc/investment-os/telegram.env
+ExecStart=/usr/bin/python3 -B -m ops.mnf_gateway --store /var/lib/investment-os
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
