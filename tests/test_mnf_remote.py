@@ -64,17 +64,29 @@ class RemoteOperationsTests(unittest.TestCase):
             def respond(op, args, sender=source):
                 return hermes_mnf.respond(args, operation=op, identity=IDENTITY, socket_path=socket_path, source=sender)
 
-            actual = json.loads(respond("brief", day))
+            brief = respond("brief", day)
             book = mnf.briefing(self.store, day, at=stage)
-            self.assertEqual(actual["plan_id"], book["plan_id"])
-            request = actual["decision_requests"][0]
+            request = book["decision_requests"][0]
             identifier = request["request_id"]
-            options = json.loads(respond("options", f"{day} {identifier}"))
-            self.assertEqual(options["options"], book["decision_requests"][0]["options"])
-            self.assertEqual(options["excluded_options"], {"confirm_candidate": "unresolved_exception"})
-            self.assertNotIn(update["exceptions"][0]["reason"], json.dumps(actual, ensure_ascii=False))
-            self.assertIn("evidence has changed", respond("decide", f"{day} {old} defer_new_risk stale"))
-            self.assertIn("outside the eligible", respond("decide", f"{day} {identifier} confirm_candidate blocked"))
+            self.assertIn("장전 브리핑 · 2025-03-10 · 합성 테스트", brief)
+            self.assertIn("신규 000660 · 보류 · 공시 정정 영향 확인 대기", brief)
+            self.assertIn("보유 005930 · 보호 기준 별도 검토", brief)
+            self.assertIn(f"`/mnf_options {day} {identifier[:12]} 08:47:00`", brief)
+            self.assertNotIn(book["plan_id"], brief)
+            self.assertNotIn(update["exceptions"][0]["reason"], brief)
+            self.assertLess(len(brief), 600)
+            options = respond("options", f"{day} {identifier[:12]} 08:47")
+            for choice in request["options"]:
+                self.assertIn(choice["label"], options)
+                self.assertIn(choice["effect"], options)
+            self.assertIn("제외 · 후보 검토 확인 (해결되지 않은 예외)", options)
+            self.assertIn(f"/mnf_decide {day} {identifier}", options)
+            self.assertIn("근거가 바뀌었어요", respond("decide", f"{day} {old} defer_new_risk stale"))
+            self.assertIn("선택할 수 없는 답변", respond("decide", f"{day} {identifier} confirm_candidate blocked"))
+            with patch.object(mnf_gateway, "now", return_value=at(day, "09:01")):
+                historical = respond("options", f"{day} {identifier[:12]} 08:47")
+                self.assertIn("조회 전용", historical)
+                self.assertNotIn("/mnf_decide", historical)
             group = SimpleNamespace(**{**vars(source), "chat_type": "group"})
             event = SimpleNamespace(source=group, text="/mnf_decide", get_command=lambda: "mnf_decide")
             self.assertEqual(hermes_mnf.restrict(event, identity=IDENTITY)["action"], "skip")
@@ -86,12 +98,12 @@ class RemoteOperationsTests(unittest.TestCase):
             self.assertIn("개인 DM", respond("decide", args, None))
             self.assertFalse(mnf_gateway.call(socket_path, {"op": "decide", "user_id": "333", "chat_id": "222"})["ok"])
             receipt = respond("decide", args)
-            self.assertIn("연구 답변 저장", receipt)
+            self.assertIn("연구 답변을 기록", receipt)
             self.assertEqual(respond("decide", args), receipt)
-            self.assertIn("already recorded", respond("decide", f"{args} 덮어쓰기"))
+            self.assertIn("이미 연구 답변", respond("decide", f"{args} 덮어쓰기"))
             decisions = mnf.briefing(self.store, day, at=at(day, "08:48"))["decisions"]
             saved, = decisions
-            self.assertIn(saved["record_id"], receipt)
+            self.assertIn(saved["record_id"][:12], receipt)
             self.assertFalse(saved["order_authorized"])
 
     def test_tick_never_backfills_and_only_captures_each_enrolled_window_once(self):

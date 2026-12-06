@@ -1,10 +1,10 @@
 """Hermes deterministic commands for a single Investment OS Telegram DM."""
 
 from functools import partial
-import json
 import os
 import re
 
+from ops.hermes_mnf.presentation import ERRORS, render_options, render_stage, render_week
 from ops.mnf_gateway import SOCKET, call, configured_identity
 
 
@@ -48,22 +48,25 @@ def respond(raw_args, *, operation, identity, socket_path=SOCKET, source=None):
     if operation == "options":
         packet["request_id"] = parts[1]
     if operation in {"brief", "day", "options"} and len(parts) == max(expected[operation]):
-        packet["at"] = parts[-1]
+        cutoff = parts[-1]
+        if re.fullmatch(r"[0-9]{2}:[0-9]{2}(:[0-9]{2})?", cutoff):
+            cutoff = f"{parts[0]}T{cutoff}+09:00"
+        packet["at"] = cutoff
     try:
         reply = call(socket_path, packet)
     except (ValueError, OSError):
         return "운용 서비스 응답을 확인할 수 없습니다."
     if not reply["ok"]:
-        return reply["reason"]
+        return ERRORS.get(reply["reason"], reply["reason"])
     result = reply["result"]
     if operation == "decide":
-        return f"연구 답변 저장 {result['record_id']}\n주문 권한 없음"
-    text = json.dumps(result, ensure_ascii=False, indent=2)
-    if len(text) > 3800 and "decision_requests" in result:
-        requests = result["decision_requests"]
-        result["decision_requests"] = [{"request_id": row["request_id"], "scope": row["scope"],
-                                        "symbol": row["symbol"]} for row in requests]
-        text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        return f"CIO 연구 답변을 기록했어요.\n기록 {result['record_id'][:12]} · 주문 권한 없음"
+    if operation == "options":
+        text = render_options(parts[0], result)
+    elif operation == "week":
+        text = render_week(result)
+    else:
+        text = render_stage(operation, parts[0], result)
     return text if len(text) <= 3800 else "표시 한도를 넘었습니다. 운용 CLI에서 원장을 조회하세요."
 
 

@@ -21,7 +21,9 @@
 3. **사설 EC2 인수.** 네트워크·실행·백업·알림을 포함한 별도 월비용과 배포 범위를 확정한다. CIO의 Session Manager 권한과 Codex의 조회·초안 권한을 분리한다. 실행기에서만 브로커 키를 읽을 수 있어야 한다. 고정 출구 IP, 외부 장애 알림, 주문 비활성 상태의 계좌 대사, 긴급 중단, 복원 후 첫 상태 대조를 확인한다. [AWS Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html) · [AWS NAT Gateway](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)
 4. **전환과 롤백.** 구 호스트에서 신규 작업을 잠그고 진행 중인 주문·작업을 대조한다. 원장의 일관된 백업과 근거 판본을 새 호스트의 별도 경로에 복원한다. 구 호스트의 작업을 중지한 뒤 새 호스트 하나만 활성화한다. 이상 시 새 호스트를 먼저 중지하고 최신 원장·증권사 상태를 확인하기 전에는 구 호스트 실행을 열지 않는다. 실제 거래일 소액 주문은 [별도 승인 게이트](03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)를 따른다.
 
-전환 전 후보 호스트는 먼저 합성 저장소로 검사한다. 승인 후 `mnf-ops.socket`, `mnf-observer.timer`를 활성화하고 기록을 대조한다. Telegram 발송 승인이 있으면 `mnf-hermes.service`, `mnf-notify.timer`를 활성화한다. `/mnf_brief`, `/mnf_day`, `/mnf_options`, `/mnf_week`는 조회 전용이다. `/mnf_decide <거래일> <요청ID> <선택지ID> <사유>`는 DM에서 신원을 확인하고 연구 답변만 저장한다. 개인 DM의 답변과 Codex의 조회 결과에서 계획 ID와 요청 ID를 대조한다.
+전환 전 후보 호스트는 먼저 합성 저장소로 검사한다. 승인 후 `mnf-ops.socket`, `mnf-observer.timer`를 활성화하고 기록을 대조한다. Telegram 발송 승인이 있으면 `mnf-hermes.service`, `mnf-notify.timer`를 활성화한다. `/mnf_brief`, `/mnf_day`, `/mnf_options`, `/mnf_week`는 조회 전용이다. `/mnf_decide <거래일> <요청ID> <선택지ID> <사유>`는 DM에서 신원을 확인하고 연구 답변만 저장한다. 계획 ID는 Unix 소켓 응답과 Codex 조회에서 대조한다. DM에서는 짧은 요청 ID로 같은 선택지가 열리는지 확인한다.
+
+Telegram 브리핑은 신규 상태, 보유 보호와 다음 검토를 먼저 보여준다. 브리핑에서 안내한 `/mnf_options` 명령을 열면 같은 기준시각의 선택지·제외 사유·근거를 확인할 수 있다. 짧은 요청 ID는 조회용이다. 현재 답변 가능한 요청의 전체 ID와 기록 명령은 선택지 화면에 표시한다.
 
 백업할 때 `mnf-observer.timer`, `mnf-notify.timer`, `mnf-hermes.service`, `mnf-ops.socket`을 먼저 중지한다. 관련 서비스까지 모두 멈춘 뒤 `python3 -B -m ops.mnf_backup /var/lib/investment-os <새 백업 경로>`를 실행한다. 일치하는 릴리스와 승인된 설정은 별도 보존한다. 복원본을 검증한 뒤 원격 활성 인스턴스를 하나로 제한한다. `journalctl`에서 조회 누락과 발송 결과를 확인한다. `uncertain`은 발송 수락 여부를 확인할 수 없다는 뜻으로, 받았는지 확인하기 전 재전송하지 않는다.
 

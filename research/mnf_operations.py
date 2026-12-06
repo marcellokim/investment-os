@@ -530,9 +530,15 @@ def day_view(root, day, *, at=None, reveal=False, rehearsal=None):
     return result
 
 
-def options(root, day, request_id, focus, *, at=None, rehearsal=None):
+def options(root, day, request_id, focus, *, at=None, rehearsal=None, allow_prefix=False):
     path, book, at = _read_day(root, day, at)
     view, _ = _day_summary(path, book, at)
+    if allow_prefix:
+        matches = [row["request_id"] for row in view["decision_requests"] if row["request_id"].startswith(request_id)]
+        if len(matches) > 1:
+            raise ValueError("ambiguous request ID; use the full ID")
+        if matches:
+            request_id = matches[0]
     result = mnf_decisions.compare(view["decision_requests"], request_id, focus)
     if rehearsal:
         result["rehearsal"] = order_ledger.status(root, rehearsal, book["plan_id"], at.isoformat())

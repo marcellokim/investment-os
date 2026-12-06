@@ -47,11 +47,14 @@ def configured_identity():
     return {key: os.environ.get(f"MNF_TELEGRAM_{key.upper()}", "") for key in ("user_id", "chat_id")}
 
 
+def request_summary(row):
+    return {**{key: row[key] for key in ("request_id", "scope", "symbol", "deadline", "excluded_options", "cio_record")},
+            "has_correction": any(item["kind"] == "correction" for item in row["exceptions"])}
+
+
 def option_view(row):
-    view = {key: row[key] for key in ("request_id", "scope", "symbol", "deadline", "options", "excluded_options",
-                                      "allows_other", "cio_record", "order_authorized")}
-    view["evidence"] = {key: safe_evidence(item) for key, item in row["evidence"].items()}
-    return view
+    return {**request_summary(row), **{key: row[key] for key in ("options", "allows_other", "order_authorized")},
+            "evidence": {key: safe_evidence(item) for key, item in row["evidence"].items()}}
 
 
 def stage_view(result):
@@ -59,9 +62,13 @@ def stage_view(result):
     details["entry"] = {key: val for key, val in result["next_checks"]["entry"].items()
                         if key in {"status", "symbol", "phase"}}
     if "changes" in result:
+        details["mode"] = result["mode"]
+        details["holdings"] = [{"symbol": row["symbol"], "status": row["impact"]}
+                               for row in result["holding_impact"]["holdings"]]
         details["pre_open"] = {key: result["changes"][key] for key in ("record_id", "status", "finality")}
         details["pre_open"]["evidence"] = safe_evidence(result["changes"]["evidence"])
     else:
+        details["mode"] = result["plan"]["mode"]
         details["pre_open"] = result["pre_open_status"]
         details["intraday_count"] = len(result["intraday"])
         details["intraday"] = [{"record_id": step["record"]["record_id"],
@@ -74,7 +81,10 @@ def stage_view(result):
                                  "record_id": close["record_id"] if close else None,
                                  "metrics": close["value"]["metrics"] if close else None,
                                  "evidence": safe_evidence(close["value"]["evidence"]) if close else None}
-    details["decision_requests"] = [option_view(row) for row in result["decision_requests"]]
+        details["holdings"] = [{key: item[key] for key in ("symbol", "status", "planned_response", "basis") if key in item}
+                               for item in result["close_protection"]] if close else (
+            details["intraday"][-1]["protection"] if details["intraday"] else [])
+    details["decision_requests"] = [request_summary(row) for row in result["decision_requests"]]
     details["decision_requests_count"] = len(result["decision_requests"])
     return details
 
@@ -124,10 +134,22 @@ class Runtime:
             return {key: review[key] for key in ("monday", "review_id", "metrics", "missing_sessions", "errors",
                                                 "order_authorized")}
         request_id = packet["request_id"]
-        if not isinstance(request_id, str) or not DIGEST.fullmatch(request_id):
+        short_id = isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{12}", request_id) is not None
+        if not isinstance(request_id, str) or not DIGEST.fullmatch(request_id) and not (operation == "options" and short_id):
             raise ValueError("expected the complete request ID")
         if operation == "options":
-            return option_view(mnf.options(self.store, day, request_id, [], at=packet.get("at", at)))
+            selected = mnf.options(self.store, day, request_id, [], at=packet.get("at", at), allow_prefix=short_id)
+            view = option_view(selected)
+            view["can_record"] = False
+            if day == timestamp(at).date().isoformat() and (
+                    selected["deadline"] is None or timestamp(at) < timestamp(selected["deadline"])):
+                try:
+                    current = mnf.options(self.store, day, selected["request_id"], [], at=at)
+                except ValueError:
+                    pass
+                else:
+                    view["can_record"] = current["cio_record"] is None
+            return view
         reason, choice = packet["reason"].strip(), packet["option_id"]
         if not reason or len(reason) > 500 or not re.fullmatch(r"[a-z_]{1,32}", choice) or "at" in packet:
             raise ValueError("provide a current option and research reason")
