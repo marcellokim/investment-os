@@ -8,6 +8,8 @@ import os
 import re
 
 from ops.mnf_delivery import DeliveryQueue
+from ops.mnf_gateway import observation_status, stage_snapshot
+from ops.hermes_mnf.presentation import OBSERVATIONS, PHASES, entry_line, holding_line, priority, scope, timing
 from research import mnf_operations as mnf
 from research.scenarios.data import digest, locked, now, read, timestamp, write
 
@@ -25,10 +27,15 @@ def calendar_rows(calendar):
     if not isinstance(source, str) or not source.strip():
         raise ValueError("approved calendar requires an official source reference")
     dates = set()
+    holidays = calendar.get("holidays", [])
+    if not isinstance(holidays, list) or len(set(holidays)) != len(holidays):
+        raise ValueError("list explicit confirmed holidays without duplicates")
+    for day in holidays:
+        mnf.session(day)
     for row in calendar["sessions"]:
         info = {**row, "source": source, "venue": "KRX"}
         day, previous, opening, closing = mnf._session(info)
-        if day in dates or closing - opening < timedelta(hours=1):
+        if day in dates or day in holidays or closing - opening < timedelta(hours=1):
             raise ValueError("duplicate date or invalid observation window")
         dates.add(day)
         yield info, previous, {"pre_open": opening - timedelta(minutes=10),
@@ -90,6 +97,64 @@ def record_stage(root, book, previous, phase, raw, *, deadline):
     return finality, mnf.record(root, day, phase, value)["record_id"]
 
 
+def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
+    try:
+        snapshot = stage_snapshot(root, day, at)
+    except FileNotFoundError:
+        snapshot = None
+    for receipt in receipts:
+        phase, status = receipt["phase"], receipt["status"]
+        if phase == "intraday":
+            continue
+        label = "장전 점검" if phase == "pre_open" else "장후 복기"
+        text = [f"{day} · {label} · {at[11:16]} KST 확인"]
+        if status in OBSERVATIONS or status.startswith("blocked_"):
+            text.append(OBSERVATIONS.get(status, "운용 점검 필요 · 고정 계획 또는 자료를 확인해 주세요."))
+        elif status == "provisional":
+            text.append("잠정 자료로 기록했어요. 확정 판정은 근거 확인 뒤에 표시돼요.")
+        elif status == "final":
+            text.append("관측 자료를 기록했어요.")
+        if snapshot and snapshot["phase"] == phase:
+            urgent = [holding_line(row) for row in snapshot["holdings"]
+                      if row["status"] in {"condition_met", "review_required"}]
+            text[1:1] = urgent[:2]
+            if len(urgent) > 2:
+                text.append(f"보유 보호 확인 {len(urgent)}건")
+            text.append(entry_line(snapshot))
+            pending = [row for row in snapshot["decision_requests"] if not row["cio_record"]]
+            if pending:
+                first = min(pending, key=priority)
+                text.append(f"CIO 검토 {len(pending)}건 · {scope(first)} {first['symbol']}{timing(first)}")
+        text += ["", "/mnf 오늘 · 검토와 근거 보기", f"/mnf_day {day} 거래일 기록"]
+        legacy = {key: val for key, val in receipt.items() if key != "available_at"}
+        queue.enqueue(digest([chat_id, legacy]), chat_id, "\n".join(text))
+
+    if timestamp(at) >= closing or snapshot and snapshot["phase"] != "intraday":
+        return
+    observations = observation_status(root, day, at)
+    labels = []
+    if (status := observations.get("intraday")) in OBSERVATIONS or status and status.startswith("blocked_"):
+        labels.append(f"장중 관측 · {OBSERVATIONS.get(status, '계획 또는 자료 확인 필요')}")
+    if snapshot:
+        labels[0:0] = sorted(holding_line(row) for row in snapshot["holdings"]
+                             if row["status"] in {"condition_met", "review_required"})
+        if snapshot["intraday_permission_changed"] and snapshot["entry"]["status"] == "new_risk_blocked":
+            labels.append(entry_line(snapshot))
+        if snapshot.get("holding_observation", {}).get("finality") == "conflicting":
+            labels.append("장중 자료 상충 · 오늘 기록에서 근거 확인")
+        active = sorted((row for row in snapshot["decision_requests"] if not row["cio_record"] and
+                         (row["deadline"] is None or timestamp(at) < timestamp(row["deadline"]))), key=priority)
+        labels += [f"CIO 검토 · {scope(row)} {row['symbol']}{timing(row)}" +
+                   (" · 정정 영향 확인" if row["has_correction"] else " · 미해결 예외"
+                    if row["excluded_options"].get("confirm_candidate") == "unresolved_exception" else "")
+                   for row in active]
+    lines = labels[:4] or ["직전 확인 항목이 현재 목록에서 해제됐어요. 처리 내역은 오늘 기록에서 확인하세요."]
+    if len(labels) > 4:
+        lines.append(f"외 {len(labels) - 4}건 · 오늘 기록에서 보기")
+    text = "\n".join([f"{day} · 장중 상태 변경 · {at[11:16]} KST", *lines, "", "/mnf 현재 검토 열기"])
+    queue.transition(day, chat_id, json.dumps(labels, ensure_ascii=False), text)
+
+
 def tick(root, calendar, fetch, *, clock=now, chat_id=None):
     if chat_id is not None and not re.fullmatch(r"[1-9][0-9]{0,19}", chat_id):
         raise ValueError("invalid enrolled Telegram chat ID")
@@ -101,6 +166,7 @@ def tick(root, calendar, fetch, *, clock=now, chat_id=None):
         day = session["date"]
         if day > observed.date().isoformat():
             continue
+        stage_receipts = []
         for phase, opening in slots.items():
             if observed < opening:
                 continue
@@ -125,14 +191,14 @@ def tick(root, calendar, fetch, *, clock=now, chat_id=None):
                                                              raw, deadline=deadline)
                         except (FileNotFoundError, KeyError, ValueError) as exc:
                             status, record_id = f"blocked_{type(exc).__name__}", None
-                    receipt = {"day": day, "phase": phase, "status": status, "record_id": record_id}
+                    receipt = {"day": day, "phase": phase, "status": status, "record_id": record_id,
+                               "available_at": clock()}
                     write(result, receipt)
-                if chat_id and (phase != "intraday" or receipt["status"] != "provisional"):
-                    queue = queue or DeliveryQueue(root / "delivery.sqlite3")
-                    queue.enqueue(digest([chat_id, receipt]), chat_id, f"MNF {day} {phase} · {receipt['status']}\n"
-                                  + (f"기록 {receipt['record_id'][:12]} · /mnf_day {day}"
-                                     if receipt["record_id"] else "관측·계획 상태 확인 필요"))
-                results.append(receipt)
+                stage_receipts.append(receipt)
+                results.append({key: val for key, val in receipt.items() if key != "available_at"})
+        if chat_id and day == observed.date().isoformat():
+            queue = queue or DeliveryQueue(root / "delivery.sqlite3")
+            enqueue_notices(queue, root, chat_id, day, stage_receipts, clock(), timestamp(session["close"]))
     return results
 
 

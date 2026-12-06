@@ -11,12 +11,11 @@ def main():
     from hermes_cli.plugins import get_plugin_commands, iter_hook_callbacks
 
     registry = get_plugin_commands()
-    expected = {f"mnf-{name}" for name in COMMANDS}
     commands = {name for name, entry in registry.items() if entry["plugin"] == "investment-os-mnf"}
     hooks = iter_hook_callbacks("pre_gateway_dispatch")
-    restricted = any(isinstance(hook, partial) and hook.func.__name__ == "restrict"
+    restricted = any(isinstance(hook, partial) and hook.func.__name__ == "guard"
                      and hook.func.__module__ == "hermes_plugins.investment_os_mnf" for hook in hooks)
-    if commands != expected or not restricted:
+    if commands != set(COMMANDS) or not restricted:
         raise SystemExit("Investment OS commands and Telegram guard must load before starting the gateway")
     sys.argv = ["hermes", "gateway", "run"]
     return hermes_main()

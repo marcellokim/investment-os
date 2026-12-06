@@ -1,5 +1,12 @@
 platform_toolsets:
   telegram: []
+platforms:
+  telegram:
+    extra:
+      command_menu:
+        max_commands: 4
+        priority_mode: replace
+        priority: [mnf, mnf_day, mnf_brief, mnf_week]
 plugins:
   enabled:
     - investment-os-mnf
