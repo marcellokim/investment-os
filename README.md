@@ -1,10 +1,11 @@
 # Investment OS
 
-개인 투자 판단과 스윙매매 계획을 기록하고 복기하는 로컬 Investment OS. Codex가 계획과 근거를 불러오고, 검토가 필요한 선택지는 CIO에게 올린다.
+Investment OS는 개인 스윙매매의 계획·관측·CIO 검토·복기를 연결한다. 개발과 전략 연구는 WSL의 Codex, 목표 실운영은 원격 Hermes와 Telegram `/invest`를 사용한다.
 
 | 할 일 | 진입점 |
 | --- | --- |
-| 장전 브리핑, 장중 조회, CIO 선택지와 거래일 복기 | WSL `./operate/invest` · 승인된 Telegram DM `/invest`. [운용표](research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 실운영 장전 브리핑, 장중 예외, CIO 검토와 거래일 복기 | 원격 Hermes의 승인된 Telegram DM `/invest`. 실기기와 원격 운영은 인수 단계다. [운용 화면](docs/05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) |
+| 현재 로컬 운용 검증 | WSL `./operate/invest` 또는 읽기 전용 `./operate/codex-ops`. [운용표](research/scenarios/mnf-workflow.md#codex-실행-계약) |
 | 시나리오 판본, 전략 비교, Qlib과 합성 리허설 | `python -m research.scenarios`. 연구 환경을 사용한다. [시나리오 검증](research/scenarios/README.md) |
 | KIS·KRX·DART·ECB 자료 확인 | 승인된 조회 도구를 필요할 때 사용한다. [입력 근거](research/investor-methods/mnf-input-sources.md) |
 

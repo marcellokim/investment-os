@@ -8,13 +8,15 @@
 
 ## 구현 현황
 
-**WSL의 첫 실제 거래일 지수 관찰이 진행 중이다.** 2026-12-07 14:08 KST에 장전·장중 기록 2/9회를 대조했다. 첫 장후 관찰은 15:45 예약이다. 실제 보유와 CIO 대응 검증은 별도 범위다. 이전에 마감한 일봉 4거래일은 회고 검증으로 기록했다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md#2026-12-07-1408-kst-실행-확인)
+**이 뷰의 범위는 현재 WSL과 격리 인수다.** Codex는 개발·연구·로컬 검증에 쓰고, 이 문서의 현재 거래일 흐름은 로컬 CLI를 사용한다. 원격 Hermes가 CIO의 일상 운용을 맡는 구조는 목표 뷰에 있다. [목표 역할과 범위](12_INVESTMENT_OS_TARGET_C4.md#c4-레벨-1-시스템-컨텍스트)
+
+**WSL에서 첫날의 장전·장중·장후 지수 관찰을 기록했다.** 2026-12-07 22:48 KST 기준 예약 3/9회다. 장후 관측은 잠정이며 다음 날 확정 일봉과 계획 연결을 대조할 예정이다. 실제 보유와 CIO 대응은 별도 인수 범위다. 이미 마감한 일봉 4거래일은 회고 검증으로 기록했다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md#2026-12-07-2248-kst-장후-기록-확인)
 
 장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 계획은 합성 사례에서 같은 계획 계보로 대조했다. 가짜 브로커의 제출·대사와 SQLite 복원도 확인했다. 계좌 읽기, Lightsail, 사설 VPC와 소액 실거래는 단계별 인수 대기다.
 
 | 항목 | 현재 확인 범위 |
 | --- | --- |
-| 시장·공시 자료 | **실조회**. KIS 일봉·시장·업종·거래일, KRX 과거 시장 폭, DART 원문·정정과 ECB 환율의 개별 표본. 2026-12-07 KST에 KIS 조회 소켓 `active`와 승인된 자동 지수 관찰 2회를 확인했다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
+| 시장·공시 자료 | **실조회**. KIS 일봉·시장·업종·거래일, KRX 과거 시장 폭, DART 원문·정정과 ECB 환율의 개별 표본. 2026-12-07 KST에 승인된 자동 지수 관찰 3회가 기록됐다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
 | 시장·업종·후보 | **부분 실자료 검증**. 저장 일봉에서 후보 압축과 시나리오 초안 근거를 만들었다. 시장 허가 등 전제는 별도 입력 또는 판단이다. [기능 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
 | 계획·버전·권한 | **구현·합성 검증**. 가설·보호·위험 조건·만료를 고정하고 기존 시나리오 ID·버전과 거래일을 연결한다. [운용 CLI](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
 | 장중·장후·주간 | **구현·합성 검증**. 무응답·허가 하향·가격 종류·만료, 기존 보유의 보호, 결과 가림 복기, 다음 거래일과 주간 교정 이월. 기존 실자료 사례에는 관찰과 미진입 복기 기록이 있다. [운용 회귀](../tests/test_mnf_operations.py) · [기존 미진입 사례](../research/2025-03-27-mnf-krx/review-2026-12-03.md) |
@@ -48,15 +50,15 @@ title: Investment OS 현재 L1 - 시스템 컨텍스트
 ---
 flowchart TB
     cio["<b>CIO</b><br/>사람<br/>가설과 예외를 검토하고 연구 방향을 정한다"]
-    codex["<b>Codex</b><br/>외부 시스템<br/>사용자 인터페이스와 근거 해석"]
+    codex["<b>Codex</b><br/>외부 시스템 · WSL<br/>개발·전략 연구·로컬 운용 검증"]
     ios["<b>Investment OS</b><br/>시스템<br/>자료·시나리오·관측·복기와 연구를 관리한다"]
     kis["<b>한국투자증권 KIS 시장정보</b><br/>외부 시스템<br/>시세·지수·업종·거래일"]
     krx["<b>한국거래소 KRX</b><br/>외부 시스템<br/>과거 시장 폭과 거래 통계"]
     dart["<b>금융감독원 DART</b><br/>외부 시스템<br/>공시 원문·정정"]
     ecb["<b>ECB</b><br/>외부 시스템<br/>기준 환율"]
     fdr["<b>FDR 공개 자료</b><br/>외부 시스템<br/>연구용 일봉·지수"]
-    cio -->|"질문·검토·연구 결정"| codex
-    codex -->|"조회·계획 작성·판정 및 복기"| ios
+    cio -->|"개발·연구·로컬 인수"| codex
+    codex -->|"로컬 자료·계획·판정·복기 검증"| ios
     ios -->|"시장 자료 조회"| kis
     ios -->|"과거 표본 확인"| krx
     ios -->|"공시 원문 및 정정 확인"| dart
@@ -152,7 +154,7 @@ flowchart TB
 title: Investment OS 현재 L3 - 스윙 운용 CLI
 ---
 flowchart TB
-    codex["<b>Codex</b><br/>외부 시스템<br/>연구·운용 호출"]
+    codex["<b>Codex</b><br/>외부 시스템 · WSL<br/>연구·로컬 운용 검증"]
     records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 파일<br/>자료 판본·계획·관측·결과")]
     research["<b>시나리오 연구 CLI</b><br/>애플리케이션 · research.scenarios<br/>Markdown 고정·전략 비교·리허설"]
     subgraph operation["애플리케이션 경계 · 스윙 운용 CLI"]
@@ -215,7 +217,7 @@ title: Investment OS 현재 지원 뷰 - 개인 투자 운영의 시스템 랜�
 ---
 flowchart TB
     CIO["CIO · 사람"]
-    CODEX["<b>Codex</b><br/>투자 인터페이스"]
+    CODEX["<b>Codex</b><br/>로컬 개발·연구·인수"]
     IOS["<b>Investment OS</b><br/>연구·계획·관측·복기"]
     GITHUB["<b>GitHub</b><br/>비공개 코드·문서"]
     KIS["<b>KIS 시장정보</b><br/>시세·지수·업종"]
@@ -223,7 +225,7 @@ flowchart TB
     DART["<b>DART</b><br/>공시·정정"]
     ECB["<b>ECB</b><br/>환율"]
     FDR["<b>FDR 공개 자료</b><br/>연구용 일봉·지수"]
-    CIO -->|"질문·판단·검토"| CODEX
+    CIO -->|"설계·개발·로컬 검토"| CODEX
     CIO -->|"문서·변경 이력 검토"| GITHUB
     CODEX -->|"자료·계획·판정·복기 호출"| IOS
     IOS -->|"코드·문서 동기화"| GITHUB
@@ -242,7 +244,7 @@ flowchart TB
 
 ## C4 지원 뷰 동적
 
-시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 기존 시나리오 판본과 구조화된 관측 입력을 전제로 한다. 그림은 합성 회귀에서 확인한 동작을 사용자와 CLI 호출 순서로 표현한다. 호출 사이의 자료 준비와 명령 실행은 Codex 세션에서 진행하는 수동 운용이다. [C4 동적 다이어그램](https://c4model.com/diagrams/dynamic) · [합성 인수 테스트](../tests/test_mnf_operations.py#L111)
+시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 그림은 합성 회귀를 WSL의 Codex와 CLI로 재현한 순서다. Hermes의 목표 실운영 흐름은 별도 뷰에서 설명한다. [합성 인수 테스트](../tests/test_mnf_operations.py#L111) · [목표 동적 뷰](12_INVESTMENT_OS_TARGET_C4.md#c4-지원-뷰-동적)
 
 ```mermaid
 sequenceDiagram
@@ -305,7 +307,7 @@ flowchart TB
             LEAN["인스턴스 · quantconnect/lean"]
         end
     end
-    CIO -->|로컬 운용| SESSION
+    CIO -->|개발·연구·로컬 인수| SESSION
     SESSION -->|MCP와 입력 CLI 호출| TOOLS
     SESSION -->|계획·판정·복기 명령| OPERATION
     SESSION -->|자료 판본·검증·리허설| SCENARIOS

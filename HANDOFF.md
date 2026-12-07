@@ -1,12 +1,12 @@
 # Investment OS — Codex에서 이어서 작업하기
 
-Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. WSL의 `/home/marce/investment-os`에서 Codex를 사용한다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
+Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사용한다. 목표 일상 운용은 원격 Hermes와 Telegram `/invest`를 사용한다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
 
 기본 작업 브랜치는 `main`이다. 시작할 때 `git status --short --branch`로 작업 상태를 확인한다. `CODEX_HANDOFF.md`는 초기 채널 전환 기록이다.
 
 ## 현재 작업
 
-- **현재 상태 · 2026-12-07 14:08 KST:** WSL의 3거래일 시범 운용에서 첫날 장전과 장중을 기록했다. 첫 장후는 15:45 예약이다. KIS 시세 소켓은 활성이고 기존 Hermes Gateway는 중지·자동 시작 해제 상태다. 다음 확인은 장후 기록, 직전 확정 일봉, 다음 계획 연결이다. [WSL 포워드 기록](docs/15_MNF_FORWARD_PILOT.md#2026-12-07-1408-kst-실행-확인)
+- **현재 상태 · 2026-12-07 22:48 KST:** WSL 시범 운용에서 첫날 장전·장중·장후 3/9회를 기록했다. 기존 Hermes Gateway는 중지·자동 시작 해제 상태다. 다음 확인은 12월 8일 장전의 전일 확정 일봉과 다음 계획 연결이다. [WSL 포워드 기록](docs/15_MNF_FORWARD_PILOT.md#2026-12-07-2248-kst-장후-기록-확인)
 
 - **Investment OS 스윙 운용 UX:** WSL `./operate/invest`, Telegram `/start`·`/invest`가 사용자 진입점이다. Telegram에서 보호·예외와 검토를 우선 표시하고 선택지·근거·연구 답변·복기를 연결한다. 장전·장후 요약과 장중 예외 알림은 SQLite에서 중복을 억제한다. 고정 Hermes의 주입 전송과 로컬 회귀 168개를 검증했다. 실제 휴대폰 인수, 자동 발송, 원격 활성화는 별도 범위다. [사용 사례와 인수](docs/05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) · [구현 커밋의 CI](https://github.com/marcellokim/investment-os/actions/runs/47625164325)
 
@@ -14,7 +14,7 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **GitHub 연결:** WSL 사용자 PATH의 `gh`는 `marcellokim` 계정으로 인증돼 있다. 로컬 `origin`은 [비공개 `marcellokim/investment-os`](https://github.com/marcellokim/investment-os)다. 이 저장소의 `.git/config`에만 `gh` HTTPS 인증을 설정했다. `work/kis-mnf-mcp`의 작업은 `main`에 반영했다. 이후 완료한 변경은 `main`에 반영해 원격과 대조한다. GitHub PR 자동 머지는 개별 PR에서 선택할 수 있다. KIS 공식 XLSX 사본과 Windows 파일 메타데이터는 로컬에 둔다.
 
-- **C4와 구현 기준:** [새 마일스톤](docs/12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)은 WSL 여러 거래일, SQLite·가짜 브로커, 계좌 읽기·오프라인 KIS 계약, Lightsail 서울 4GB, AWS 서울 사설 VPC, 최대 5만 원 실거래 인수 순서다. 증권사 모의 단계는 제외했다. 계좌 조회·비용·배포·키 이전·실주문은 각각 별도 승인을 받는다. [인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
+- **C4와 구현 기준:** 목표 컨텍스트·거래일 시퀀스·배포 뷰에 Hermes 운용, Codex 개발·연구, 독립 실행 승인을 반영했다. 인수 순서는 WSL 여러 거래일, SQLite·가짜 브로커, 계좌 읽기·오프라인 KIS 계약, Lightsail 서울 4GB, AWS 서울 사설 VPC, 최대 5만 원 실거래다. [목표 C4](docs/12_INVESTMENT_OS_TARGET_C4.md) · [인프라 승인 게이트](docs/03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
 
 - **VPS 배포 전 작업표:** 시범 운용 마감, 대표 전체 사이클, 데이터·판정·Telegram 인수, KIS 계약, 패키지 설치·권한·복구와 승인 자료를 정리했다. 현재 배포 파일에서 합성 `rehearse` 진입점이 빠진 점과 시세 소켓을 `mnf-runtime`에 부여할 설치 경로를 확인할 항목으로 남겼다. [배포 전 작업표](docs/05_LOCAL_OPS_AND_VPS.md#vps-배포-전-작업표)
 
