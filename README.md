@@ -1,10 +1,10 @@
 # Investment OS
 
-Investment OS는 개인 스윙매매의 계획·관측·CIO 검토·복기를 연결한다. 개발과 전략 연구는 WSL의 Codex, 목표 실운영은 원격 Hermes와 Telegram `/invest`를 사용한다.
+Investment OS는 개인 스윙매매의 계획·관측·CIO 검토·복기를 연결한다. 개발과 전략 연구는 WSL의 Codex가 맡고, 원격 Hermes가 목표 운용 전반을 주도한다.
 
 | 할 일 | 진입점 |
 | --- | --- |
-| 실운영 장전 브리핑, 장중 예외, CIO 검토와 거래일 복기 | 원격 Hermes의 승인된 Telegram DM `/invest`. 실기기와 원격 운영은 인수 단계다. [운용 화면](docs/05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) |
+| 목표 실운영 시장 조사, 계획 초안, 장전·장중 예외, CIO 검토와 복기 | Hermes 전용 세션. Telegram `/invest`는 선택 접속 채널이다. [Hermes 기능 활용과 인수](docs/12_INVESTMENT_OS_TARGET_C4.md#hermes-공식-기능-활용과-인수) |
 | 현재 로컬 운용 검증 | WSL `./operate/invest` 또는 읽기 전용 `./operate/codex-ops`. [운용표](research/scenarios/mnf-workflow.md#codex-실행-계약) |
 | 시나리오 판본, 전략 비교, Qlib과 합성 리허설 | `python -m research.scenarios`. 연구 환경을 사용한다. [시나리오 검증](research/scenarios/README.md) |
 | KIS·KRX·DART·ECB 자료 확인 | 승인된 조회 도구를 필요할 때 사용한다. [입력 근거](research/investor-methods/mnf-input-sources.md) |

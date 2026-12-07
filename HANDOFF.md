@@ -1,10 +1,12 @@
 # Investment OS — Codex에서 이어서 작업하기
 
-Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사용한다. 목표 일상 운용은 원격 Hermes와 Telegram `/invest`를 사용한다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
+Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사용한다. 목표 일상 운용은 Hermes가 시장 조사부터 복기·장애 후속 조치까지 주도한다. Telegram `/invest`는 선택 채널이다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
 
 기본 작업 브랜치는 `main`이다. 시작할 때 `git status --short --branch`로 작업 상태를 확인한다. `CODEX_HANDOFF.md`는 초기 채널 전환 기록이다.
 
 ## 현재 작업
+
+- **Hermes 운용 인수:** 현재 `/invest`는 명령·버튼 중심의 기준선이다. 다음 인수 대상은 Hermes 자체 세션의 증거 조회·계획 초안·CIO 연구 검토·복기, 이어서 Cron·Heartbeat의 제한된 반복 작업과 복구다. [공식 기능 활용과 인수](docs/12_INVESTMENT_OS_TARGET_C4.md#hermes-공식-기능-활용과-인수)
 
 - **현재 상태 · 2026-12-07 22:48 KST:** WSL 시범 운용에서 첫날 장전·장중·장후 3/9회를 기록했다. 기존 Hermes Gateway는 중지·자동 시작 해제 상태다. 다음 확인은 12월 8일 장전의 전일 확정 일봉과 다음 계획 연결이다. [WSL 포워드 기록](docs/15_MNF_FORWARD_PILOT.md#2026-12-07-2248-kst-장후-기록-확인)
 
