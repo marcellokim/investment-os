@@ -16,6 +16,8 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **C4와 구현 기준:** [새 마일스톤](docs/12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)은 WSL 여러 거래일, SQLite·가짜 브로커, 계좌 읽기·오프라인 KIS 계약, Lightsail 서울 4GB, AWS 서울 사설 VPC, 최대 5만 원 실거래 인수 순서다. 증권사 모의 단계는 제외했다. 계좌 조회·비용·배포·키 이전·실주문은 각각 별도 승인을 받는다. [인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
 
+- **VPS 배포 전 작업표:** 시범 운용 마감, 대표 전체 사이클, 데이터·판정·Telegram 인수, KIS 계약, 패키지 설치·권한·복구와 승인 자료를 정리했다. 현재 배포 파일에서 합성 `rehearse` 진입점이 빠진 점과 시세 소켓을 `mnf-runtime`에 부여할 설치 경로를 확인할 항목으로 남겼다. [배포 전 작업표](docs/05_LOCAL_OPS_AND_VPS.md#vps-배포-전-작업표)
+
 - **SQLite 리허설과 SDK:** 새 `research.scenarios rehearse`는 SQLite에 제출 의도와 대사를 기록하고, `--backup-store`로 별도 저장소에 복원한다. `mnf brief/day/options --rehearsal`은 같은 합성 계획의 상태를 시간 기준으로 조회한다. 기존 파일 리허설은 보존했다. 오프라인에서 `python-kis` 2.1.6의 주문·취소·체결 조회 계약 불일치를 확인했다. SDK 고정은 보류했다. [로컬 인수](docs/11_INVESTMENT_OS_C4.md#구현-현황) · [SDK 대조](docs/10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조)
 
 - **MNF 문서 검수:** [직장인 스윙 상세 운영 절차](research/investor-methods/mnf-office-worker-operating-manual.md), [시나리오 판단·제안 규칙](research/investor-methods/mnf-scenario-judgment-rules.md), [게시글별 검수 원장](research/investor-methods/mnf-article-review.md). 12월 3일까지 182편을 ID로 정리했고 본문 근거 172편 중 38편을 해당 작업에서 직접 대조했다. 적용 조건·금지·예외를 192개 규칙으로 연결했다. 원문의 C등급 제한 허용과 현 제품의 신규 차단은 별도 판단으로 기록했다. 전체 검수에는 게시글 전체 목록과 이용 권한이 확인된 본문 묶음 또는 접근 경로가 필요하다.
