@@ -6,7 +6,9 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 ## 현재 작업
 
-- **Telegram 운용 UX:** `/start`·`/invest`에서 오늘의 보호·예외와 CIO 검토를 먼저 보고, 선택지·근거·연구 답변 확인과 거래일·주간 복기를 열 수 있다. 장전·장후 요약과 장중 표시 상태 변경을 SQLite에서 중복 억제한다. 실제 휴대폰 화면·새 UX의 개인 DM 왕복과 원격 활성화는 별도 인수 대상이다. [사용 사례와 인수](docs/05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수)
+- **현재 상태 · 2026-12-07 14:08 KST:** WSL의 3거래일 시범 운용에서 첫날 장전과 장중을 기록했다. 첫 장후는 15:45 예약이다. KIS 시세 소켓은 활성이고 기존 Hermes Gateway는 중지·자동 시작 해제 상태다. 다음 확인은 장후 기록, 직전 확정 일봉, 다음 계획 연결이다. [WSL 포워드 기록](docs/15_MNF_FORWARD_PILOT.md#2026-12-07-1408-kst-실행-확인)
+
+- **Investment OS 스윙 운용 UX:** WSL `./operate/invest`, Telegram `/start`·`/invest`가 사용자 진입점이다. Telegram에서 보호·예외와 검토를 우선 표시하고 선택지·근거·연구 답변·복기를 연결한다. 장전·장후 요약과 장중 예외 알림은 SQLite에서 중복을 억제한다. 고정 Hermes의 주입 전송과 로컬 회귀 168개를 검증했다. 실제 휴대폰 인수, 자동 발송, 원격 활성화는 별도 범위다. [사용 사례와 인수](docs/05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) · [구현 커밋의 CI](https://github.com/marcellokim/investment-os/actions/runs/47625164325)
 
 - **로컬 개발·원격 Hermes 배치:** `operate/codex-ops`에서 합성 계획·CIO 선택지·복기 계보를 실제 Codex 세션으로 확인했다. 원격 패키지에는 거래일 관찰 유닛, Unix 소켓, Hermes 조회·연구 답변과 SQLite 발송 대기열이 포함된다. 12월 6일 11:24:11 KST에 실제 Telegram 개인 DM의 합성 장전 브리핑 요청·응답 한 건을 대조했고, 테스트 세션을 종료했다. Lightsail 상시 운용, 실제 DM의 연구 답변·자동 발송, 계좌 조회, VPC와 실거래는 각각 인수·승인 대상이다. [원격 인수 절차](docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차) · [현재 C4](docs/11_INVESTMENT_OS_C4.md#구현-현황)
 
@@ -28,9 +30,9 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 
 - **운용 판단 감사·재구성:** [감사 보고서](docs/14_MNF_OPERATING_AUDIT.md). `mnf brief`·`mnf day`가 계획과 근거에 묶인 검토 요청을 제공한다. `mnf options`에서 전체 대안과 강조 목록을 대조하고 CIO가 선택한 응답은 `mnf record … decision`에 연구 기록으로 저장한다. 후속 메모가 미해결 예외를 해제하던 문제, 늦은 입력으로 과거 판정이 바뀌던 문제, 보호가 이하 신규 판정을 수정했다. 실제 거래일에서 선택지 누락·검토 소요 시간을 확인하는 인수가 다음 범위다.
 
-- **제품 구조 정리:** [거래일 운용](research/scenarios/mnf-workflow.md#codex-실행-계약)은 표준 라이브러리로 실행하는 `python3 -m research.mnf`를 사용한다. 기존 `research.scenarios mnf`는 같은 운용 명령으로 연결된다. 선택지와 장전 조회는 요약을 읽고 주간 복기와 다음 계획은 필요한 장후 기록만 읽는다. 전략 비교·Qlib·가짜 브로커는 [연구 CLI](research/scenarios/README.md)에 있다.
+- **제품 구조:** [거래일 운용](research/scenarios/mnf-workflow.md#codex-실행-계약)의 `./operate/invest`는 포워드 저장소를 기본으로 읽는다. Python 모듈 `research.mnf`와 기존 `research.scenarios mnf`는 같은 운용 명령으로 연결된다. 선택지와 장전 조회는 요약을 읽고 주간 복기와 다음 계획은 필요한 장후 기록만 읽는다. 전략 비교·Qlib·가짜 브로커는 [연구 CLI](research/scenarios/README.md)에 있다.
 
-- **WSL 포워드 인수 착수:** [인수 기록](docs/15_MNF_FORWARD_PILOT.md). 12월 7일 관찰 계획 `788d7ff0c427`은 12월 4일 15:30:34 KST에 고정했다. CIO 승인으로 12월 7~9일 08:50·10:00·15:45 KST에 조회와 로컬 기록을 등록했다. `systemctl --user list-timers 'mnf-forward-pilot-*'`와 `.local/mnf-forward-pilot/forward`를 대조한다. 포워드 완료는 0일이며 일봉 4거래일은 회고로 별도 대조했다.
+- **WSL 포워드 자료 경계:** CIO 승인 범위는 12월 7~9일 08:50·10:00·15:45 KST의 KIS 지수 조회와 로컬 기록이다. `systemctl --user list-timers 'mnf-forward-pilot-*'`와 `.local/mnf-forward-pilot/forward`를 대조한다. 이미 마감한 일봉 4거래일은 회고 검증으로 기록했다. [인수 절차와 완료 기준](docs/15_MNF_FORWARD_PILOT.md)
 
 - **스윙 제품 흐름:** [원문 대조·운용표·Codex 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
 
@@ -45,7 +47,7 @@ Codex가 Investment OS의 주 에이전트이자 사용자 인터페이스다. W
 - **실데이터 리허설:** KIS에서 다시 조회한 일봉으로 후보를 압축하고 기아 1건을 관찰했다. 시장 허가 근거가 부족해 진입 보류를 유지했고, 다음 두 세션을 별도 복기에 기록했다. 최근 완료 일봉과 시장 폭·거래대금·업종의 장중 스냅샷은 후속 KIS 조회에서 검증했다. 장중 스냅샷과 확정봉은 판단에 섞지 않는다. [사전 기록](research/2025-03-27-mnf-krx/scenario-v1.md) · [복기와 AlgoLab 대조](research/2025-03-27-mnf-krx/review-2026-12-03.md)
 
 - **공개 구현 적용:** AlgoLab 공개 사례 52건의 판단과 대표 오픈소스의 적용을 [기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)에 기록했다.
-- **로컬 회귀:** 일상 운용 변경은 `python3 -B -m unittest discover -s tests -p 'test_mnf_operations.py' -q`로 확인한다. 제품 정리 후 기본 환경 회귀는 155개 중 154개 통과했고, 기본 환경에서 건너뛴 Qlib 검사는 전용 환경의 시나리오 회귀에서 통과했다. [거래일 검증](docs/13_MNF_DAILY_FLOW_REPORT.md#현재-운용-경계)
+- **로컬 회귀:** 일상 운용 변경은 `python3 -B -m unittest discover -s tests -p 'test_mnf_operations.py' -q`로 확인한다. Telegram 응답과 발송 경계는 `test_mnf_remote.py`, Qlib 검증은 연구 전용 환경에서 확인한다. [거래일 검증](docs/13_MNF_DAILY_FLOW_REPORT.md#현재-운용-경계)
 
 ## 운영 전환 · 2026-12-03 KST
 

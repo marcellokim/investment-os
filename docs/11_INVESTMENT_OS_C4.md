@@ -8,13 +8,13 @@
 
 ## 구현 현황
 
-**현재 단계는 WSL 포워드 대기와 로컬 SQLite 인수다.** 장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 거래일 계획을 같은 계획 계보로 연결했다. 가짜 브로커는 제출 의도와 대사 이력을 별도 SQLite 원장에 기록한다. 실제 거래일 운용과 실계좌 조회는 인수 대기다.
+**WSL의 첫 실제 거래일 지수 관찰이 진행 중이다.** 2026-12-07 14:08 KST에 장전·장중 기록 2/9회를 대조했다. 첫 장후 관찰은 15:45 예약이다. 실제 보유와 CIO 대응 검증은 별도 범위다. 이전에 마감한 일봉 4거래일은 회고 검증으로 기록했다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md#2026-12-07-1408-kst-실행-확인)
 
-WSL 포워드 인수는 12월 7~9일 개장일과 기존 조회 소켓을 확인했다. 직전 확정 자료의 4거래일 회고 연결은 실제 시점 검증과 구분해 기록한다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md)
+장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 계획은 합성 사례에서 같은 계획 계보로 대조했다. 가짜 브로커의 제출·대사와 SQLite 복원도 확인했다. 계좌 읽기, Lightsail, 사설 VPC와 소액 실거래는 단계별 인수 대기다.
 
 | 항목 | 현재 확인 범위 |
 | --- | --- |
-| 시장·공시 자료 | **실조회**. KIS 일봉·시장·업종·거래일, KRX 과거 시장 폭, DART 원문·정정과 ECB 환율의 개별 표본. 2026-12-03 확인에서 KIS 조회 소켓은 `active`. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
+| 시장·공시 자료 | **실조회**. KIS 일봉·시장·업종·거래일, KRX 과거 시장 폭, DART 원문·정정과 ECB 환율의 개별 표본. 2026-12-07 KST에 KIS 조회 소켓 `active`와 승인된 자동 지수 관찰 2회를 확인했다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
 | 시장·업종·후보 | **부분 실자료 검증**. 저장 일봉에서 후보 압축과 시나리오 초안 근거를 만들었다. 시장 허가 등 전제는 별도 입력 또는 판단이다. [기능 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
 | 계획·버전·권한 | **구현·합성 검증**. 가설·보호·위험 조건·만료를 고정하고 기존 시나리오 ID·버전과 거래일을 연결한다. [운용 CLI](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
 | 장중·장후·주간 | **구현·합성 검증**. 무응답·허가 하향·가격 종류·만료, 기존 보유의 보호, 결과 가림 복기, 다음 거래일과 주간 교정 이월. 기존 실자료 사례에는 관찰과 미진입 복기 기록이 있다. [운용 회귀](../tests/test_mnf_operations.py) · [기존 미진입 사례](../research/2025-03-27-mnf-krx/review-2026-12-03.md) |
@@ -26,11 +26,13 @@ WSL 포워드 인수는 12월 7~9일 개장일과 기존 조회 소켓을 확인
 | 주문·대사 리허설 | **SQLite 합성 검증**. 타임아웃, 제출 직후 종료, 부분체결 중 잔량 취소, 승인 회수, 수기 주문, 복원 후 중복 제출 차단을 재현했다. `brief`, `day`, `options`는 요청한 리허설을 동일 합성 계획 ID와 조회 시각에서만 표시한다. [원장·복원 절차](../research/scenarios/README.md#재량-복기와-가짜-브로커) |
 | 계좌·배포 | **인수 대기**. 기존 KIS 시세 경로를 사용한다. 계좌 조회 및 원격 배포는 별도 승인 단계다. `python-kis` 2.1.6은 오프라인 요청 계약 불일치로 실행기 버전을 고정할 수 없다. [SDK 요청 대조](10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) |
 | 운용 전용 시작점 | **로컬 Codex 인수**. `operate/codex-ops`의 실제 읽기 전용 Codex 세션에서 합성 계획, 선택지와 제외 사유, 장중 보호, 장후 복기, 다음 계획 연결을 대조했다. |
-| Hermes와 원격 패키지 | **로컬 구현 및 실제 DM 장전 조회 1회 검증**. `systemd` 거래일 관찰, 제한된 Unix 소켓, 개인 DM 전용 Hermes 조회·연구 답변, SQLite 발송 대기열, GitHub CI 패키지를 구현했다. 원격 배포, 실제 DM의 연구 답변·자동 발송, 실계좌 인수는 후속 범위다. [원격 인수 절차](05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차) |
+| Telegram과 원격 패키지 | **`/invest` 구현·격리 검증**. 오늘 화면, CIO 선택지·근거·연구 답변, 거래일·주간 복기와 다음 계획을 구현했다. `systemd` 거래일 작업, 제한된 Unix 소켓, SQLite 발송 대기열을 CI 배포 패키지로 만든다. 12월 7일 WSL에서 기존 Hermes Gateway는 `inactive`·`disabled`, 새 운용 유닛은 미설치 상태였다. 실제 기기의 새 화면과 자동 발송은 인수 대기다. [운용 화면과 인수](05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) |
 
 2026-12-06 KST에 Hermes 격리 프로필에서 공식 플러그인 검사와 등록된 명령 디스패치를 확인했다. 합성 개인 DM으로 장전 조회·선택지·연구 답변·중복 입력·미승인 발신자를 대조했다. 실제 `systemd-socket-activate`로 운용 소켓을 기동했고 Codex 읽기 전용 샌드박스에서 파일 쓰기가 거부됐다. 전체 로컬 회귀 162개가 통과했다.
 
 2026-12-06 11:24:11 KST에 WSL 임시 Hermes 세션이 Telegram 개인 DM의 `/mnf_brief 2025-03-10`을 받아 합성 계획 `16d83c620fea`를 조회했다. Telegram Bot API는 응답 한 건을 접수했다. 기존 테스트 세션이 닫힌 뒤 대기했던 요청은 재연결 시 처리됐다. 인수 후 임시 Gateway와 소켓을 종료했다.
+
+이후 `/invest` 화면에서 단일 합성 요청까지 버튼 1회, 사유 선택과 최종 확인을 거쳐 연구 답변을 저장하기까지 5회를 고정 Hermes 어댑터에서 대조했다. 전송은 테스트로 주입했다. 로컬 회귀 168개와 구현 커밋 `99ffce3`의 GitHub CI가 통과했다. [CI와 런타임 패키지](https://github.com/marcellokim/investment-os/actions/runs/47625164325)
 
 2026-12-04 KST에 WSL의 일회성 `systemd` 서비스 두 개로 SQLite 리허설을 분리 실행했다. 체크포인트 4에서 저장·복원한 뒤 같은 ID `8af40ed70272`의 체크포인트 7까지 이어졌다. 가짜 주문 1개, 최종 보유·잔량 0, 실제 주문 0이었다. Qlib와 MCP 의존성을 갖춘 전체 회귀 158개가 통과했다. [원격 인수 절차](05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
 
@@ -88,6 +90,7 @@ flowchart TB
         inputs["<b>공식 원천 입력 CLI</b><br/>Python / HTTP<br/>KRX Open API · OpenDART · ECB"]
         screen["<b>후보 검토 MCP</b><br/>FastMCP / stdio<br/>mnf-observation"]
         operation["<b>스윙 운용 CLI</b><br/>Python 표준 라이브러리<br/>계획·판정·CIO 선택·복기"]
+        pilot["<b>3거래일 관찰 스크립트</b><br/>Python / 사용자 systemd<br/>승인된 시각에 지수 조회·기록"]
         scenarios["<b>시나리오 연구 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
         research_mcp["<b>KIS 연구 MCP</b><br/>FastMCP / stdio<br/>kis-research"]
         lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>오프라인 백테스트"]
@@ -102,6 +105,7 @@ flowchart TB
     codex -->|"자료 판본·검증·리허설<br/>CLI"| scenarios
     codex -->|"저장 자료 검증<br/>MCP"| research_mcp
     market_mcp -->|"조회 요청<br/>Unix socket"| market
+    pilot -->|"코스피·코스닥 조회<br/>Unix socket"| market
     market -->|"시세·지수·거래일 조회<br/>REST"| kis
     inputs -->|"자료 취득·표본 확인<br/>HTTP"| sources
     scenarios -->|"연구 판본 수집<br/>KRX · FDR 캐시 · pykrx"| sources
@@ -109,6 +113,7 @@ flowchart TB
     screen -->|"일봉 읽기·초안 쓰기"| evidence
     research_mcp -->|"KIS 이력 읽기·표본 연구 기록"| evidence
     operation -->|"계획·관측·선택·복기 읽기 및 쓰기"| records
+    pilot -->|"계획에 연결한 관측·복기 기록"| records
     scenarios -->|"연구 자료·시나리오 판본과 결과 읽기 및 쓰기"| records
     scenarios -->|"가짜 브로커 주문 의도·대사 저장"| rehearsal
     operation -->|"같은 계획·시각의 리허설 조회"| rehearsal
@@ -117,7 +122,7 @@ flowchart TB
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
     class codex,kis,sources external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
-    class market_mcp,market,inputs,screen,operation,scenarios,research_mcp,lean primary
+    class market_mcp,market,inputs,screen,operation,pilot,scenarios,research_mcp,lean primary
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
     class evidence,records,rehearsal store
     style ios fill:none,stroke:#747b85,stroke-dasharray:5 4
@@ -289,6 +294,7 @@ flowchart TB
         SESSION["인스턴스 · Codex CLI"]
         TOOLS["인스턴스 · FastMCP stdio와 원천 입력 CLI"]
         OPERATION["인스턴스 · Python 스윙 운용 CLI"]
+        PILOT["인스턴스 · 3거래일 지수 관찰 / 사용자 systemd"]
         SCENARIOS["인스턴스 · Python 시나리오 연구 CLI / Qlib"]
         MARKET["인스턴스 · KIS Open API REST / systemd"]
         DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
@@ -305,11 +311,13 @@ flowchart TB
     SESSION -->|자료 판본·검증·리허설| SCENARIOS
     SESSION -->|정책·기록 읽기| REPO
     TOOLS -->|시장 조회 소켓| MARKET
+    PILOT -->|시장 조회 소켓| MARKET
     MARKET -->|KIS 시장정보 요청| SOURCES
     TOOLS -->|공식 자료 개별 확인| SOURCES
     SCENARIOS -->|허용된 연구 자료 수집| SOURCES
     TOOLS -->|시장 자료·후보 초안·표본 연구| DATA
     OPERATION -->|계획·관측·CIO 판단·복기| JOURNAL
+    PILOT -->|시범 운용 로컬 기록| JOURNAL
     OPERATION -->|합성 원장 조회| REHEARSAL
     SCENARIOS -->|가짜 브로커 대사 쓰기| REHEARSAL
     SCENARIOS -->|시나리오 판본·비교 결과| JOURNAL
@@ -318,6 +326,6 @@ flowchart TB
     REPO -->|문서·코드 동기화| GH
 ```
 
-범례에서 WSL2와 Docker는 배포 노드, 내부 상자와 원통은 실행 또는 저장 인스턴스다. 화살표는 현재 호출과 Git 동기화 방향을 보여준다. GitHub 경로는 문서·코드 동기화에 쓰인다. 정책이 추적하는 Git 기록은 워크트리에, 런타임 자료는 시장 기록 디렉터리와 기본 `.local/scenarios`에 보관한다. [로컬 배포 인수 기록](08_INFRA_ACCEPTANCE.md) · [시나리오 로컬 실행](../research/scenarios/README.md)
+범례에서 WSL2와 Docker는 배포 노드, 내부 상자와 원통은 실행 또는 저장 인스턴스다. 화살표는 현재 호출과 Git 동기화 방향을 보여준다. GitHub 경로는 문서·코드 동기화에 쓰인다. 일반 시나리오 저장소는 `.local/scenarios`, 3거래일 시범 운용 자료는 `.local/mnf-forward-pilot/`에 보관한다. [로컬 배포 인수 기록](08_INFRA_ACCEPTANCE.md) · [3거래일 포워드 기록](15_MNF_FORWARD_PILOT.md) · [시나리오 로컬 실행](../research/scenarios/README.md)
 
 표기와 범위는 [C4 모델](https://c4model.com/diagrams) · [C4 다이어그램 점검 기준](https://c4model.com/diagrams/checklist) · [GitHub Mermaid 지원](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)을 따른다.

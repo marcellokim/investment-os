@@ -1,10 +1,12 @@
 # 로컬 운영과 단일 Linux VPS 이관
 
-> Hermes 관련 절차는 이전 운영 기록이다. 현재 인터페이스와 운영 경계는 [03 인프라 정본](03_INFRASTRUCTURE_SPEC.md)을 따른다.
+> 상단은 현재 Investment OS 배포 인수 절차다. 12월 1일 WSL 환경과 복원 사례는 당시 운영 기록이다. [03 인프라 정본](03_INFRASTRUCTURE_SPEC.md) · [현재 구현 상태](11_INVESTMENT_OS_C4.md#구현-현황)
 
 2026-12-04 KST 1차 원격 운영 기준으로 Lightsail 서울 4GB와 로컬 SQLite를 확정했다. 아래 VPS 표는 당시 비교 기록이다. 현행 인수 순서와 별도 배포 승인은 [목표 C4 마일스톤](12_INVESTMENT_OS_TARGET_C4.md#단계별-마일스톤)을 따른다.
 
 ## Investment OS 원격 인수 절차
+
+2026-12-07 KST 기준 `/invest`가 포함된 릴리스 패키지를 CI에서 만들었다. WSL에서는 Codex와 승인된 3거래일 지수 관찰을 사용한다. 새 Telegram 화면은 격리 환경에서 검증했고 실제 봇 활성화, 자동 발송 및 Lightsail 배포는 인수 대기다. [CI 결과](https://github.com/marcellokim/investment-os/actions/runs/47625164325) · [WSL 포워드 인수](15_MNF_FORWARD_PILOT.md)
 
 ### 배포 패키지와 계정 경계
 
