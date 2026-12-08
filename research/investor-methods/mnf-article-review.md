@@ -2,7 +2,7 @@
 
 기준일: 2026-12-03 KST. 자료를 확보한 글은 ID 단위로 중복을 제거하고 판단·금지·예외에 연결했다. [직장인 운영 절차](mnf-office-worker-operating-manual.md) · [시나리오 판단 규칙](mnf-scenario-judgment-rules.md)
 
-시나리오 밖의 자료는 [시장 기본 규칙](mnf-market-rules.md)과 [Codex 판단 지침](mnf-ai-market-judgment.md)에서 주제별로 보기 쉽게 연결했다. 각 절의 근거는 원문·기존 원장·공식 기관 문서를 표시한다.
+시나리오 밖의 자료는 [시장 기본 규칙](mnf-market-rules.md)과 [AI 판단 지침](mnf-ai-market-judgment.md)에서 주제별로 보기 쉽게 연결했다. 각 절의 근거는 원문·기존 원장·공식 기관 문서를 표시한다.
 
 2026-12-04 KST에 공개 「매매기법」 1–33편을 개별 열람하고 본문 대조표에 추가했다. 두 문서 합계는 고유 글 **215편**, 본문 근거 **205편**, 목차 **10편**이다. 기존 원문 7편은 교차 확인에 사용했으며 새로 집계하지 않았다. [매매기법 글별 본문 대조](mnf-trading-techniques.md#게시글별-본문-대조)
 

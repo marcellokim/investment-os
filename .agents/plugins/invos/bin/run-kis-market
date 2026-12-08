@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd -- "$(dirname -- "$0")/../../../.." && pwd -P)
+python_bin="${HOME}/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python"
+
+if [[ ! -x "$python_bin" ]]; then
+    printf 'kis-market runtime missing: %s\n' "$python_bin" >&2
+    exit 1
+fi
+
+exec env -i \
+    "HOME=${HOME}" \
+    "LANG=C.UTF-8" \
+    "PATH=/usr/bin:/bin" \
+    "PYTHON_DOTENV_DISABLED=1" \
+    "PYTHONDONTWRITEBYTECODE=1" \
+    "$python_bin" -I -B "$repo_root/ops/kis_market_mcp.py"

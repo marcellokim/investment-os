@@ -8,7 +8,7 @@
 
 ## 구현 현황
 
-**이 뷰의 범위는 현재 WSL과 격리 인수다.** Codex는 개발·연구·로컬 검증에 쓴다. 현재 Hermes 인수는 `/invest` 명령·선택 UI와 제한된 소켓의 검증이다. Hermes 자체 세션에서 시장 조사부터 복기·예외 대응까지 진행하는 구조는 목표 뷰에 있다. [Hermes 목표와 기능 인수](12_INVESTMENT_OS_TARGET_C4.md#hermes-공식-기능-활용과-인수)
+**이 뷰의 범위는 현재 WSL과 격리 인수다.** Antigravity CLI (`agy`)는 개발·연구·로컬 검증에 쓴다. 현재 Hermes 인수는 `/invest` 명령·선택 UI와 제한된 소켓의 검증이다. Hermes 자체 세션에서 시장 조사부터 복기·예외 대응까지 진행하는 구조는 목표 뷰에 있다. [Hermes 목표와 기능 인수](12_INVESTMENT_OS_TARGET_C4.md#hermes-공식-기능-활용과-인수)
 
 **WSL에서 첫날의 장전·장중·장후 지수 관찰을 기록했다.** 2026-12-07 22:48 KST 기준 예약 3/9회다. 장후 관측은 잠정이며 다음 날 확정 일봉과 계획 연결을 대조할 예정이다. 실제 보유와 CIO 대응은 별도 인수 범위다. 이미 마감한 일봉 4거래일은 회고 검증으로 기록했다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md#2026-12-07-2248-kst-장후-기록-확인)
 
@@ -18,16 +18,16 @@
 | --- | --- |
 | 시장·공시 자료 | **실조회**. KIS 일봉·시장·업종·거래일, KRX 과거 시장 폭, DART 원문·정정과 ECB 환율의 개별 표본. 2026-12-07 KST에 승인된 자동 지수 관찰 3회가 기록됐다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
 | 시장·업종·후보 | **부분 실자료 검증**. 저장 일봉에서 후보 압축과 시나리오 초안 근거를 만들었다. 시장 허가 등 전제는 별도 입력 또는 판단이다. [기능 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
-| 계획·버전·권한 | **구현·합성 검증**. 가설·보호·위험 조건·만료를 고정하고 기존 시나리오 ID·버전과 거래일을 연결한다. [운용 CLI](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
+| 계획·버전·권한 | **구현·합성 검증**. 가설·보호·위험 조건·만료를 고정하고 기존 시나리오 ID·버전과 거래일을 연결한다. [운용 CLI](../research/scenarios/mnf-workflow.md#로컬-에이전트-실행-계약) |
 | 장중·장후·주간 | **구현·합성 검증**. 무응답·허가 하향·가격 종류·만료, 기존 보유의 보호, 결과 가림 복기, 다음 거래일과 주간 교정 이월. 기존 실자료 사례에는 관찰과 미진입 복기 기록이 있다. [운용 회귀](../tests/test_mnf_operations.py) · [기존 미진입 사례](../research/2025-03-27-mnf-krx/review-2026-12-03.md) |
-| MNF를 읽는 Codex | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
+| MNF를 읽는 AI 에이전트 | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
 | 장전 브리핑 제품 경로 | **구현·합성 검증**. `./operate/invest brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
 | CIO 선택지 | **구현·합성 검증**. `./operate/invest options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `./operate/invest record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
 | 운용 진입점 | `./operate/invest`는 표준 라이브러리와 로컬 기록으로 브리핑·선택지·복기를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [연구 CLI](../research/scenarios/__main__.py) |
 | 주문·대사 리허설 | **SQLite 합성 검증**. 타임아웃, 제출 직후 종료, 부분체결 중 잔량 취소, 승인 회수, 수기 주문, 복원 후 중복 제출 차단을 재현했다. `brief`, `day`, `options`는 요청한 리허설을 동일 합성 계획 ID와 조회 시각에서만 표시한다. [원장·복원 절차](../research/scenarios/README.md#재량-복기와-가짜-브로커) |
 | 계좌·배포 | **인수 대기**. 기존 KIS 시세 경로를 사용한다. 계좌 조회 및 원격 배포는 별도 승인 단계다. `python-kis` 2.1.6은 오프라인 요청 계약 불일치로 실행기 버전을 고정할 수 없다. [SDK 요청 대조](10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) |
-| 운용 전용 시작점 | **로컬 Codex 인수**. `operate/codex-ops`의 실제 읽기 전용 Codex 세션에서 합성 계획, 선택지와 제외 사유, 장중 보호, 장후 복기, 다음 계획 연결을 대조했다. |
+| 운용 전용 시작점 | **로컬 Antigravity CLI 인수**. `operate/agy-ops`의 읽기 전용 세션에서 합성 계획 조회와 쓰기 차단을 검증했다(이전 Codex 세션 `operate/codex-ops`는 2026-12-09 전환 후 제거). |
 | Telegram과 원격 패키지 | **`/invest` 구현·격리 검증**. 오늘 화면, CIO 선택지·근거·연구 답변, 거래일·주간 복기와 다음 계획을 구현했다. `systemd` 거래일 작업, 제한된 Unix 소켓, SQLite 발송 대기열을 CI 배포 패키지로 만든다. 12월 7일 WSL에서 기존 Hermes Gateway는 `inactive`·`disabled`, 새 운용 유닛은 미설치 상태였다. 실제 기기의 새 화면과 자동 발송은 인수 대기다. [운용 화면과 인수](05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) |
 
 2026-12-06 KST에 Hermes 격리 프로필에서 공식 플러그인 검사와 등록된 명령 디스패치를 확인했다. 합성 개인 DM으로 장전 조회·선택지·연구 답변·중복 입력·미승인 발신자를 대조했다. 실제 `systemd-socket-activate`로 운용 소켓을 기동했고 Codex 읽기 전용 샌드박스에서 파일 쓰기가 거부됐다. 전체 로컬 회귀 162개가 통과했다.
@@ -42,7 +42,7 @@
 
 ## C4 레벨 1 시스템 컨텍스트
 
-현재 운영에서 CIO와 Investment OS, 직접 사용하는 외부 시스템을 보여준다. 공개 리포트는 CIO와 Codex가 필요할 때 확인한다.
+현재 운영에서 CIO와 Investment OS, 직접 사용하는 외부 시스템을 보여준다. 공개 리포트는 CIO와 Antigravity CLI가 필요할 때 확인한다.
 
 ```mermaid
 ---
@@ -50,15 +50,15 @@ title: Investment OS 현재 L1 - 시스템 컨텍스트
 ---
 flowchart TB
     cio["<b>CIO</b><br/>사람<br/>가설과 예외를 검토하고 연구 방향을 정한다"]
-    codex["<b>Codex</b><br/>외부 시스템 · WSL<br/>개발·전략 연구·로컬 운용 검증"]
+    agy["<b>Antigravity CLI (agy)</b><br/>외부 시스템 · WSL<br/>개발·전략 연구·로컬 운용 검증"]
     ios["<b>Investment OS</b><br/>시스템<br/>자료·시나리오·관측·복기와 연구를 관리한다"]
     kis["<b>한국투자증권 KIS 시장정보</b><br/>외부 시스템<br/>시세·지수·업종·거래일"]
     krx["<b>한국거래소 KRX</b><br/>외부 시스템<br/>과거 시장 폭과 거래 통계"]
     dart["<b>금융감독원 DART</b><br/>외부 시스템<br/>공시 원문·정정"]
     ecb["<b>ECB</b><br/>외부 시스템<br/>기준 환율"]
     fdr["<b>FDR 공개 자료</b><br/>외부 시스템<br/>연구용 일봉·지수"]
-    cio -->|"개발·연구·로컬 인수"| codex
-    codex -->|"로컬 자료·계획·판정·복기 검증"| ios
+    cio -->|"개발·연구·로컬 인수"| agy
+    agy -->|"로컬 자료·계획·판정·복기 검증"| ios
     ios -->|"시장 자료 조회"| kis
     ios -->|"과거 표본 확인"| krx
     ios -->|"공시 원문 및 정정 확인"| dart
@@ -67,12 +67,12 @@ flowchart TB
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     class cio actor
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
-    class codex,kis,krx,dart,ecb,fdr external
+    class agy,kis,krx,dart,ecb,fdr external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
     class ios primary
 ```
 
-범례에서 CIO는 사람, Investment OS는 초점 시스템, Codex와 자료 원천은 외부 시스템이다. 화살표는 요청 주체에서 상대를 향한다. KRX·DART·ECB는 개별 입력 확인까지 검증됐다. 2026-12-03 검증의 실계좌 상태 및 주문·체결 경로는 미연결이다.
+범례에서 CIO는 사람, Investment OS는 초점 시스템, Antigravity CLI와 자료 원천은 외부 시스템이다. 화살표는 요청 주체에서 상대를 향한다. KRX·DART·ECB는 개별 입력 확인까지 검증됐다. 2026-12-03 검증의 실계좌 상태 및 주문·체결 경로는 미연결이다.
 
 ## C4 레벨 2 컨테이너
 
@@ -83,14 +83,14 @@ Investment OS의 호출 가능한 애플리케이션과 지속 기록을 보여�
 title: Investment OS 현재 L2 - 애플리케이션과 저장소
 ---
 flowchart TB
-    codex["<b>Codex CLI</b><br/>외부 시스템<br/>KIS AI Extensions 참고"]
+    agy["<b>Antigravity CLI (agy)</b><br/>외부 시스템<br/>프로젝트 격리 플러그인 · .agents/plugins/invos/"]
     kis["<b>KIS Open API</b><br/>외부 시스템<br/>시장정보 REST"]
     sources["<b>KRX · DART · ECB · FDR</b><br/>외부 시스템<br/>개별 입력·연구 원천"]
     subgraph ios["시스템 경계 · Investment OS"]
         market_mcp["<b>시장 조회 MCP</b><br/>FastMCP / stdio<br/>kis-market"]
         market["<b>KIS 시장 조회 서비스</b><br/>Python 3.12 / systemd<br/>KIS Open API REST 호출"]
         inputs["<b>공식 원천 입력 CLI</b><br/>Python / HTTP<br/>KRX Open API · OpenDART · ECB"]
-        screen["<b>후보 검토 MCP</b><br/>FastMCP / stdio<br/>mnf-observation"]
+        screen["<b>후보 검토 MCP</b><br/>FastMCP / stdio<br/>mnf-obs"]
         operation["<b>스윙 운용 CLI</b><br/>Python 표준 라이브러리<br/>계획·판정·CIO 선택·복기"]
         pilot["<b>3거래일 관찰 스크립트</b><br/>Python / 사용자 systemd<br/>승인된 시각에 지수 조회·기록"]
         scenarios["<b>시나리오 연구 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
@@ -100,12 +100,12 @@ flowchart TB
         records[("<b>시나리오 저장소</b><br/>JSON 판본 · Qlib .bin<br/>계획·관측·복기·연구 결과")]
         rehearsal[("<b>합성 주문 원장</b><br/>SQLite<br/>승인·의도·브로커 대사")]
     end
-    codex -->|"시장 조회<br/>MCP"| market_mcp
-    codex -->|"공식 원천 개별 확인<br/>CLI"| inputs
-    codex -->|"후보 압축·초안 근거<br/>MCP"| screen
-    codex -->|"계획·판정·CIO 선택·복기<br/>CLI"| operation
-    codex -->|"자료 판본·검증·리허설<br/>CLI"| scenarios
-    codex -->|"저장 자료 검증<br/>MCP"| research_mcp
+    agy -->|"시장 조회<br/>MCP"| market_mcp
+    agy -->|"공식 원천 개별 확인<br/>CLI"| inputs
+    agy -->|"후보 압축·초안 근거<br/>MCP"| screen
+    agy -->|"계획·판정·CIO 선택·복기<br/>CLI"| operation
+    agy -->|"자료 판본·검증·리허설<br/>CLI"| scenarios
+    agy -->|"저장 자료 검증<br/>MCP"| research_mcp
     market_mcp -->|"조회 요청<br/>Unix socket"| market
     pilot -->|"코스피·코스닥 조회<br/>Unix socket"| market
     market -->|"시세·지수·거래일 조회<br/>REST"| kis
@@ -122,7 +122,7 @@ flowchart TB
     scenarios -->|"비교에 사용할 오프라인 작업 실행"| lean
     research_mcp -->|"정해진 오프라인 연구 호출"| lean
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
-    class codex,kis,sources external
+    class agy,kis,sources external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
     class market_mcp,market,inputs,screen,operation,pilot,scenarios,research_mcp,lean primary
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
@@ -136,7 +136,7 @@ flowchart TB
 
 | 영역 | 패키지·도구 | 적용 상태와 연결 |
 | --- | --- | --- |
-| Codex 인터페이스 | **Codex CLI**, MCP Python SDK의 `FastMCP` / stdio, **KIS AI Extensions** | `kis-code`로 공식 API 명세와 예제를 찾고 `kis-strategy`로 프리셋·지표·초안 YAML을 확인한다. `kis-strategy-builder`와 `kis-backtester`는 대화형 작성·검증을 보조한다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions) · [KIS 도구 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
+| 로컬 개발·연구 인터페이스 | **Antigravity CLI (`agy`)**, 프로젝트 격리 플러그인(`.agents/plugins/invos/`), MCP Python SDK `FastMCP` / stdio, **KIS AI Extensions** | `kis-code`(`ops/kis_code_mcp.py` 4종 허용 래퍼)로 공식 API 명세와 예제를 찾고 `kis-strategy`로 프리셋·지표·초안 YAML을 확인한다. `mnf-daily-ops`·`kis-research-toolkit` 스킬과 `aside` MCP를 프로젝트 플러그인에 격리했다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions) · [KIS 도구 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
 | 시장 조회 | **KIS Open API REST**, Python 3.12, Unix domain socket, 시스템 `systemd` | `kis-market` → 조회 전용 서비스 → KIS. 로컬 서비스는 `DynamicUser`와 `LoadCredentialEncrypted`를 사용한다. [조회 서비스 유닛](../ops/kis-investment-market.service) |
 | 공식 근거 | **KRX Open API**, **OpenDART**, **ECB 기준 환율** | 원천별 입력·표본을 조회·보존한다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
 | 국내 연구 데이터 | **FinanceDataReader(FDR) 공개 KRX 캐시**, **pykrx 1.2.8**, KRX Open API | FDR 일봉·지수 CSV는 고정 Git 커밋에서 읽는다. KRX 원가격·기준일 종목군과 pykrx 종목별 외국인·기관 순매수는 수집기 경로가 있다. FDR 4종목·2지수는 대조했다. 세 원천 통합과 수급 인수는 남아 있다. [수집기](../research/scenarios/providers.py) · [인수 기록](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
@@ -154,7 +154,7 @@ flowchart TB
 title: Investment OS 현재 L3 - 스윙 운용 CLI
 ---
 flowchart TB
-    codex["<b>Codex</b><br/>외부 시스템 · WSL<br/>연구·로컬 운용 검증"]
+    agy["<b>Antigravity CLI (agy)</b><br/>외부 시스템 · WSL<br/>연구·로컬 운용 검증"]
     records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 파일<br/>자료 판본·계획·관측·결과")]
     research["<b>시나리오 연구 CLI</b><br/>애플리케이션 · research.scenarios<br/>Markdown 고정·전략 비교·리허설"]
     subgraph operation["애플리케이션 경계 · 스윙 운용 CLI"]
@@ -163,15 +163,15 @@ flowchart TB
         choices["<b>CIO 검토</b><br/>컴포넌트 · mnf_decisions.py<br/>대안·제외 사유·답변 검증"]
         risk["<b>공유 위험 계산</b><br/>컴포넌트 · mnf_rules.py<br/>계획 가격·수량·노출 한도 검증"]
     end
-    codex -->|"운용 명령"| cli
-    codex -->|"연구 명령"| research
+    agy -->|"운용 명령"| cli
+    agy -->|"연구 명령"| research
     cli -->|"조회 또는 기록 호출"| mnf
     mnf -->|"계획과 근거를 비교 입력으로 전달"| choices
     mnf -->|"최대 위험 계산"| risk
     mnf -->|"거래일 기록 및 참조할 판본 조회"| records
     research -->|"판본과 연구 결과"| records
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
-    class codex external
+    class agy external
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
     class records store
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
@@ -209,7 +209,7 @@ flowchart LR
 
 ## C4 지원 뷰 시스템 랜드스케이프
 
-범위는 CIO의 현재 로컬 투자 연구·운용과 프로젝트 문서 관리다. CIO가 사용하는 Codex와 GitHub, 투자 기록을 관리하는 Investment OS, 자료를 제공하는 시스템을 같은 수준에서 본다. GitHub는 코드와 문서 동기화에 쓰인다. 시장 조회, 장중 판정과 복기의 실행 경로는 로컬이다. [C4 시스템 랜드스케이프](https://c4model.com/diagrams/system-landscape)
+범위는 CIO의 현재 로컬 투자 연구·운용과 프로젝트 문서 관리다. CIO가 사용하는 Antigravity CLI (`agy`)와 GitHub, 투자 기록을 관리하는 Investment OS, 자료를 제공하는 시스템을 같은 수준에서 본다. GitHub는 코드와 문서 동기화에 쓰인다. 시장 조회, 장중 판정과 복기의 실행 경로는 로컬이다. [C4 시스템 랜드스케이프](https://c4model.com/diagrams/system-landscape)
 
 ```mermaid
 ---
@@ -217,7 +217,7 @@ title: Investment OS 현재 지원 뷰 - 개인 투자 운영의 시스템 랜�
 ---
 flowchart TB
     CIO["CIO · 사람"]
-    CODEX["<b>Codex</b><br/>로컬 개발·연구·인수"]
+    AGY["<b>Antigravity CLI (agy)</b><br/>로컬 개발·연구·인수"]
     IOS["<b>Investment OS</b><br/>연구·계획·관측·복기"]
     GITHUB["<b>GitHub</b><br/>비공개 코드·문서"]
     KIS["<b>KIS 시장정보</b><br/>시세·지수·업종"]
@@ -225,9 +225,9 @@ flowchart TB
     DART["<b>DART</b><br/>공시·정정"]
     ECB["<b>ECB</b><br/>환율"]
     FDR["<b>FDR 공개 자료</b><br/>연구용 일봉·지수"]
-    CIO -->|"설계·개발·로컬 검토"| CODEX
+    CIO -->|"설계·개발·로컬 검토"| AGY
     CIO -->|"문서·변경 이력 검토"| GITHUB
-    CODEX -->|"자료·계획·판정·복기 호출"| IOS
+    AGY -->|"자료·계획·판정·복기 호출"| IOS
     IOS -->|"코드·문서 동기화"| GITHUB
     IOS -->|"시장정보 조회"| KIS
     IOS -->|"과거 통계 표본 확인"| KRX
@@ -237,52 +237,52 @@ flowchart TB
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     classDef system fill:#f0f1f4,stroke:#747b85,color:#232833
     class CIO actor
-    class CODEX,IOS,GITHUB,KIS,KRX,DART,ECB,FDR system
+    class AGY,IOS,GITHUB,KIS,KRX,DART,ECB,FDR system
 ```
 
 범례에서 남색은 사람, 회색은 소프트웨어 시스템이다. 화살표는 사용, 조회 또는 동기화 방향이다. GitHub 동기화는 운영자의 Git 작업이다. [로컬 운영 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) · [인수인계](../HANDOFF.md#현재-작업)
 
 ## C4 지원 뷰 동적
 
-시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 그림은 합성 회귀를 WSL의 Codex와 CLI로 재현한 순서다. Hermes의 목표 실운영 흐름은 별도 뷰에서 설명한다. [합성 인수 테스트](../tests/test_mnf_operations.py#L111) · [목표 동적 뷰](12_INVESTMENT_OS_TARGET_C4.md#c4-지원-뷰-동적)
+시나리오는 **장전에 CIO 확인이 없고, 장중에 신규 진입과 기존 보유 보호를 평가한 뒤 복기하는 거래일**이다. 그림은 합성 회귀를 WSL의 Antigravity CLI (`agy`)와 스윙 운용 CLI로 재현한 순서다. Hermes의 목표 실운영 흐름은 별도 뷰에서 설명한다. [합성 인수 테스트](../tests/test_mnf_operations.py#L111) · [목표 동적 뷰](12_INVESTMENT_OS_TARGET_C4.md#c4-지원-뷰-동적)
 
 ```mermaid
 sequenceDiagram
     title Investment OS 현재 동적 뷰 - 장전 미확인과 기존 보유 보호 복기
     autonumber
     actor CIO
-    participant C as Codex
+    participant A as Antigravity CLI (agy)
     participant CLI as 스윙 운용 CLI
     participant S as 시나리오 저장소
-    CIO->>C: 거래일 계획과 기존 보호 검토
-    C->>CLI: 기존 판본을 참조해 invest freeze
+    CIO->>A: 거래일 계획과 기존 보호 검토
+    A->>CLI: 기존 판본을 참조해 invest freeze
     CLI->>S: 거래일 계획과 시나리오 판본 기록
-    C->>CLI: CIO 미확인 상태로 pre_open 기록
+    A->>CLI: CIO 미확인 상태로 pre_open 기록
     CLI->>S: 장전 관측과 확인 여부 기록
-    C->>CLI: invest brief로 개장 전 기준시각 조회
-    CLI-->>C: 관측 판본·보유 영향·신규 보류·다음 확인
-    C->>CLI: invest record로 장중 관측 기록
+    A->>CLI: invest brief로 개장 전 기준시각 조회
+    CLI-->>A: 관측 판본·보유 영향·신규 보류·다음 확인
+    A->>CLI: invest record로 장중 관측 기록
     CLI->>S: 출처·가용 시각·가격 종류를 갖춘 관측 추가
-    C->>CLI: invest day로 해당 시점의 판정 요청
+    A->>CLI: invest day로 해당 시점의 판정 요청
     CLI->>S: 계획과 기준시각에 가용한 관측 읽기
-    CLI-->>C: 장전 확인이 필요한 신규 보류와 기존 보유 보호 판정
-    C->>CIO: 보류 사유와 보호 조건 표시
-    C->>CLI: outcome으로 결과 기록
+    CLI-->>A: 장전 확인이 필요한 신규 보류와 기존 보유 보호 판정
+    A->>CIO: 보류 사유와 보호 조건 표시
+    A->>CLI: outcome으로 결과 기록
     CLI->>S: 과정 기록과 분리해 결과 보존
-    C->>CLI: 보고된 행동과 과정을 post_close로 기록
+    A->>CLI: 보고된 행동과 과정을 post_close로 기록
     CLI->>S: 과정 복기 기록
-    C->>CLI: invest day --reveal로 결과 공개 요청
+    A->>CLI: invest day --reveal로 결과 공개 요청
     CLI->>S: 장후 과정 기록과 결과 판본 조회
-    CLI-->>C: 과정과 결과를 연결한 복기
-    C->>CLI: 다음 거래일 계획 고정
+    CLI-->>A: 과정과 결과를 연결한 복기
+    A->>CLI: 다음 거래일 계획 고정
     CLI->>S: 직전 계획 ID와 복기 ID 연결
 ```
 
-범례에서 CIO는 사람, 3개 참가자는 L2의 시스템·CLI·저장소다. 번호는 호출 순서, 실선은 전달·호출, 점선은 응답이다. 가격 조건의 진입·보호 판정은 관측 결과로 남는다. [Codex 실행 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약)
+범례에서 CIO는 사람, 3개 참가자는 L2의 시스템·CLI·저장소다. 번호는 호출 순서, 실선은 전달·호출, 점선은 응답이다. 가격 조건의 진입·보호 판정은 관측 결과로 남는다. [로컬 에이전트 실행 계약](../research/scenarios/mnf-workflow.md#로컬-에이전트-실행-계약)
 
 ## C4 지원 뷰 배포
 
-환경은 **현재 로컬 운용·연구용 WSL2 Ubuntu**다. Codex CLI는 FastMCP 도구를 stdio로 호출한다. KIS 시세 서비스는 시스템 `systemd` 소켓에서 기동한다. LEAN은 필요한 연구에서만 사용자 `systemd`로 기동하는 rootless Docker에서 실행한다. [조회 서비스 설치 경로](../ops/kis_market_install.sh) · [LEAN 환경](09_KIS_LOCAL_SETUP.md#kis-연구-앱-실행-환경) · [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
+환경은 **현재 로컬 운용·연구용 WSL2 Ubuntu**다. Antigravity CLI (`agy`)는 프로젝트 격리 플러그인(`.agents/plugins/invos/`)을 통해 FastMCP 도구를 stdio로 호출한다. KIS 시세 서비스는 시스템 `systemd` 소켓에서 기동한다. LEAN은 필요한 연구에서만 사용자 `systemd`로 기동하는 rootless Docker에서 실행한다. [조회 서비스 설치 경로](../ops/kis_market_install.sh) · [LEAN 환경](09_KIS_LOCAL_SETUP.md#kis-연구-앱-실행-환경) · [C4 배포 다이어그램](https://c4model.com/diagrams/deployment)
 
 ```mermaid
 ---
@@ -293,7 +293,7 @@ flowchart TB
     SOURCES["외부 시스템 · KIS·KRX·DART·ECB·FDR"]
     GH["외부 시스템 · 비공개 GitHub 저장소"]
     subgraph WSL["배포 노드 · 개인 PC WSL2"]
-        SESSION["인스턴스 · Codex CLI"]
+        SESSION["인스턴스 · Antigravity CLI (agy)"]
         TOOLS["인스턴스 · FastMCP stdio와 원천 입력 CLI"]
         OPERATION["인스턴스 · Python 스윙 운용 CLI"]
         PILOT["인스턴스 · 3거래일 지수 관찰 / 사용자 systemd"]

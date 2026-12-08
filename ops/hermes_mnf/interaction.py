@@ -128,7 +128,7 @@ class Interaction:
             lines = [f"성과 기록 · {home['day']} · 조회 전용"]
             if evidence:
                 lines.extend([f"원장 기록 {len(evidence)}건", *(evidence_line(item) for item in evidence)])
-                lines.append("자유 형식의 성과 메모는 Codex 운용 원장에서 확인해 주세요.")
+                lines.append("자유 형식의 성과 메모는 로컬 운용 원장에서 확인해 주세요.")
             else:
                 lines.append("성과 기록이 아직 없어요.")
             return "\n".join([*lines, "", "/invest 오늘 보기"])

@@ -1,6 +1,6 @@
 # Investment OS · 스윙 운용표
 
-Codex에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·조건 관측·장후 복기를 같은 기록에 연결합니다. **장후 복기가 다음 거래일 준비의 입력이고, 주말 복기가 다음 주 금지 행동의 입력**입니다. 사용 가능한 시장 자료와 사람이 확인한 판단을 기록합니다. 주문·계좌와 관련한 권한은 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)을 따릅니다.
+Antigravity CLI (`agy`)에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·조건 관측·장후 복기를 같은 기록에 연결합니다. **장후 복기가 다음 거래일 준비의 입력이고, 주말 복기가 다음 주 금지 행동의 입력**입니다. 사용 가능한 시장 자료와 사람이 확인한 판단을 기록합니다. 주문·계좌와 관련한 권한은 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)을 따릅니다.
 
 각 단계의 세부 절차는 [직장인 스윙 상세 운영 절차](../investor-methods/mnf-office-worker-operating-manual.md), 제안의 조건·금지·예외는 [시나리오 판단 규칙](../investor-methods/mnf-scenario-judgment-rules.md), 글별 출처와 읽은 범위는 [검수 원장](../investor-methods/mnf-article-review.md)에 둡니다. 상세 문서의 규칙은 검토 초안입니다.
 
@@ -21,7 +21,7 @@ Codex에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·�
 
 ## 실제 순서와 제품 동작
 
-| 시점 | Codex와 사용자가 보는 것 | 저장·판정 |
+| 시점 | AI 에이전트와 사용자가 보는 것 | 저장·판정 |
 | --- | --- | --- |
 | **장후 복기** | 오늘 시장과 오전 가설 → 보유 근거 재판단 → 손절·익절 재확인 → 내일 후보 압축 → 오늘 실수와 방지책. 정상 조정, 논리 훼손, 정보 부족을 구분합니다. | `post_close`. 보유별 판단 근거, 종가 기준 보호, 보고된 행동과 준수·적응·이탈·미확인을 기록합니다. `outcome`은 분리하고 결과는 과정 복기 후 엽니다. [장후 체크리스트](https://m.blog.naver.com/mnf_institute/224307043590) · [실전 일지·복기](https://m.blog.naver.com/mnf_institute/224388831453) |
 | **다음 거래일 준비** | 시장 허가와 업종 정렬이 먼저입니다. 보유 이유·무효화, 유동성·구조·자리·수급·이벤트·관리 가능성이 확인된 후보, 관찰 대상, 제외 대상, 오늘의 금지 행동을 남깁니다. | `freeze`. 거래일과 기존 시나리오 해시를 연결합니다. 전 거래일의 계획과 장후 복기 ID를 함께 보존합니다. 활성 신규는 최대 하나입니다. 후보가 없으면 이유를 적습니다. 사전 A/B/C 대응, 가격 상한, 구조적 무효화, 비용·갭을 포함한 위험, 유효 시각은 계획별로 정합니다. [후보 압축표](https://m.blog.naver.com/mnf_institute/224368988876) · [계획서](https://m.blog.naver.com/mnf_institute/224372422244) · [계좌 위험 계산표](https://m.blog.naver.com/mnf_institute/224383727240) |
@@ -33,13 +33,13 @@ Codex에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·�
 
 장중 관측의 목적을 시초 갭(`open_gap`), 계획된 진입 확인(`planned_entry`), 보유 구조(`holding_structure`), 오후 위험(`afternoon_risk`), 오버나이트 위험(`overnight_risk`)으로 기록합니다. 앞의 두 점검에서만 신규 진입 가격을 판정합니다. 어느 점검에서도 기존 보유의 사전 보호와 시장 하향을 놓치지 않습니다. 점검 시각은 거래일과 사전 계획을 따릅니다. 생활과 업무 제약에 맞춰 관찰 가능한 후보를 압축합니다. [하루 운영표](https://m.blog.naver.com/mnf_institute/224368264720) · [직장인 후보 품질](https://m.blog.naver.com/mnf_institute/224298370586) · [직장인 스윙의 제약](https://m.blog.naver.com/mnf_institute/224282524943)
 
-## Codex 실행 계약
+## 로컬 에이전트 실행 계약
 
-Codex는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로 먼저 등록합니다. 그 ID와 버전을 거래일의 보유·활성 후보·관찰 대상에 연결합니다. 예전 후보 화면은 [보존된 후보 초안](../investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설)에서 다시 열고, 출처와 반증을 오늘 계획에 같이 기록합니다. 관찰하는 시나리오와 그날 쓸 신규 계획의 유효 기간은 따로 유지합니다.
+로컬 개발·연구 CLI(Antigravity CLI, `agy`)는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로 먼저 등록합니다. 그 ID와 버전을 거래일의 보유·활성 후보·관찰 대상에 연결합니다. 예전 후보 화면은 [보존된 후보 초안](../investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설)에서 다시 열고, 출처와 반증을 오늘 계획에 같이 기록합니다. 관찰하는 시나리오와 그날 쓸 신규 계획의 유효 기간은 따로 유지합니다.
 
 거래일 운용 명령은 저장소 루트에서 `python3 -m research.mnf`로 실행합니다. 별도 연구 파이썬이 필요한 전략 비교와 리허설은 `python -m research.scenarios`에서 실행합니다. 기존 `python -m research.scenarios mnf`도 같은 운용 명령을 호출합니다. 두 운용 진입점은 기본 `.local/scenarios`와 동일한 저장 형식을 사용합니다.
 
-`./operate/codex-ops`는 WSL에서 읽기 전용 Codex 운용 세션을 열고 `./operate/invest`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/invest --store <경로> <명령>`을 사용합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/invest_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
+`./operate/agy-ops`는 WSL에서 읽기 전용 Antigravity CLI 운용 세션을 열고 `./operate/invest`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/invest --store <경로> <명령>`을 사용합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/invest_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
 
 ```bash
 python3 -B -m research.mnf freeze "$plan_file"
@@ -58,9 +58,9 @@ python3 -B -m research.mnf week "$monday" --review "$week_file"
 
 ### 장전 브리핑
 
-Codex는 계획을 고정하고 확인된 자료를 기존 `pre_open` 입력으로 기록합니다. `mnf brief`는 저장된 계획과 기준시각에 이용할 수 있었던 장전 기록을 조회합니다. 장이 열린 뒤 재현할 때는 `--at "$pre_open_cutoff"`에 개장 전 시각과 시간대 오프셋을 넘깁니다.
+로컬 에이전트는 계획을 고정하고 확인된 자료를 기존 `pre_open` 입력으로 기록합니다. `mnf brief`는 저장된 계획과 기준시각에 이용할 수 있었던 장전 기록을 조회합니다. 장이 열린 뒤 재현할 때는 `--at "$pre_open_cutoff"`에 개장 전 시각과 시간대 오프셋을 넘깁니다.
 
-| 출력 | Codex가 보여줄 내용 |
+| 출력 | 에이전트가 보여줄 내용 |
 | --- | --- |
 | `changes` | 밤사이·국내 시장·업종 관측, 중요 예외, 장전 기록 ID, 출처·관측 시각·가용 시각·확정 상태. `missing`, `provisional`, `conflicting`은 확인된 변화와 구분합니다. |
 | `holding_impact` | 보유별 기존 보호 조건과 그 종목 또는 시장에 해당하는 중요 예외. `no_material_exception_recorded`는 저장된 장전 입력에 해당 예외가 없었다는 뜻입니다. |
@@ -68,7 +68,7 @@ Codex는 계획을 고정하고 확인된 자료를 기존 `pre_open` 입력으�
 | `next_checks` | 첫 확인 시각, CIO 확인 여부, 선행 조건 판정. `awaiting_open`은 개장 이후 조건 평가를 기다리는 상태입니다. `manual_required`, `pre_open_missing`, `information_missing`, `new_risk_blocked`는 보류 이유를 드러냅니다. |
 | `decision_requests` · `decisions` | 선택이 필요한 신규·보유 검토 요청과 그에 대한 CIO의 연구 답변을 별도 출력합니다. 요청은 계획 ID와 근거·시한·전체 선택지·제외 사유에 연결됩니다. |
 
-같은 `plan_id`로 장중 판정과 장후 복기를 조회합니다. 다음 거래일 계획에는 `prior_plan_id`와 `prior_post_close_id`가 남습니다. 기록의 고정된 근거와 Codex의 해석은 따로 표시합니다. 브리핑 입력은 저장된 `pre_open` 관측이며, 원천 자료의 자동 수집과 중요도 판정은 후속 범위입니다.
+같은 `plan_id`로 장중 판정과 장후 복기를 조회합니다. 다음 거래일 계획에는 `prior_plan_id`와 `prior_post_close_id`가 남습니다. 기록의 고정된 근거와 에이전트의 해석은 따로 표시합니다. 브리핑 입력은 저장된 `pre_open` 관측이며, 원천 자료의 자동 수집과 중요도 판정은 후속 범위입니다.
 
 ### CIO 검토와 답변
 

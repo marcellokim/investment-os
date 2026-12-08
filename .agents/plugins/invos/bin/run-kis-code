@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd -- "$(dirname -- "$0")/../../../.." && pwd -P)
+vendor="${HOME}/.local/share/investment-os/kis-code-assistant-0.1.1"
+python_bin="${vendor}/.venv/bin/python"
+
+if [[ ! -x "$python_bin" ]]; then
+    printf 'kis-code runtime missing: %s\n' "$python_bin" >&2
+    exit 1
+fi
+
+exec env -i \
+    "HOME=${HOME}" \
+    "LANG=C.UTF-8" \
+    "PATH=/usr/bin:/bin" \
+    "PYTHON_DOTENV_DISABLED=1" \
+    "PYTHONDONTWRITEBYTECODE=1" \
+    "$python_bin" -I -B "$repo_root/ops/kis_code_mcp.py" "$vendor"

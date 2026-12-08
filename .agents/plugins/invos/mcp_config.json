@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "kis-code": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/run-kis-code"]
+    },
+    "kis-strategy": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/run-kis-strategy"]
+    },
+    "kis-market": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/run-kis-market"]
+    },
+    "kis-research": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/run-kis-research"]
+    },
+    "mnf-obs": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/run-mnf-observation"]
+    },
+    "aside": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/run-aside"]
+    }
+  }
+}

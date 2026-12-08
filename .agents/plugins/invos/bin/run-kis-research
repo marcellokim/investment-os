@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd -- "$(dirname -- "$0")/../../../.." && pwd -P)
+python_bin="${HOME}/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python"
+
+if [[ ! -x "$python_bin" ]]; then
+    printf 'kis-research runtime missing: %s\n' "$python_bin" >&2
+    exit 1
+fi
+
+exec env -i \
+    "HOME=${HOME}" \
+    "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+    "LANG=C.UTF-8" \
+    "PATH=/usr/sbin:/usr/bin:/sbin:/bin" \
+    "PYTHON_DOTENV_DISABLED=1" \
+    "PYTHONDONTWRITEBYTECODE=1" \
+    "$python_bin" -I -B "$repo_root/ops/kis_research_mcp.py"

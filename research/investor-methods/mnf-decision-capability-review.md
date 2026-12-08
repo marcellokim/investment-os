@@ -60,7 +60,7 @@ OpenAI 평가 지침은 비교·분류를 개방형 생성보다 검증하기 �
 | ChartBench는 직접 값이 표시되지 않은 그래프에서 축·범례·색을 읽는 능력을 평가했다. | 차트 이미지에만 있는 정확한 가격·시각은 원자료로 검산한다. 같은 데이터를 표와 이미지로 줄 때 오류를 따로 본다. | 캔들이나 호가 차트의 모델 정확도, 패턴의 투자 유효성은 직접 검증해야 한다. [ChartBench](https://arxiv.org/abs/2312.15915) |
 | OpenAI Structured Outputs 문서는 스키마를 검사할 수 있는 범위와 내용 오류·거부·중단 처리 필요성을 명시한다. NIST는 원천과 어긋나는 생성 답변을 위험으로 다룬다. | 출력에 근거 ID·판본·가용 시각·반증·미확인 항목을 요구하고 스키마 검사 후 원문과 정책을 대조한다. | 형식 적합, 근거 정확성, 운영 권한은 별도로 검사한다. [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1) |
 
-제품의 검증 단위에는 모델 판본과 추론 설정, 지시문, 자료 추출기, 당시 가용 입력, 후처리와 오류·유보 처리가 포함된다. 모델이 계산 또는 조회 도구에서 얻은 값은 도구 계약과 입력으로 검증한다. 도구 호출에 대한 Codex 권한과 투자 행동 승인은 독립적으로 확인한다. [OpenAI 평가 지침](https://developers.openai.com/api/docs/guides/evaluation-best-practices) · [Codex 권한 문서](https://learn.chatgpt.com/docs/permissions)
+제품의 검증 단위에는 모델 판본과 추론 설정, 지시문, 자료 추출기, 당시 가용 입력, 후처리와 오류·유보 처리가 포함된다. 모델이 계산 또는 조회 도구에서 얻은 값은 도구 계약과 입력으로 검증한다. 도구 호출에 대한 에이전트 권한과 투자 행동 승인은 독립적으로 확인한다. [Antigravity 권한 문서](https://antigravity.google/docs/permissions) · [OpenAI 평가 지침](https://developers.openai.com/api/docs/guides/evaluation-best-practices) · [Codex 권한 문서](https://learn.chatgpt.com/docs/permissions)
 
 ## 로컬에서 재현한 경계
 

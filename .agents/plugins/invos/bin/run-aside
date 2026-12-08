@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+aside_bin="${HOME}/.local/bin/aside"
+if [[ ! -x "$aside_bin" ]]; then
+    printf 'aside CLI missing: %s\n' "$aside_bin" >&2
+    exit 1
+fi
+
+exec "$aside_bin" mcp

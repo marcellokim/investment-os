@@ -2,7 +2,7 @@
 
 **최종 목표는 VPC에서 스윙매매 전 사이클을 운영하는 Investment OS다.** 시장 조사, 보유 점검, 후보 선정, 시나리오 제안, CIO 승인, 장중 주문·체결·보호, 장후 대사·복기, 다음 거래일 계획까지 이어진다. 시스템은 수집·계산·조건 감시와 승인된 실행·대사·보고를 맡는다. LLM은 출처나 코드 결과로 쉽게 검산할 수 있는 정보를 정리한다. [운용 판단 배분](02_INVESTMENT_PLAYBOOK.md#43-운용-판단-배분-결정)
 
-**Hermes가 주 운용 에이전트다 [결정].** Hermes는 운용 요청을 받아 시장·공시 근거 수집, 장전 준비, 계획 초안, 장중 예외 대응, CIO 검토 후속 처리, 복기·다음 계획, 작업·장애 확인까지 주도한다. Hermes의 승인된 세션이 기본 접점이며 Telegram `/invest`는 연결할 수 있는 채널 하나다. **Codex는 WSL 개발·전략 연구·검증**을 맡는다. 시각 제약이 있는 자료 캡처, 규칙 판정, 정본 기록과 승인된 주문 실행은 독립 서비스가 담당한다. CIO는 별도 인증 경로에서 실행 권한을 승인·회수한다. [Hermes 기능 활용과 인수](#hermes-공식-기능-활용과-인수) · [개발과 운용 분리](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리)
+**Hermes가 주 운용 에이전트다 [결정].** Hermes는 운용 요청을 받아 시장·공시 근거 수집, 장전 준비, 계획 초안, 장중 예외 대응, CIO 검토 후속 처리, 복기·다음 계획, 작업·장애 확인까지 주도한다. Hermes의 승인된 세션이 기본 접점이며 Telegram `/invest`는 연결할 수 있는 채널 하나다. **Antigravity CLI (`agy`)는 WSL 개발·전략 연구·검증**을 맡는다. 시각 제약이 있는 자료 캡처, 규칙 판정, 정본 기록과 승인된 주문 실행은 독립 서비스가 담당한다. CIO는 별도 인증 경로에서 실행 권한을 승인·회수한다. [Hermes 기능 활용과 인수](#hermes-공식-기능-활용과-인수) · [개발과 운용 분리](03_INFRASTRUCTURE_SPEC.md#60-개발과-운용-분리)
 
 **원격 운영 기준 [결정].** AWS Lightsail 서울 Linux 4GB와 호스트 로컬 SQLite에서 무주문 원격 운용을 인수한다. 최종 AWS 서울 사설 VPC는 이후에 구축한다. 증권사 모의 단계는 제외한다. 로컬 가짜 브로커, 실계좌 읽기 검증, 오프라인 KIS 계약과 VPC 복구를 거쳐 소액 실거래를 별도 인수한다. [단계별 마일스톤](#단계별-마일스톤)
 
@@ -16,7 +16,7 @@
 
 ## C4 레벨 1 시스템 컨텍스트
 
-Investment OS와 직접 상호작용하는 사람·외부 시스템을 보여준다. CIO는 Hermes에 일상 운용을 맡기고, 개발·연구에는 Codex를 사용한다.
+Investment OS와 직접 상호작용하는 사람·외부 시스템을 보여준다. CIO는 Hermes에 일상 운용을 맡기고, 개발·연구에는 Antigravity CLI (`agy`)를 사용한다.
 
 ```mermaid
 ---
@@ -24,7 +24,7 @@ title: Investment OS 목표 L1 - 시스템 컨텍스트
 ---
 flowchart TB
     cio["<b>CIO</b><br/>사람<br/>새 위험과 운용 정책을 승인하고 예외를 결정한다"]
-    codex["<b>Codex</b><br/>외부 시스템<br/>개발·전략 연구·검증을 지원한다"]
+    agy["<b>Antigravity CLI (agy)</b><br/>외부 시스템<br/>개발·전략 연구·검증을 지원한다"]
     telegram["<b>Telegram</b><br/>외부 시스템 · 선택 접속 채널"]
     ios["<b>Investment OS</b><br/>시스템<br/>Hermes가 스윙 전 사이클의 운용과 후속 조치를 관리한다"]
     model["<b>승인된 모델 서비스</b><br/>외부 시스템 · Hermes의 검산 가능한 보조 작업"]
@@ -34,15 +34,15 @@ flowchart TB
     cio <-->|"선택 채널로 접속"| telegram
     telegram <-->|"승인된 Hermes 세션의 요청·응답 전달"| ios
     cio -->|"별도 인증 후 실행 승인·회수·중단"| ios
-    cio -->|"설계·개발·연구"| codex
-    codex -->|"개발 환경에서 변경·전략 검증"| ios
+    cio -->|"설계·개발·연구"| agy
+    agy -->|"개발 환경에서 변경·전략 검증"| ios
     ios -->|"허용된 근거와 운용 질의로 모델 호출"| model
     ios -->|"허용된 자료 취득"| sources
     ios -->|"승인 범위 집행·대사"| broker
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     class cio actor
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
-    class codex,telegram,model,sources,broker external
+    class agy,telegram,model,sources,broker external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
     class ios primary
 ```
@@ -59,7 +59,7 @@ title: Investment OS 목표 L2 - 애플리케이션과 저장소
 ---
 flowchart TB
     cio["<b>CIO</b><br/>사람<br/>승인·중단·예외 판단"]
-    codex["<b>Codex CLI</b><br/>외부 시스템 · WSL<br/>개발·연구·검증"]
+    agy["<b>Antigravity CLI (agy)</b><br/>외부 시스템 · WSL<br/>개발·연구·검증"]
     telegram["<b>Telegram</b><br/>외부 시스템 · 선택 접속 채널"]
     model["<b>승인된 모델 서비스</b><br/>외부 시스템 · 모델 판본과 허용 자료 범위 별도 인수"]
     sources["<b>시장·공시·리서치 원천</b><br/>외부 시스템<br/>허용된 관측과 문서"]
@@ -77,7 +77,7 @@ flowchart TB
         lab[("<b>연구 저장소</b><br/>저장소 · WSL 로컬 판본<br/>연구 자료·전략·실험 결과")]
         approvals[("<b>권한 원장</b><br/>저장소 · 보호된 지속 저장 형식 미정<br/>승인 범위, 유효기간, 회수·중단 이력")]
     end
-    cio -->|"개발·연구 요청"| codex
+    cio -->|"개발·연구 요청"| agy
     cio <-->|"운용 요청·결정·후속 확인 / 승인된 Hermes 세션"| hermes
     cio <-->|"선택 채널로 접속"| telegram
     cio -->|"본인 확인 후 승인·회수"| approval
@@ -86,7 +86,7 @@ flowchart TB
     hermes -->|"자료 요청·검토·계획 초안·복기·장애 점검<br/>허용 도구와 Unix 소켓"| ops
     notify -->|"발송 건 수령·결과 기록<br/>제한된 Unix 소켓"| ops
     notify -->|"승인된 요약·예외 전송"| telegram
-    codex -->|"전략 검증 요청<br/>CLI"| research
+    agy -->|"전략 검증 요청<br/>CLI"| research
     ops -->|"거래일 자료 요청"| ingest
     ingest -->|"공식·허용 자료 읽기<br/>공급자 API·문서"| sources
     ingest -->|"관측과 자료 판본 기록"| journal
@@ -103,7 +103,7 @@ flowchart TB
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     class cio actor
     classDef external fill:#f0f1f4,stroke:#747b85,color:#232833
-    class codex,telegram,model,sources,broker external
+    class agy,telegram,model,sources,broker external
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
     class hermes,notify,ops,ingest,research,lean,approval,exec primary
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
@@ -118,28 +118,28 @@ flowchart TB
 | Hermes 운용 에이전트 | CIO 요청·거래일 일정·예외 → 준비, 근거 조사, 계획 초안, 검토·후속 조치, 복기 | 운용 프로필에 승인한 Skills·도구·예약을 조합해 일을 끝까지 추적한다. CIO 응답을 받은 뒤 현재 요청을 다시 확인하고, 처리 결과 또는 다음 조치를 남긴다. [기능 활용과 인수](#hermes-공식-기능-활용과-인수) |
 | 알림 발송기 | 발송 대기·전송 결과 → 승인 채널 알림·발송 기록 | Hermes가 준비한 보고와 독립 런타임의 중요 상태를 전달한다. 발송 결과가 불명확하면 수신 여부를 원장에 남긴다. |
 | 근거 수집기 | 원문·시세·거래일별 자료 → 출처, 관측·가용·조회 시각, 판본, 결측 상태 | 기존 KIS·KRX·DART·ECB 조회를 재사용한다. 리포트는 원문 접근과 이용 권한을 확인한 경우 후보 근거로 쓴다. |
-| Codex 개발·연구와 연구 CLI / LEAN | 고정 자료와 전략 YAML → 후보 점수, 체결 재현, 위험·비용 비교 | WSL에서 코드·규칙을 개발하고 Qlib·Lean으로 검증한다. 승인 판본과 허용된 산출물은 배포 절차를 통해 운용에 반영한다. |
+| Antigravity CLI 개발·연구와 연구 CLI / LEAN | 고정 자료와 전략 YAML → 후보 점수, 체결 재현, 위험·비용 비교 | WSL에서 코드·규칙을 개발하고 Qlib·Lean으로 검증한다. 승인 판본과 허용된 산출물은 배포 절차를 통해 운용에 반영한다. |
 | 운용 런타임 | 근거·포지션·고정 계획 → 조건 판정, 적격 선택지, 주문 의도, 복기 | 거래일 작업을 독립 실행한다. 비교 가능한 선택지 전체와 제외 사유를 반환하고, 현재 요청에 대한 연구 답변만 기록한다. [현행 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) |
 | CIO 승인 경로 | 시나리오 판본·위험 요약·유효기간 → 확인된 승인·회수·중단 | CIO 신원과 사용 권한을 검증하고 승인 이력을 보호한다. |
 | 주문 실행·대사 | 주문 의도·시세·승인·계좌 상태 → 주문 및 대사 결과 | 브로커 주문 키는 격리된 실행 권한에서 관리한다. 제출 직전 승인과 위험을 재검증한다. |
 | 운용 원장 | 거래일·시나리오 판본·근거·주문 의도 ID·브로커 참조 | 계획, 관측, 승인 참조, 실제 체결, 복기를 연결한다. 장후 및 주간 연구가 동일한 판본을 사용한다. |
 | 권한 원장 | 확인된 승인·회수·중단과 효력 범위 | 권한의 정본이다. 승인·회수 쓰기 권한은 CIO 승인 경로에 둔다. |
 
-WSL의 `operate/codex-ops`는 읽기 전용 인수와 재현에 쓴다. 전략 비교는 기존 `python -m research.scenarios`를 사용한다. 실운영 원장은 원격에 두며, Codex는 허용된 결과·복원본과 연구용 판본으로 변경을 검증한다. [원격 인수 절차](05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
+WSL의 `operate/agy-ops`는 읽기 전용 인수와 재현에 쓴다. 전략 비교는 기존 `python -m research.scenarios`를 사용한다. 실운영 원장은 원격에 두며, Antigravity CLI는 허용된 결과·복원본과 연구용 판본으로 변경을 검증한다. [원격 인수 절차](05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
 
 ### 목표 기술 스택
 
 | 영역 | 기술과 배치 | 적용 상태·확인 사항 |
 | --- | --- | --- |
-| 주 운용 에이전트 | **Hermes Agent** / Profiles, Skills, Sessions, Memory, MCP, Cron, Heartbeat, Plugins·Hooks | Hermes가 자료·계획·예외·복기의 작업 흐름을 관리한다. 기본 인수는 자체 세션에서 한다. Telegram `/invest`는 승인할 수 있는 접속·알림 경로다. [기능 활용과 인수](#hermes-공식-기능-활용과-인수) |
-| 개발·연구 인터페이스 | **Codex CLI** / WSL, **KIS AI Extensions**, MCP Python SDK `FastMCP` / stdio | 명세·전략 초안·회귀·배포 후보 판본 검증에 쓴다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions) |
+| 주 운용 에이전트 | **Hermes Agent** / Profiles, Skills, Sessions, Memory, MCP, Cron, Heartbeat, Plugins·Hooks | Hermes가 자료·계획·예외·복기의 작업 흐름을 관리한다. 기본 인수는 자체 세션에서 한다. Telegram `/invest`는 승인할 수 있는 접속·알림 경로다. 모델 제공자의 Google AI Studio(`GOOGLE_API_KEY`) 또는 GCP Vertex AI(`provider: vertex`) 전환은 별도 검증·승인 검토 대상이다. [기능 활용과 인수](#hermes-공식-기능-활용과-인수) |
+| 개발·연구 인터페이스 | **Antigravity CLI (`agy`)** / WSL, 프로젝트 격리 플러그인(`.agents/plugins/invos/`), **KIS AI Extensions**, MCP Python SDK `FastMCP` / stdio | 명세·전략 초안·회귀·배포 후보 판본 검증에 쓴다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions) |
 | 시장·공시 입력 | **KIS Open API REST** 조회 전용 서비스, **KRX Open API**, **OpenDART**, **ECB** | 기존 조회를 활용해 시각·출처·결측이 명시된 판본을 만든다. 자동 갱신과 장전·장중 결측 대응은 인수 대상이다. [원천 목록과 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
 | 연구 데이터 | **FinanceDataReader(FDR) 공개 KRX 캐시**, **pykrx**, **KRX Open API** | FDR은 일봉·지수, pykrx는 종목별 외국인·기관 순매수, KRX 공식 API는 체결용 원가격·기준일별 종목군을 담당한다. 통합 판본과 가용 시점 검증이 남아 있다. [국내 자료 계약](../research/scenarios/README.md#판본과-한국-자료) |
 | 연구 모델·백테스트 | **Microsoft Qlib (`pyqlib`)**, **QuantConnect LEAN**, KIS Backtester `kis_backtest`, **rootless Docker** | Qlib은 `.bin`·피처·모델 점수, LEAN은 체결·비용·위험 비교를 맡는다. 기존 합성 검증의 기준 모델은 Ridge다. [Qlib](https://github.com/microsoft/qlib) · [QuantConnect LEAN](https://github.com/QuantConnect/Lean) · [연구 인수](../research/scenarios/README.md#합성-인수) |
-| 결정론적 스윙 운용 | **Python**, 기존 **스윙 운용 CLI**, **PyYAML**, **systemd** | 정시에 얻어야 하는 관측·위험 판정과 원장 기록을 담당한다. Hermes는 승인된 도구로 실행을 요청하거나 결과를 읽어 후속 조치를 진행한다. [스윙 운용 명령 계약](../research/scenarios/mnf-workflow.md#codex-실행-계약) |
-| 독립 주문 실행기 | **Python**, **KIS Open API REST**, SDK 후보 **`python-kis` (모듈 `pykis`)** | Codex의 연구 도구와 별도 프로세스에서 운용한다. SDK는 현재 공식 계약, 오프라인 응답, 전송 후 대사와 재시도 경계를 통과한 버전만 채택한다. [SDK 검증](10_KIS_CAPABILITY_MATRIX.md) |
+| 결정론적 스윙 운용 | **Python**, 기존 **스윙 운용 CLI**, **PyYAML**, **systemd** | 정시에 얻어야 하는 관측·위험 판정과 원장 기록을 담당한다. Hermes는 승인된 도구로 실행을 요청하거나 결과를 읽어 후속 조치를 진행한다. [스윙 운용 명령 계약](../research/scenarios/mnf-workflow.md#로컬-에이전트-실행-계약) |
+| 독립 주문 실행기 | **Python**, **KIS Open API REST**, SDK 후보 **`python-kis` (모듈 `pykis`)** | 로컬 연구 도구와 별도 프로세스에서 운용한다. SDK는 현재 공식 계약, 오프라인 응답, 전송 후 대사와 재시도 경계를 통과한 버전만 채택한다. [SDK 검증](10_KIS_CAPABILITY_MATRIX.md) |
 | 저장·승인 | **SQLite** 단일 호스트 운용 원장. **Markdown/Git**, **YAML·JSON/CSV**, **Qlib `.bin`** 재사용 | 주문 의도·상태·대사 이벤트를 SQLite에 저장하고 근거 판본을 참조한다. 승인은 보호된 경로를 거치며 정본의 쓰기 권한을 분리한다. 여러 VPC 호스트가 DB에 직접 접근하면 PostgreSQL을 검토한다. [인프라 기술 기준](03_INFRASTRUCTURE_SPEC.md#35-현재-채택-기술) · [SQLite 적용 기준](https://sqlite.org/whentouse.html) |
-| 배포 | **WSL2 → Lightsail 서울 4GB → AWS 서울 사설 VPC**, **systemd**, 연구용 **rootless Docker**, **Git/GitHub** | Lightsail에서 무주문 원격 운용을 확인한다. 사설 EC2의 독립 실행기와 CIO 승인 권한을 Codex·연구에서 분리한다. [배포 뷰](#c4-지원-뷰-배포) |
+| 배포 | **WSL2 → Lightsail 서울 4GB → AWS 서울 사설 VPC**, **systemd**, 연구용 **rootless Docker**, **Git/GitHub** | Lightsail에서 무주문 원격 운용을 확인한다. 사설 EC2의 독립 실행기와 CIO 승인 권한을 로컬 개발·연구에서 분리한다. [배포 뷰](#c4-지원-뷰-배포) |
 
 ## C4 레벨 3 컴포넌트
 
@@ -225,7 +225,7 @@ flowchart TB
     style ops fill:none,stroke:#747b85,stroke-dasharray:5 4
 ```
 
-거래일 진행이 밤사이 자료, 개장 전 기준시각, 장중 관측, 장후 대사 결과를 구분한다. 확정봉·잠정 값·미확인 입력을 함께 계산해야 할 경우 판정별로 허용 범위를 적용한다. 스윙 운용의 신규 진입 시나리오는 한 번에 하나다. 기존 보유 보호와 신규 진입은 별도 조건으로 평가한다. 규칙의 출처와 적용 예외는 [MNF 운영 절차](../research/investor-methods/mnf-office-worker-operating-manual.md) · [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [시나리오 판단 규칙](../research/investor-methods/mnf-scenario-judgment-rules.md) · [Codex 판단 지침](../research/investor-methods/mnf-ai-market-judgment.md)을 따른다.
+거래일 진행이 밤사이 자료, 개장 전 기준시각, 장중 관측, 장후 대사 결과를 구분한다. 확정봉·잠정 값·미확인 입력을 함께 계산해야 할 경우 판정별로 허용 범위를 적용한다. 스윙 운용의 신규 진입 시나리오는 한 번에 하나다. 기존 보유 보호와 신규 진입은 별도 조건으로 평가한다. 규칙의 출처와 적용 예외는 [MNF 운영 절차](../research/investor-methods/mnf-office-worker-operating-manual.md) · [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [시나리오 판단 규칙](../research/investor-methods/mnf-scenario-judgment-rules.md) · [AI 판단 지침](../research/investor-methods/mnf-ai-market-judgment.md)을 따른다.
 
 ### 주문 실행·대사 서비스
 
@@ -306,7 +306,7 @@ title: Investment OS 목표 지원 뷰 - CIO 투자 운영의 시스템 랜드�
 ---
 flowchart TB
     CIO["CIO · 사람"]
-    CODEX["<b>Codex</b><br/>WSL 개발·연구·검증"]
+    AGY["<b>Antigravity CLI (agy)</b><br/>WSL 개발·연구·검증"]
     IOS["<b>Investment OS</b><br/>Hermes 및 스윙 운용 서비스"]
     TELEGRAM["<b>Telegram</b><br/>선택 접속·알림 채널"]
     GITHUB["<b>GitHub</b><br/>비공개 코드·문서 및 CI 패키지"]
@@ -317,11 +317,11 @@ flowchart TB
     CIO <-->|"Hermes에 운용 위임·결정·후속 검토"| IOS
     CIO -->|"선택 채널로 접속"| TELEGRAM
     TELEGRAM <-->|"요청·응답·승인 알림 전달"| IOS
-    CIO -->|"개발·연구·변경 검토"| CODEX
+    CIO -->|"개발·연구·변경 검토"| AGY
     CIO -->|"운용 판본 승인·긴급 중단"| IOS
     CIO -->|"설계와 변경 이력 검토"| GITHUB
     CIO -->|"장애 시 잔고·미체결 확인 및 수동 대응"| MANUAL
-    CODEX -->|"검증한 코드·정책 판본 반영"| GITHUB
+    AGY -->|"검증한 코드·정책 판본 반영"| GITHUB
     GITHUB -->|"CI 패키지 제공 · 승인 후 관리자 적용"| IOS
     IOS -->|"시장 자료·공시 취득"| MARKET
     IOS -->|"권한 확인 후 원문 확인"| RESEARCH
@@ -330,7 +330,7 @@ flowchart TB
     classDef actor fill:#123b64,stroke:#123b64,color:#fff
     classDef system fill:#f0f1f4,stroke:#747b85,color:#232833
     class CIO actor
-    class CODEX,IOS,TELEGRAM,GITHUB,MARKET,RESEARCH,MANUAL,BROKER system
+    class AGY,IOS,TELEGRAM,GITHUB,MARKET,RESEARCH,MANUAL,BROKER system
 ```
 
 범례에서 남색은 사람, 회색은 소프트웨어 시스템 또는 같은 역할을 하는 외부 원천 묶음이다. 화살표는 사용·조회·실행 또는 판본 관리 방향이다. GitHub는 코드와 정책 판본을 관리한다. 운용 승인과 주문 이벤트는 Investment OS의 권한·운용 원장에 남는다. 증권사 앱은 CIO가 직접 사용하는 별도 대응 경로다. 사용한 조치는 실행기의 재대사에서 확인한다. [보안 및 장애 대응](03_INFRASTRUCTURE_SPEC.md#75-보안-및-장애-대응)
@@ -424,12 +424,12 @@ sequenceDiagram
     title Investment OS 목표 동적 뷰 - 개발·검증·배포
     autonumber
     actor CIO
-    participant C as Codex 개발 세션 (WSL)
+    participant A as Antigravity CLI 개발 세션 (WSL)
     participant G as 비공개 GitHub와 CI
     participant R as 원격 호스트의 관리자 배포 절차
-    CIO->>C: 설계·규칙·코드 변경 검토 요청
-    C->>C: 로컬 연구·회귀·경계 시험
-    C->>G: 검증한 코드와 문서를 main에 반영
+    CIO->>A: 설계·규칙·코드 변경 검토 요청
+    A->>A: 로컬 연구·회귀·경계 시험
+    A->>G: 검증한 코드와 문서를 main에 반영
     G->>G: 회귀 후 커밋·해시가 붙은 런타임 패키지 생성
     CIO->>R: 배포할 판본과 이관 범위 승인
     R->>G: 승인 판본과 해시를 대조해 패키지 확보
@@ -442,7 +442,7 @@ GitHub CI는 배포 패키지를 만든다. 원격 호스트의 설치·롤백�
 
 ### 1차 원격 운영 · Lightsail 서울
 
-WSL에서 Codex로 개발·연구하고, 관리자가 GitHub CI의 승인된 릴리스를 Lightsail에 적용한다. CIO는 원격 Hermes 운용 세션에서 시장 조사·계획·예외·복기를 검토한다. Hermes 자체 세션의 운용을 먼저 인수하고, 승인된 채널별 접속과 발송을 확인한다. `systemd` 거래일 작업과 SQLite 복원을 함께 검증한다. [SQLite 백업 API](https://sqlite.org/backup.html) · [Hermes 세션](https://hermesagent.com/docs/user-guide/sessions)
+WSL에서 Antigravity CLI (`agy`)로 개발·연구하고, 관리자가 GitHub CI의 승인된 릴리스를 Lightsail에 적용한다. CIO는 원격 Hermes 운용 세션에서 시장 조사·계획·예외·복기를 검토한다. Hermes 자체 세션의 운용을 먼저 인수하고, 승인된 채널별 접속과 발송을 확인한다. `systemd` 거래일 작업과 SQLite 복원을 함께 검증한다. [SQLite 백업 API](https://sqlite.org/backup.html) · [Hermes 세션](https://hermesagent.com/docs/user-guide/sessions)
 
 ```mermaid
 ---
@@ -454,7 +454,7 @@ flowchart TB
     MODEL["외부 시스템 · 승인된 Hermes 모델 제공자"]
     GH["외부 시스템 · 비공개 GitHub 및 CI 릴리스"]
     subgraph WSL["배포 노드 · 로컬 WSL 개발·연구"]
-        DEV["인스턴스 · Codex CLI / 연구 CLI / Qlib / Lean"]
+        DEV["인스턴스 · Antigravity CLI (agy) / 연구 CLI / Qlib / Lean"]
     end
     DATA["외부 시스템 · 허용된 시세·공시 원천"]
     subgraph LIGHTSAIL["배포 노드 · Lightsail 서울 단일 Linux 인스턴스"]
@@ -498,14 +498,14 @@ title: Investment OS 목표 배포 뷰 - 실운영 VPC
 ---
 flowchart TB
     CIO["CIO · 사용자 단말"]
-    MODEL["외부 시스템 · Codex 모델 서비스"]
+    MODEL["외부 시스템 · Antigravity 모델 서비스"]
     HERMES_MODEL["외부 시스템 · 승인된 Hermes 모델 제공자"]
     BOT["외부 시스템 · Telegram 선택 채널"]
     GH["외부 시스템 · 비공개 GitHub 및 CI 릴리스"]
     DATA["외부 시스템 · 시장·공시·리서치 원천"]
     BROKER["외부 시스템 · 증권사"]
     subgraph WSL["배포 노드 · CIO의 WSL"]
-        CLIENT["인스턴스 · Codex CLI 개발·연구 세션"]
+        CLIENT["인스턴스 · Antigravity CLI (agy) 개발·연구 세션"]
         subgraph DOCKER["배포 노드 · rootless Docker"]
             LEAN["인스턴스 · QuantConnect Lean"]
         end
@@ -591,7 +591,7 @@ flowchart TB
 | --- | --- | --- |
 | 승인 내용 | 신규 진입의 승인 단위는 종목과 진입 거래일. 추가·축소·청산과 예외의 재승인 기준은 논의. | CIO가 실제 무엇을 보고 승인하는지, 승인 후 어디까지 자동 집행되는지 결정. |
 | 만료·미응답·중단 | 새 위험은 보류. 기존 보호는 유효한 권한과 실제 집행 가능성을 따로 검사. | 휴가, 갭, 보호 주문 실패, 계좌 불일치에서 무엇을 유지·취소·차단하고 누구에게 알리는지 결정. |
-| 운용 채널과 CIO 개입 | **결정:** WSL Codex는 개발·연구, 원격 Hermes는 일상 운용 전체를 주도한다. 네이티브 세션을 기준으로 선택 채널과 별도 승인·중단 인터페이스를 인수한다. | 채널과 모델 상태가 달라져도 동일 원장·선택지·권한 경계를 확인한다. 로컬 PC 종료와 Hermes 중단 때 독립 거래일 작업이 이어져야 한다. |
+| 운용 채널과 CIO 개입 | **결정:** WSL Antigravity CLI (`agy`)는 개발·연구, 원격 Hermes는 일상 운용 전체를 주도한다. 네이티브 세션을 기준으로 선택 채널과 별도 승인·중단 인터페이스를 인수한다. (후속 검토: Hermes 모델 제공자를 Google AI Studio API 키 또는 GCP Vertex AI로 전환하는 방안과 비용·자격증명 경계) | 채널과 모델 상태가 달라져도 동일 원장·선택지·권한 경계를 확인한다. 로컬 PC 종료와 Hermes 중단 때 독립 거래일 작업이 이어져야 한다. |
 | 근거와 판단의 범위 | 계산과 상태 판정은 코드, 원문·코드 결과를 대조할 수 있는 보조 작업은 LLM, 공시 의미·업종 변화·보유 가설처럼 사전 규칙을 넘어서는 판단은 CIO가 담당. | 어떤 정의를 코드로 고정할지, 검산 가능한 모델 작업의 기준, CIO 확인이 필요한 경우, 결측·상충·무응답 처리의 검증. |
 | 시장조사 입력 | 우선 기존 공식 자료를 연결. 리포트는 발행 원문과 이용 권한 및 실제 판단 개선으로 검토. | 밤사이 변화, 보유 영향, 후보 판단에 자료가 각각 어떤 빈틈을 채우는지 확인. |
 | 브로커·최종 VPC | 계좌·지원 주문 유형, 체결·취소·대사 계약, 권한 분리, 출구 IP·복원을 검증. | Lightsail 이후 AWS 서울 사설 EC2 한 대와 로컬 SQLite. 배포 전 월예산·알림 수신 경로를 CIO가 승인. |
@@ -610,7 +610,7 @@ flowchart TB
 | 3. WSL에서 SQLite와 가짜 브로커 인수 | 기존 리허설을 SQLite 운용 원장에 연결한다. 시나리오 판본, 주문 의도, 브로커 참조, 이벤트를 재시작 후 조회한다. | 중복 의도, 부분 체결, 취소, 제출 후 타임아웃, 승인 회수, 수기 개입을 재현한다. 복원본에서 대사를 끝내기 전 신규 실행을 막고 중복 제출이 없는지 확인한다. |
 | 4. WSL 실계좌 읽기·KIS 계약 | **별도 계좌 조회 승인** 후 기존 연결의 잔고·보유·주문·체결 내역을 읽는다. | 증권사 앱과 수량·상태를 대조한다. 주문·취소·대사는 공식 명세와 합성 응답으로 검증하고 SDK 전송·재시도 경계를 확인한다. |
 | 5. Lightsail 4GB 원격 운용 | **별도 비용·배포 승인** 후 서울 Linux에서 시세 조회, SQLite 원장, Hermes의 장후·장전 준비부터 복기까지 무주문 운용을 검증한다. | Hermes 네이티브 세션과 승인한 접속 채널, 동일 판본 재현, Cron·Heartbeat 및 장애 복구, 단일 활성 인스턴스, SQLite 복원과 자원·실제 월비용을 확인한다. 채널 발송 범위는 별도 승인한다. [VPS 배포 전 작업표](05_LOCAL_OPS_AND_VPS.md#vps-배포-전-작업표) |
-| 6. 최종 사설 VPC 이전 | **별도 비용·배포·키 이전 승인** 후 AWS 서울에서 승인·실행 권한을 분리한다. | 사설 접근·고정 출구 IP·외부 장애 알림·백업 복원·롤백을 검증한다. Codex 세션 종료 뒤에도 승인된 작업과 보호가 이어지고 실행 인스턴스는 하나여야 한다. |
+| 6. 최종 사설 VPC 이전 | **별도 비용·배포·키 이전 승인** 후 AWS 서울에서 승인·실행 권한을 분리한다. | 사설 접근·고정 출구 IP·외부 장애 알림·백업 복원·롤백을 검증한다. 로컬 개발 세션 종료 뒤에도 승인된 작업과 보호가 이어지고 실행 인스턴스는 하나여야 한다. |
 | 7. 최대 5만 원 실거래 인수 | **별도 실주문 승인** 후 국내 현물 1종목·1주·지정가 한 사이클을 인수한다. | 주문 접수·체결·보호·청산·잔고 대사·복기를 같은 승인 판본으로 연결한다. 실제로 관측한 동작만 실거래 증거로 기록하고 완료 후 실행을 비활성화한다. |
 
 첫 연결은 기존 계획과 근거를 읽어 **확인된 변화 / 기존 보유 영향 / 신규 후보와 금지 조건 / 다음 확인 및 CIO 결정 사항**을 만드는 장전 브리핑이다. 그 출력을 같은 계획으로 장중과 장후까지 이어야 1단계를 인수한다. 검증 증거는 [구현 현황](11_INVESTMENT_OS_C4.md)에 누적한다.

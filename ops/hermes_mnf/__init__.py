@@ -81,7 +81,7 @@ def query(socket_path, identity, operation, **params):
 def limit(text):
     if len(text) <= 3800:
         return text
-    return text[:3550].rsplit("\n", 1)[0] + "\n\n나머지 원장과 자유 메모는 Codex 운용 CLI에서 확인해 주세요."
+    return text[:3550].rsplit("\n", 1)[0] + "\n\n나머지 원장과 자유 메모는 로컬 운용 CLI에서 확인해 주세요."
 
 
 def interact(raw_args, *, command, identity, interaction, source=None):

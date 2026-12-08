@@ -1,22 +1,24 @@
-# Investment OS — Codex에서 이어서 작업하기
+# Investment OS — Antigravity CLI (`agy`)에서 이어서 작업하기
 
-Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사용한다. 목표 일상 운용은 Hermes가 시장 조사부터 복기·장애 후속 조치까지 주도한다. Telegram `/invest`는 선택 채널이다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
+Antigravity CLI (`agy`)는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사용한다. 목표 일상 운용은 Hermes가 시장 조사부터 복기·장애 후속 조치까지 주도한다. Telegram `/invest`는 선택 채널이다. [AGENTS.md](AGENTS.md)와 이 문서를 먼저 읽고, [02 투자 정본](docs/02_INVESTMENT_PLAYBOOK.md)과 [03 인프라 정본](docs/03_INFRASTRUCTURE_SPEC.md)을 따른다.
 
-기본 작업 브랜치는 `main`이다. 시작할 때 `git status --short --branch`로 작업 상태를 확인한다. `CODEX_HANDOFF.md`는 초기 채널 전환 기록이다.
+기본 작업 브랜치는 `main`이다. 시작할 때 `git status --short --branch`로 작업 상태를 확인한다. `CODEX_HANDOFF.md`는 2026-12-03 초기 채널 전환 기록이다.
 
 ## 현재 작업
 
-- **Hermes 운용 인수:** 현재 `/invest`는 명령·버튼 중심의 기준선이다. 다음 인수 대상은 Hermes 자체 세션의 증거 조회·계획 초안·CIO 연구 검토·복기, 이어서 Cron·Heartbeat의 제한된 반복 작업과 복구다. [공식 기능 활용과 인수](docs/12_INVESTMENT_OS_TARGET_C4.md#hermes-공식-기능-활용과-인수)
+- **로컬 개발 주축 전환 완료 · 2026-12-09 KST (Codex → Antigravity CLI):** 로컬 WSL 개발·연구·검증 주축을 `agy`로 이전했다. 프로젝트 전용 MCP 6종(`kis-code` 4개 도구 fail-closed 래퍼 `ops/kis_code_mcp.py`, `kis-strategy`, `kis-market`, `kis-research`, `mnf-obs`, `aside`)과 스킬 2종(`mnf-daily-ops`, `kis-research-toolkit`)을 저장소 내 격리 플러그인(`.agents/plugins/invos/`)으로 구성해 `agy plugin validate --strict` 경고 0건 및 실제 `agy` 세션 인식을 검증했다. 읽기 전용 운용 래퍼 `operate/agy-ops`(+ `operate/agy-ops.settings.json`)에서 합성 계획 조회(`16d83c620fea`, `order_authorized: false`)와 `write_file` 하드 거부를 검증한 뒤 기존 `operate/codex-ops`를 삭제했다. 전역 플러그인 `ponytail`(5.3.3)과 `caveman`(공식 `--only antigravity-cli`, 9 skills·1 rule)을 정식 설치했다. 확인 명령은 `agy plugin list`, `agy plugin validate .agents/plugins/invos --strict`, `systemctl is-active kis-investment-market.socket`, `systemctl --user list-timers 'mnf-forward-pilot-*'`다.
+
+- **Hermes 운용 인수 및 모델 제공자 후속 검토:** 현재 `/invest`는 명령·버튼 중심의 기준선이다. 다음 인수 대상은 Hermes 자체 세션의 증거 조회·계획 초안·CIO 연구 검토·복기, 이어서 Cron·Heartbeat의 제한된 반복 작업과 복구다. CIO는 원격 Hermes의 모델 제공자를 Google AI Studio API 키(`GOOGLE_API_KEY`, `provider: gemini`) 또는 GCP Vertex AI(`provider: vertex`, ADC/Service Account JSON)로 전환하는 방안을 후속 검토 중이다(고정 리비전 `a428f5344f77` 지원 범위·비용 상한·자격증명 경계 검증 후 별도 승인). [공식 기능 활용과 인수](docs/12_INVESTMENT_OS_TARGET_C4.md#hermes-공식-기능-활용과-인수)
 
 - **현재 상태 · 2026-12-07 22:48 KST:** WSL 시범 운용에서 첫날 장전·장중·장후 3/9회를 기록했다. 기존 Hermes Gateway는 중지·자동 시작 해제 상태다. 다음 확인은 12월 8일 장전의 전일 확정 일봉과 다음 계획 연결이다. [WSL 포워드 기록](docs/15_MNF_FORWARD_PILOT.md#2026-12-07-2248-kst-장후-기록-확인)
 
 - **Investment OS 스윙 운용 UX:** WSL `./operate/invest`, Telegram `/start`·`/invest`가 사용자 진입점이다. Telegram에서 보호·예외와 검토를 우선 표시하고 선택지·근거·연구 답변·복기를 연결한다. 장전·장후 요약과 장중 예외 알림은 SQLite에서 중복을 억제한다. 고정 Hermes의 주입 전송과 로컬 회귀 168개를 검증했다. 실제 휴대폰 인수, 자동 발송, 원격 활성화는 별도 범위다. [사용 사례와 인수](docs/05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) · [구현 커밋의 CI](https://github.com/marcellokim/investment-os/actions/runs/47625164325)
 
-- **로컬 개발·원격 Hermes 배치:** `operate/codex-ops`에서 합성 계획·CIO 선택지·복기 계보를 실제 Codex 세션으로 확인했다. 원격 패키지에는 거래일 관찰 유닛, Unix 소켓, Hermes 조회·연구 답변과 SQLite 발송 대기열이 포함된다. 12월 6일 11:24:11 KST에 실제 Telegram 개인 DM의 합성 장전 브리핑 요청·응답 한 건을 대조했고, 테스트 세션을 종료했다. Lightsail 상시 운용, 실제 DM의 연구 답변·자동 발송, 계좌 조회, VPC와 실거래는 각각 인수·승인 대상이다. [원격 인수 절차](docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차) · [현재 C4](docs/11_INVESTMENT_OS_C4.md#구현-현황)
+- **로컬 개발·원격 Hermes 배치:** 이전 `operate/codex-ops` 검증에 이어 `operate/agy-ops`에서 읽기 전용 합성 계획 조회와 쓰기 차단을 실제 `agy` 세션으로 확인했다. 원격 패키지에는 거래일 관찰 유닛, Unix 소켓, Hermes 조회·연구 답변과 SQLite 발송 대기열이 포함된다. 12월 6일 11:24:11 KST에 실제 Telegram 개인 DM의 합성 장전 브리핑 요청·응답 한 건을 대조했고, 테스트 세션을 종료했다. Lightsail 상시 운용, 실제 DM의 연구 답변·자동 발송, 계좌 조회, VPC와 실거래는 각각 인수·승인 대상이다. [원격 인수 절차](docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차) · [현재 C4](docs/11_INVESTMENT_OS_C4.md#구현-현황)
 
 - **GitHub 연결:** WSL 사용자 PATH의 `gh`는 `marcellokim` 계정으로 인증돼 있다. 로컬 `origin`은 [비공개 `marcellokim/investment-os`](https://github.com/marcellokim/investment-os)다. 이 저장소의 `.git/config`에만 `gh` HTTPS 인증을 설정했다. `work/kis-mnf-mcp`의 작업은 `main`에 반영했다. 이후 완료한 변경은 `main`에 반영해 원격과 대조한다. GitHub PR 자동 머지는 개별 PR에서 선택할 수 있다. KIS 공식 XLSX 사본과 Windows 파일 메타데이터는 로컬에 둔다.
 
-- **C4와 구현 기준:** 목표 컨텍스트·거래일 시퀀스·배포 뷰에 Hermes 운용, Codex 개발·연구, 독립 실행 승인을 반영했다. 인수 순서는 WSL 여러 거래일, SQLite·가짜 브로커, 계좌 읽기·오프라인 KIS 계약, Lightsail 서울 4GB, AWS 서울 사설 VPC, 최대 5만 원 실거래다. [목표 C4](docs/12_INVESTMENT_OS_TARGET_C4.md) · [인프라 승인 게이트](docs/03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
+- **C4와 구현 기준:** 목표 컨텍스트·거래일 시퀀스·배포 뷰에 Hermes 운용, Antigravity CLI 개발·연구, 독립 실행 승인을 반영했다. 인수 순서는 WSL 여러 거래일, SQLite·가짜 브로커, 계좌 읽기·오프라인 KIS 계약, Lightsail 서울 4GB, AWS 서울 사설 VPC, 최대 5만 원 실거래다. [목표 C4](docs/12_INVESTMENT_OS_TARGET_C4.md) · [인프라 승인 게이트](docs/03_INFRASTRUCTURE_SPEC.md#8-단계별-납품-및-승인-게이트)
 
 - **VPS 배포 전 작업표:** 시범 운용 마감, 대표 전체 사이클, 데이터·판정·Telegram 인수, KIS 계약, 패키지 설치·권한·복구와 승인 자료를 정리했다. 현재 배포 파일에서 합성 `rehearse` 진입점이 빠진 점과 시세 소켓을 `mnf-runtime`에 부여할 설치 경로를 확인할 항목으로 남겼다. [배포 전 작업표](docs/05_LOCAL_OPS_AND_VPS.md#vps-배포-전-작업표)
 
@@ -26,7 +28,7 @@ Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사�
 
 - **MNF 매매기법:** 12월 4일 공개 시리즈 1–33편을 개별 열람하고 기존 스윙 자료 7편을 교차 확인했다. 누적 고유 글 215편에 본문 근거 205편, 목차 10편이다. [기법 문서](research/investor-methods/mnf-trading-techniques.md)에 셋업·진입 확인·보호·무효화·반증과 규칙화 범위·AI 판단을 적었다. 차트분석·기술학교의 구조 판독과 직장인 스윙의 실제 대응 사례를 다음 검수 대상으로 둔다.
 
-- **시장 기본 규칙과 AI 판단 문서:** [시장 기본 규칙](research/investor-methods/mnf-market-rules.md) 87개에 제도·계산·입력/기록 검사를 정리했다. [Codex 판단 지침](research/investor-methods/mnf-ai-market-judgment.md)은 단순 판단 28개, 조건부 판단 31개, CIO 결정 2개를 다룬다. 먼저 사실과 적용 조건을 확인한 뒤 필요한 해석을 제시한다. 기존 MNF 검수 범위와 공식 거래소·공시 자료를 사용한 문서 작업이다.
+- **시장 기본 규칙과 AI 판단 문서:** [시장 기본 규칙](research/investor-methods/mnf-market-rules.md) 87개에 제도·계산·입력/기록 검사를 정리했다. [AI 판단 지침](research/investor-methods/mnf-ai-market-judgment.md)은 단순 판단 28개, 조건부 판단 31개, CIO 결정 2개를 다룬다. 먼저 사실과 적용 조건을 확인한 뒤 필요한 해석을 제시한다. 기존 MNF 검수 범위와 공식 거래소·공시 자료를 사용한 문서 작업이다.
 
 - **판정의 기술 분류:** [MNF 판정 분류와 AI 기술 검증](research/investor-methods/mnf-decision-capability-review.md)에 코드 4개, AI 4개, CIO 2개로 분류한 근거를 적었다. 시나리오·시장·AI 기존 340개 행, 공통 규칙 12개, 매매기법 33편에 분류를 표시했다. [운용표](research/scenarios/mnf-workflow.md#코드aicio의-판단-지점)에 시간대별 역할을 연결했다. 로컬 회귀 149개 통과·Qlib 선택 검사 1개 건너뜀. 목표 모델의 한국 공시·MNF 자료 가림 평가와 주문 권한 검증은 남아 있다.
 
@@ -34,11 +36,11 @@ Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사�
 
 - **운용 판단 감사·재구성:** [감사 보고서](docs/14_MNF_OPERATING_AUDIT.md). `mnf brief`·`mnf day`가 계획과 근거에 묶인 검토 요청을 제공한다. `mnf options`에서 전체 대안과 강조 목록을 대조하고 CIO가 선택한 응답은 `mnf record … decision`에 연구 기록으로 저장한다. 후속 메모가 미해결 예외를 해제하던 문제, 늦은 입력으로 과거 판정이 바뀌던 문제, 보호가 이하 신규 판정을 수정했다. 실제 거래일에서 선택지 누락·검토 소요 시간을 확인하는 인수가 다음 범위다.
 
-- **제품 구조:** [거래일 운용](research/scenarios/mnf-workflow.md#codex-실행-계약)의 `./operate/invest`는 포워드 저장소를 기본으로 읽는다. Python 모듈 `research.mnf`와 기존 `research.scenarios mnf`는 같은 운용 명령으로 연결된다. 선택지와 장전 조회는 요약을 읽고 주간 복기와 다음 계획은 필요한 장후 기록만 읽는다. 전략 비교·Qlib·가짜 브로커는 [연구 CLI](research/scenarios/README.md)에 있다.
+- **제품 구조:** [거래일 운용](research/scenarios/mnf-workflow.md#로컬-에이전트-실행-계약)의 `./operate/invest`는 포워드 저장소를 기본으로 읽는다. Python 모듈 `research.mnf`와 기존 `research.scenarios mnf`는 같은 운용 명령으로 연결된다. 선택지와 장전 조회는 요약을 읽고 주간 복기와 다음 계획은 필요한 장후 기록만 읽는다. 전략 비교·Qlib·가짜 브로커는 [연구 CLI](research/scenarios/README.md)에 있다.
 
 - **WSL 포워드 자료 경계:** CIO 승인 범위는 12월 7~9일 08:50·10:00·15:45 KST의 KIS 지수 조회와 로컬 기록이다. `systemctl --user list-timers 'mnf-forward-pilot-*'`와 `.local/mnf-forward-pilot/forward`를 대조한다. 이미 마감한 일봉 4거래일은 회고 검증으로 기록했다. [인수 절차와 완료 기준](docs/15_MNF_FORWARD_PILOT.md)
 
-- **스윙 제품 흐름:** [원문 대조·운용표·Codex 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
+- **스윙 제품 흐름:** [원문 대조·운용표·실행 명령](research/scenarios/mnf-workflow.md). 기존 시나리오 해시에 장후 복기와 다음 거래일 계획을 연결하고, 장전 무응답과 장중 시장 허가 하향에도 기존 보유 조건을 별도로 평가한다. 장중 발견은 장후 후보로 이월하고, 주말 교정은 출처와 채택 여부를 다음 계획에 적는다. 실제 포워드로 확인할 범위는 사용자 소요 시간, 예외와 누락, 계획 준수다.
 
 - **시나리오 제품 첫 납품:** [WSL 실행 및 인수 기록](research/scenarios/README.md). 불변 자료 판본에서 추세·평균회귀·Qlib을 동일 Lean 조건으로 실행했다. 재량의 결과 가림 복기와 가짜 브로커 부분체결·타임아웃·재시작을 검증했다. 다음 확인은 이용권한이 확인된 KRX 원가격·FDR·pykrx의 한국 소표본 결합이다. FDR 4종목·2지수는 원본과 Qlib `.bin`을 대조했고, 공식 KRX 키와 pykrx 접근이 없는 세션에서 통합은 보류했다.
 
@@ -46,7 +48,7 @@ Codex는 WSL의 `/home/marce/investment-os`에서 개발·연구·검증에 사�
 - **KRX 인수 완료 · 2026-12-02 표본:** 사용자 로컬 `krx-verify`에서 유가증권·코스닥 일별매매정보가 모두 `ok`였다. 같은 날짜의 고정 FinanceDataReader 파일과 양 시장의 종목 수, 상승·하락·보합·미거래·결측 수, 거래대금이 일치했다. KRX 공식 갱신 일정은 다음 영업일 08:00 KST이며 표본의 실제 최초 게시·정정 시각은 미확인이다. KIS 일별 지수 거래대금과 KRX 종목 합계의 집계 범위 대조는 남았다. [실데이터 인수 기록](research/investor-methods/mnf-input-sources.md#실데이터-인수)
 - **스윙 운용:** 활성 신규 시나리오는 한 번에 하나다. 시장 허가 → 업종·테마 → 후보 압축 → 진입 계획 → 보유 → 청산 또는 미진입 종료 → 복기를 단계별로 연결한다. [시장 허가 리플레이](research/mnf_workflow.py)는 구현됐고 관련 테스트 17개를 통과했다. 최근 KIS 일봉으로 후보 초안을 만들고, 선택 종목의 시나리오 근거를 초안 ID에 연결하는 MCP를 검증했다. 다일 상태 갱신·보유·종료 자동 연결은 후속 범위다.
 - **MNF 독해:** 「시장의 구조」 6-3 「돈의 이동과 상대적 매력도」까지 본문을 확인했다. 다른 카테고리의 입력 관련 글은 [입력 원장](research/investor-methods/mnf-input-sources.md)에 기록했다. 「시장의 구조」 연재는 [독해 원장](research/investor-methods/mnf-aside-reading.md)에서 이어간다.
-- **KIS·MNF 도구:** Codex에 직접 등록된 KIS 문서·시세·연구·전략 MCP와 `mnf-observation`을 사용한다. 기존 일봉·Lean 결과와 후보 초안은 로컬 자료를 참조한다. 최신 MNF 도구의 Codex 경로별 호출 범위 및 실시간 WebSocket은 별도 검증 대상이다. [기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)
+- **KIS·MNF 도구:** 프로젝트 격리 플러그인(`.agents/plugins/invos/`)에 등록된 KIS 문서(`kis-code`, 4종 fail-closed 래퍼)·전략(`kis-strategy`)·시세(`kis-market`)·연구(`kis-research`)·`mnf-obs` 및 `aside` MCP를 사용한다. 기존 일봉·Lean 결과와 후보 초안은 로컬 자료를 참조한다. 실시간 WebSocket과 계좌·주문은 별도 검증/승인 대상이다. [기능 매트릭스](docs/10_KIS_CAPABILITY_MATRIX.md)
 
 - **실데이터 리허설:** KIS에서 다시 조회한 일봉으로 후보를 압축하고 기아 1건을 관찰했다. 시장 허가 근거가 부족해 진입 보류를 유지했고, 다음 두 세션을 별도 복기에 기록했다. 최근 완료 일봉과 시장 폭·거래대금·업종의 장중 스냅샷은 후속 KIS 조회에서 검증했다. 장중 스냅샷과 확정봉은 판단에 섞지 않는다. [사전 기록](research/2025-03-27-mnf-krx/scenario-v1.md) · [복기와 AlgoLab 대조](research/2025-03-27-mnf-krx/review-2026-12-03.md)
 

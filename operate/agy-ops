@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+operate_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+settings_file="$operate_dir/agy-ops.settings.json"
+agy_bin=$(command -v agy)
+
+clean_env=(
+    env -i
+    "HOME=${HOME}"
+    "USER=${USER:-}"
+    "LANG=C.UTF-8"
+    "PATH=/usr/bin:/bin:${HOME}/.local/bin"
+)
+
+cd -- "$operate_dir"
+
+if [[ ${1:-} == exec ]]; then
+    shift
+    if (($# != 1)); then
+        printf 'Usage: %s exec "prompt"\n' "$0" >&2
+        exit 2
+    fi
+    exec "${clean_env[@]}" "$agy_bin" \
+        --print "$1" \
+        --output-format stream-json \
+        --disable-slash-commands \
+        --sandbox \
+        --settings "$settings_file"
+fi
+
+if (($#)); then
+    printf 'Usage: %s [exec "prompt"]\n' "$0" >&2
+    exit 2
+fi
+
+exec "${clean_env[@]}" "$agy_bin" \
+    --mode plan \
+    --sandbox \
+    --settings "$settings_file"

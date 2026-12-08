@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd -- "$(dirname -- "$0")/../../../.." && pwd -P)
+vendor="${HOME}/.local/share/investment-os/kis-research-apps-f098dc7/backtester"
+work_dir="${HOME}/.local/share/investment-os/kis-research-mcp-f098dc7/runtime-home"
+python_bin="${vendor}/.venv/bin/python"
+
+if [[ ! -x "$python_bin" ]]; then
+    printf 'kis-strategy runtime missing: %s\n' "$python_bin" >&2
+    exit 1
+fi
+
+exec env -i \
+    "HOME=${work_dir}" \
+    "LANG=C.UTF-8" \
+    "PATH=/usr/bin:/bin" \
+    "PYTHON_DOTENV_DISABLED=1" \
+    "PYTHONDONTWRITEBYTECODE=1" \
+    "$python_bin" -I -B "$repo_root/ops/kis_strategy_mcp.py" "$vendor" "$work_dir"

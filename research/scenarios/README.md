@@ -1,6 +1,6 @@
 # 시나리오 검증 · WSL 로컬
 
-시장·업종·종목 가설을 YAML 또는 기존 Markdown 시나리오에 기록합니다. Codex에서 데이터 판본과 시나리오 버전을 지정하면 공통 실행 조건으로 비교하고, 실행 ID로 근거를 다시 읽을 수 있습니다. 파일은 [투자 정본](../../docs/02_INVESTMENT_PLAYBOOK.md)과 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md)의 연구 전용 범위를 따릅니다.
+시장·업종·종목 가설을 YAML 또는 기존 Markdown 시나리오에 기록합니다. Antigravity CLI (`agy`)에서 데이터 판본과 시나리오 버전을 지정하면 공통 실행 조건으로 비교하고, 실행 ID로 근거를 다시 읽을 수 있습니다. 파일은 [투자 정본](../../docs/02_INVESTMENT_PLAYBOOK.md)과 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md)의 연구 전용 범위를 따릅니다.
 
 일상 운용은 `python3 -m research.mnf`로 시작합니다. 장전 브리핑부터 CIO 선택지·장후 복기·주간 교정까지 [MNF 운용표](mnf-workflow.md)를 따릅니다. 아래 연구 환경은 시나리오 변환·비교와 리허설에 사용합니다.
 
@@ -21,7 +21,7 @@ export LD_LIBRARY_PATH="$PWD/.local/scenario-libs/usr/lib/x86_64-linux-gnu${LD_L
 "$scenario_python" -B -m research.scenarios show 3295617d88fb3856d30a1e1eb0a7171dc8d5b809834ac99c7c477049a6ccef43
 ```
 
-- 기존 KIS AI Extensions의 `kis-strategy-builder`·`kis-backtester`를 Codex의 가설 작성과 검증 요청에 참고합니다. 프리셋과 지표는 기존 `kis-strategy`의 읽기 전용 도구에서 확인합니다. 공통 비교에는 [추세](examples/trend-v1.yaml), [평균회귀](examples/reversion-v1.yaml), [Qlib](examples/ridge-v1.yaml) 예시와 같은 이 저장소 YAML을 사용합니다. `.kis.yaml` 전략은 사용하려는 조건을 지원하는 피처로 옮긴 뒤 `validate <file>`로 점검합니다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions)
+- 기존 KIS AI Extensions의 `kis-strategy-builder`·`kis-backtester`를 Antigravity CLI의 가설 작성과 검증 요청에 참고합니다. 프리셋과 지표는 기존 `kis-strategy`의 읽기 전용 도구에서 확인합니다. 공통 비교에는 [추세](examples/trend-v1.yaml), [평균회귀](examples/reversion-v1.yaml), [Qlib](examples/ridge-v1.yaml) 예시와 같은 이 저장소 YAML을 사용합니다. `.kis.yaml` 전략은 사용하려는 조건을 지원하는 피처로 옮긴 뒤 `validate <file>`로 점검합니다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions)
 - 조건이나 보유 기간을 바꾸면 같은 ID의 `version`을 올리고 새 YAML로 비교합니다. 수집기와 Lean 코드는 유지됩니다. [배치 파일](examples/batch.yaml)에 기간·비교군·비용·체결·판정 기준을 고정합니다. 결과에는 비용 차감 수익률, 종가 평가 MDD, 완료 거래·개별 체결 수, 체결대금 합계 ÷ 평균 자산 기준 회전율, 결측 거래일 및 체결 예외가 들어갑니다. 미청산 포지션은 마지막 관측 종가로 평가합니다.
 - Qlib 선형 Ridge 모델은 학습 표본으로만 피처를 표준화합니다. 라벨은 신호일 종가부터 이후 지정 거래일의 종가까지의 수익률입니다. 학습과 검증 구간의 끝에서 경계를 넘는 라벨을 제거합니다. 같은 날짜·종목·라벨에서 모델과 규칙의 일별 Spearman Rank IC를 구합니다. Rank IC와 순수익률이 모두 개선되고 MDD가 유지되거나 줄어야 후속 검증을 통과합니다.
 - 일봉 실행은 다음 거래일 시가를 사용합니다. 기존 포지션이 보호 범위를 넘어 시가 갭을 만들면 시가로, 이후 봉 안에서 보호선에 닿으면 지정 수준으로 체결합니다. 같은 봉에 손절·익절이 모두 닿으면 손절을 적용합니다. Lean은 로컬 입력을 정규장 내 세 단계로 재생합니다. 단계의 시각은 인수용 이벤트 시각이며 실제 분봉 체결 시각은 별도 검증 대상입니다. 15:15 진입, 기업행위에 따른 보유 수량 조정, 배당 포함 총수익률은 후속 범위입니다.

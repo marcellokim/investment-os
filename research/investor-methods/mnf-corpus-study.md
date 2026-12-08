@@ -4,7 +4,7 @@
 
 글별 근거와 추출 결과는 [게시글별 검수 원장](mnf-article-review.md)에서 관리한다. 운용 단계는 [직장인 스윙 상세 절차](mnf-office-worker-operating-manual.md), 적용 조건·금지·예외는 [시나리오 판단 규칙](mnf-scenario-judgment-rules.md)에 기록한다.
 
-시장 자체의 제도, 가격·수급의 정의와 계산, 입력·기록의 확인 조건은 [시장 기본 규칙](mnf-market-rules.md)에 있다. 남는 해석은 [Codex 판단 지침](mnf-ai-market-judgment.md)에서 단순 대조, 복수 근거가 필요한 판단, CIO 결정으로 구분한다. 공개 MNF 글의 본문 검수 범위는 별도 원장에 유지한다.
+시장 자체의 제도, 가격·수급의 정의와 계산, 입력·기록의 확인 조건은 [시장 기본 규칙](mnf-market-rules.md)에 있다. 남는 해석은 [AI 판단 지침](mnf-ai-market-judgment.md)에서 단순 대조, 복수 근거가 필요한 판단, CIO 결정으로 구분한다. 공개 MNF 글의 본문 검수 범위는 별도 원장에 유지한다.
 
 ## 실제 확인 범위
 
