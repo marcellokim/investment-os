@@ -18,6 +18,10 @@ Run from repository root (default store: `.local/mnf-forward-pilot/forward`; pas
 - Trading-day status / intraday / post-close: `./operate/invest day <YYYY-MM-DD> [--at <ISO-KST>] [--reveal]`
 - CIO option comparison: `./operate/invest options <YYYY-MM-DD> <request_id> [--focus <opt_id...>] [--at <ISO-KST>]`
 - Weekly review: `./operate/invest week <YYYY-MM-DD>`
+- Read-only KIS market & sector survey (MNF-F01): `./operate/invest survey --through <YYYY-MM-DD> [--no-intraday] [--sectors <code...>]`
+- Read-only KIS candidate screen (MNF-F02): `./operate/invest screen --through <YYYY-MM-DD> [--min-turnover <KRW>] [--intraday] <symbol...>`
+- Deterministic MNF risk-to-quantity sizing (MNF-F05): `./operate/invest size <risk_spec_json>`
+- Unapproved freeze-compatible Stage-1 plan draft (read-only, no ledger write): `./operate/invest draft <plan_draft_spec_json>`
 - Explicit CIO research reply (only after CIO explicitly chooses option + reason): `./operate/invest record <YYYY-MM-DD> decision <json_file>`
 
 ## Mandatory Guardrails

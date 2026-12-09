@@ -39,9 +39,13 @@ Antigravity CLI (`agy`)에서 거래일별 운용 계획을 고정하고, 다음
 
 거래일 운용 명령은 저장소 루트에서 `python3 -m research.mnf`로 실행합니다. 별도 연구 파이썬이 필요한 전략 비교와 리허설은 `python -m research.scenarios`에서 실행합니다. 기존 `python -m research.scenarios mnf`도 같은 운용 명령을 호출합니다. 두 운용 진입점은 기본 `.local/scenarios`와 동일한 저장 형식을 사용합니다.
 
-`./operate/agy-ops`는 WSL에서 읽기 전용 Antigravity CLI 운용 세션을 열고 `./operate/invest`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/invest --store <경로> <명령>`을 사용합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/invest_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
+`./operate/agy-ops`는 WSL에서 읽기 전용 Antigravity CLI 운용 세션을 열고(`brief`, `day`, `options`, `week`, `survey`, `screen`, `size`, `draft`만 허용하며 `write_file`, `record`, `freeze`, `week --review`는 차단), `./operate/invest`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/invest --store <경로> <명령>`을 사용합니다. 단계 1 읽기 전용 준비 파이프라인(`survey` → `screen` → `size` → `draft`)과 `mnf-obs` MCP(`survey_krx_market`, `screen_krx_symbols`, `size_mnf_plan`, `draft_mnf_plan`)는 원장 쓰기나 주문 승인 없이(`order_authorized: false`) 시장·업종 조사, 후보 압축, 3중 위험 한도 수량 계산, 미승인 계획 초안(`draft_unapproved` / `zero_capacity`)을 생성합니다. `ops/mnf_observer.py`는 고정 계획에 보유·활성 진입 후보가 있으면 지수 외에 종목 시세도 수집해 `open_gap`·`entry_check`·`intraday`에서 보유 보호와 사전 승인 진입 조건을 평가하고 익일 장전에 전일 확정 지수 일봉을 `outcome`으로 연결합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/invest_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
 
 ```bash
+python3 -B -m research.mnf survey --through "$prev_day"
+python3 -B -m research.mnf screen --through "$prev_day" --min-turnover 10000000000 005930 005380
+python3 -B -m research.mnf size "$risk_spec_file"
+python3 -B -m research.mnf draft "$draft_spec_file"
 python3 -B -m research.mnf freeze "$plan_file"
 python3 -B -m research.mnf record "$day" pre_open "$pre_open_file"
 python3 -B -m research.mnf brief "$day"

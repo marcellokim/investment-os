@@ -105,20 +105,25 @@ def main(argv=None):
     if args.command == "mnf":
         return mnf.run(args)
 
-    import yaml
-    from ops import mnf_inputs
-    from . import fixtures, rehearsal, runs
-    from .rules import scenario, yaml_file
-
     args.store = args.store.resolve()
     root = args.store
+    handled_errors: tuple[type[BaseException], ...] = (KeyError, OSError, TypeError, ValueError, sqlite3.Error)
+    if args.command in {"validate", "compare"}:
+        import yaml
+        handled_errors = (*handled_errors, yaml.YAMLError)
+    if args.command == "collect":
+        from ops import mnf_inputs
+        handled_errors = (*handled_errors, mnf_inputs.InputError)
+
     try:
         match args.command:
             case "status":
                 result = status(root)
             case "fixture":
+                from . import fixtures
                 result = {"dataset": publish(root, fixtures.snapshots(), coverage=fixtures.EXAMPLE_COVERAGE)}
             case "validate":
+                from .rules import scenario, yaml_file
                 plan = scenario(yaml_file(args.path)[0])
                 result = {"status": "ok", "scenario_id": plan["id"], "version": plan["version"]}
             case "derive":
@@ -139,8 +144,10 @@ def main(argv=None):
             case "collect":
                 result = _collection(args)
             case "compare":
+                from . import runs
                 result = runs.compare(root, args.dataset, args.batch, args.strategies)
             case "show":
+                from . import runs
                 result = runs.lookup(root, args.id)
             case "freeze":
                 result = journal.freeze(root, args.id, args.version, args.path, args.expires)
@@ -151,6 +158,7 @@ def main(argv=None):
             case "journal-fixture":
                 result = _demo(root)
             case "rehearse":
+                from . import fixtures, rehearsal
                 if args.stop_after is not None and args.stop_after < 1:
                     raise ValueError("stop-after must be positive")
                 book = mnf_operations.day_view(root, args.day) if args.day else None
@@ -158,7 +166,7 @@ def main(argv=None):
                 result = rehearsal.run(root, fixture, stop_after=args.stop_after, book=book)
                 if args.backup_store:
                     result["restored_copy"] = str(rehearsal.backup(root, result["rehearsal_id"], args.backup_store))
-    except (KeyError, OSError, TypeError, ValueError, sqlite3.Error, yaml.YAMLError, mnf_inputs.InputError) as exc:
+    except handled_errors as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))

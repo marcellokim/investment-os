@@ -86,6 +86,8 @@ def stage_view(result):
         details["intraday_count"] = len(result["intraday"])
         details["intraday"] = [{"record_id": step["record"]["record_id"],
                                  "evidence": safe_evidence(step["record"]["value"]["evidence"]),
+                                 "entry": {key: val for key, val in step["entry"].items()
+                                           if key in {"status", "symbol", "phase"}},
                                  "protection": [{key: item[key] for key in ("symbol", "status", "planned_response", "basis")
                                                  if key in item} for item in step["held_protection"]]}
                                for step in result["intraday"][-3:]]
@@ -100,7 +102,7 @@ def stage_view(result):
                                                 for symbol, row in value["held_decisions"].items()} if value else {}}
         details["holdings"] = [{key: item[key] for key in ("symbol", "status", "planned_response", "basis") if key in item}
                                for item in result["close_protection"]] if close else (
-            details["intraday"][-1]["protection"] if details["intraday"] else [
+            [dict(item) for item in details["intraday"][-1]["protection"]] if details["intraday"] else [
                 {"symbol": row["symbol"], "status": "information_missing"} for row in plan["holdings"]])
         details["deferred_candidates"] = [row["symbol"] for row in result["deferred_candidates"]]
         if details["intraday"] and not close:
@@ -150,7 +152,7 @@ def stage_snapshot(store, day, at):
 
 def observation_status(store, day, at):
     receipts = {}
-    for phase in ("pre_open", "intraday", "post_close"):
+    for phase in ("pre_open", "open_gap", "entry_check", "intraday", "post_close"):
         try:
             row = read(store / "observations" / day / phase / "receipt.json")
         except FileNotFoundError:

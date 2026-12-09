@@ -12,22 +12,24 @@
 
 **WSL에서 첫날의 장전·장중·장후 지수 관찰을 기록했다.** 2026-12-07 22:48 KST 기준 예약 3/9회다. 장후 관측은 잠정이며 다음 날 확정 일봉과 계획 연결을 대조할 예정이다. 실제 보유와 CIO 대응은 별도 인수 범위다. 이미 마감한 일봉 4거래일은 회고 검증으로 기록했다. [포워드 인수 기록](15_MNF_FORWARD_PILOT.md#2026-12-07-2248-kst-장후-기록-확인)
 
+**2026-12-09 KST 기준 단계 1 준비 파이프라인과 계획 기반 종목 추적 관찰기를 구현·검증했다.** `./operate/invest survey|screen|size|draft`와 `mnf-obs` MCP(`survey_krx_market`, `screen_krx_symbols`, `size_mnf_plan`, `draft_mnf_plan`)가 읽기 전용 KIS 소켓과 3중 위험 한도 규칙으로 시장·업종 조사, 후보 압축, 수량 계산, 미승인 계획 초안(`order_authorized: false`)을 제공한다. `ops/mnf_observer.py`는 고정 계획의 보유·활성 진입 종목 시세를 함께 조회해 `open_gap`·`entry_check`·`intraday`에서 보유 보호와 사전 승인 진입 조건을 평가하고 익일 장전 확정 지수 일봉을 전일 `outcome`으로 연결한다. [3일차 중간 확인](15_MNF_FORWARD_PILOT.md#2026-12-09-1020-kst-3일차-중간-확인)
+
 장전 브리핑, 장중 신규 판정·보유 보호, 장후 복기, 다음 계획은 합성 사례에서 같은 계획 계보로 대조했다. 가짜 브로커의 제출·대사와 SQLite 복원도 확인했다. 계좌 읽기, Lightsail, 사설 VPC와 소액 실거래는 단계별 인수 대기다.
 
 | 항목 | 현재 확인 범위 |
 | --- | --- |
 | 시장·공시 자료 | **실조회**. KIS 일봉·시장·업종·거래일, KRX 과거 시장 폭, DART 원문·정정과 ECB 환율의 개별 표본. 2026-12-07 KST에 승인된 자동 지수 관찰 3회가 기록됐다. [입력 인수](../research/investor-methods/mnf-input-sources.md#실데이터-인수) |
-| 시장·업종·후보 | **부분 실자료 검증**. 저장 일봉에서 후보 압축과 시나리오 초안 근거를 만들었다. 시장 허가 등 전제는 별도 입력 또는 판단이다. [기능 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
+| 시장·업종·후보 | **실조회·단계 1 준비 파이프라인 구현**. 저장 일봉 초안(`mnf-daily-screen-research-v1`) 호환을 유지한 채, 읽기 전용 KIS 소켓으로 시장·VKOSPI·업종 상대강도(`survey` / `survey_krx_market`), 20봉 거래대금·변동폭·고점 괴리·강제 제외 후보 압축(`screen` / `screen_krx_symbols`, v2), 3중 위험 한도 수량(`size` / `size_mnf_plan`), 미승인 계획 초안(`draft` / `draft_mnf_plan`)을 구현하고 2026-12-09 KRX 장중 실조회로 검증했다. 시장 허가·공시 판단은 CIO 검토 항목으로 남긴다. [기능 인수](10_KIS_CAPABILITY_MATRIX.md#로컬-운영-인수) |
 | 계획·버전·권한 | **구현·합성 검증**. 가설·보호·위험 조건·만료를 고정하고 기존 시나리오 ID·버전과 거래일을 연결한다. [운용 CLI](../research/scenarios/mnf-workflow.md#로컬-에이전트-실행-계약) |
 | 장중·장후·주간 | **구현·합성 검증**. 무응답·허가 하향·가격 종류·만료, 기존 보유의 보호, 결과 가림 복기, 다음 거래일과 주간 교정 이월. 기존 실자료 사례에는 관찰과 미진입 복기 기록이 있다. [운용 회귀](../tests/test_mnf_operations.py) · [기존 미진입 사례](../research/2025-03-27-mnf-krx/review-2026-12-03.md) |
 | MNF를 읽는 AI 에이전트 | **문서화·부분 규칙 구현**. 시장 기본 87개, 시나리오 규칙 192개, 판단 지침 61개가 문서에 있다. 조건 평가 코드와 문서의 판단 항목은 적용 범위가 다르다. [시장 기본 규칙](../research/investor-methods/mnf-market-rules.md) · [판단 지침](../research/investor-methods/mnf-ai-market-judgment.md) |
 | 연구·검증 | **합성 인수와 국내 자료 일부 대조**. Lean 비교, Qlib 파생, 가짜 브로커 재시작·대사, 국내 4종목·2지수의 자료 변환 검증. [연구 인수](../research/scenarios/README.md#2026-12-03-kst-인수-기록) |
 | 장전 브리핑 제품 경로 | **구현·합성 검증**. `./operate/invest brief`가 저장 장전 관측과 계획·사전 보호를 기준시각에 맞춰 묶는다. 정상 무신호, 중요 정정, 결측·잠정 입력, CIO 미응답을 재현했다. 장전·장중·복기·다음 계획의 ID를 CLI에서 대조했다. [장전 계약](../research/scenarios/mnf-workflow.md#장전-브리핑) · [CLI 인수](../tests/test_mnf_operations.py#L111) |
 | CIO 선택지 | **구현·합성 검증**. `./operate/invest options`가 계획·근거·시한과 전체 대안·제외 사유를 반환한다. 강조할 대안은 적격 ID만 받는다. `./operate/invest record … decision`은 요청 범위 안에서 사람의 선택을 연구 판단으로 기록한다. [CIO 검토 계약](../research/scenarios/mnf-workflow.md#cio-검토와-답변) · [운용 감사](14_MNF_OPERATING_AUDIT.md) |
-| 운용 진입점 | `./operate/invest`는 표준 라이브러리와 로컬 기록으로 브리핑·선택지·복기를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [연구 CLI](../research/scenarios/__main__.py) |
+| 운용 진입점 | `./operate/invest`는 표준 라이브러리와 로컬 기록으로 단계 1 준비·초안(`survey`, `screen`, `size`, `draft`)과 거래일 브리핑·판정·선택지·복기(`freeze`, `brief`, `day`, `options`, `record`, `week`)를 처리한다. 전략 검증, Qlib, 가짜 브로커는 `research.scenarios`에서 실행한다. 장전은 이후 관측을 읽지 않고 선택지 조회는 장중 이력 판정을 다시 만들지 않는다. [운용 CLI](../research/mnf.py) · [준비·초안](../research/mnf_prep.py) · [연구 CLI](../research/scenarios/__main__.py) |
 | 주문·대사 리허설 | **SQLite 합성 검증**. 타임아웃, 제출 직후 종료, 부분체결 중 잔량 취소, 승인 회수, 수기 주문, 복원 후 중복 제출 차단을 재현했다. `brief`, `day`, `options`는 요청한 리허설을 동일 합성 계획 ID와 조회 시각에서만 표시한다. [원장·복원 절차](../research/scenarios/README.md#재량-복기와-가짜-브로커) |
 | 계좌·배포 | **인수 대기**. 기존 KIS 시세 경로를 사용한다. 계좌 조회 및 원격 배포는 별도 승인 단계다. `python-kis` 2.1.6은 오프라인 요청 계약 불일치로 실행기 버전을 고정할 수 없다. [SDK 요청 대조](10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) |
-| 운용 전용 시작점 | **로컬 Antigravity CLI 인수**. `operate/agy-ops`의 읽기 전용 세션에서 합성 계획 조회와 쓰기 차단을 검증했다(이전 Codex 세션 `operate/codex-ops`는 2026-12-09 전환 후 제거). |
+| 운용 전용 시작점 | **로컬 Antigravity CLI 인수**. `operate/agy-ops`의 읽기 전용 세션(`operate/agy-ops.settings.json`)은 `brief|day|options|week|survey|screen|size|draft`만 허용하고 `write_file`, `record`, `freeze`, `week --review`를 차단한다(이전 Codex 세션 `operate/codex-ops`는 2026-12-09 전환 후 제거). |
 | Telegram과 원격 패키지 | **`/invest` 구현·격리 검증**. 오늘 화면, CIO 선택지·근거·연구 답변, 거래일·주간 복기와 다음 계획을 구현했다. `systemd` 거래일 작업, 제한된 Unix 소켓, SQLite 발송 대기열을 CI 배포 패키지로 만든다. 12월 7일 WSL에서 기존 Hermes Gateway는 `inactive`·`disabled`, 새 운용 유닛은 미설치 상태였다. 실제 기기의 새 화면과 자동 발송은 인수 대기다. [운용 화면과 인수](05_LOCAL_OPS_AND_VPS.md#telegram-운용-화면과-인수) |
 
 2026-12-06 KST에 Hermes 격리 프로필에서 공식 플러그인 검사와 등록된 명령 디스패치를 확인했다. 합성 개인 DM으로 장전 조회·선택지·연구 답변·중복 입력·미승인 발신자를 대조했다. 실제 `systemd-socket-activate`로 운용 소켓을 기동했고 Codex 읽기 전용 샌드박스에서 파일 쓰기가 거부됐다. 전체 로컬 회귀 162개가 통과했다.
@@ -90,9 +92,9 @@ flowchart TB
         market_mcp["<b>시장 조회 MCP</b><br/>FastMCP / stdio<br/>kis-market"]
         market["<b>KIS 시장 조회 서비스</b><br/>Python 3.12 / systemd<br/>KIS Open API REST 호출"]
         inputs["<b>공식 원천 입력 CLI</b><br/>Python / HTTP<br/>KRX Open API · OpenDART · ECB"]
-        screen["<b>후보 검토 MCP</b><br/>FastMCP / stdio<br/>mnf-obs"]
-        operation["<b>스윙 운용 CLI</b><br/>Python 표준 라이브러리<br/>계획·판정·CIO 선택·복기"]
-        pilot["<b>3거래일 관찰 스크립트</b><br/>Python / 사용자 systemd<br/>승인된 시각에 지수 조회·기록"]
+        screen["<b>준비·검토 MCP</b><br/>FastMCP / stdio<br/>mnf-obs"]
+        operation["<b>스윙 운용 CLI</b><br/>Python 표준 라이브러리<br/>조사·압축·수량·초안·계획·판정·복기"]
+        pilot["<b>거래일 관찰기</b><br/>Python / systemd<br/>지수·계획 종목 시세 조회 및 기록"]
         scenarios["<b>시나리오 연구 CLI</b><br/>Python · PyYAML<br/>Qlib / pyqlib · FDR · pykrx"]
         research_mcp["<b>KIS 연구 MCP</b><br/>FastMCP / stdio<br/>kis-research"]
         lean["<b>QuantConnect LEAN</b><br/>KIS Backtester · rootless Docker<br/>오프라인 백테스트"]
@@ -102,12 +104,14 @@ flowchart TB
     end
     agy -->|"시장 조회<br/>MCP"| market_mcp
     agy -->|"공식 원천 개별 확인<br/>CLI"| inputs
-    agy -->|"후보 압축·초안 근거<br/>MCP"| screen
-    agy -->|"계획·판정·CIO 선택·복기<br/>CLI"| operation
+    agy -->|"시장조사·후보압축·수량·초안<br/>MCP"| screen
+    agy -->|"준비·계획·판정·CIO 선택·복기<br/>CLI"| operation
     agy -->|"자료 판본·검증·리허설<br/>CLI"| scenarios
     agy -->|"저장 자료 검증<br/>MCP"| research_mcp
     market_mcp -->|"조회 요청<br/>Unix socket"| market
-    pilot -->|"코스피·코스닥 조회<br/>Unix socket"| market
+    screen -->|"시장·시세 조회<br/>Unix socket"| market
+    operation -->|"시장·종목 조회<br/>Unix socket"| market
+    pilot -->|"지수·계획 종목 시세<br/>Unix socket"| market
     market -->|"시세·지수·거래일 조회<br/>REST"| kis
     inputs -->|"자료 취득·표본 확인<br/>HTTP"| sources
     scenarios -->|"연구 판본 수집<br/>KRX · FDR 캐시 · pykrx"| sources
@@ -158,14 +162,18 @@ flowchart TB
     records[("<b>시나리오 저장소</b><br/>저장소 · 로컬 파일<br/>자료 판본·계획·관측·결과")]
     research["<b>시나리오 연구 CLI</b><br/>애플리케이션 · research.scenarios<br/>Markdown 고정·전략 비교·리허설"]
     subgraph operation["애플리케이션 경계 · 스윙 운용 CLI"]
-        cli["<b>운용 명령 진입점</b><br/>컴포넌트 · research.mnf<br/>brief · day · options · record · week"]
+        cli["<b>운용 명령 진입점</b><br/>컴포넌트 · research.mnf<br/>survey · screen · size · draft · freeze · brief · day · options · record · week"]
+        prep["<b>준비·초안</b><br/>컴포넌트 · mnf_prep.py · mnf_screen.py<br/>시장·업종 조사, 후보 압축, 계획 초안"]
         mnf["<b>거래일 운용</b><br/>컴포넌트 · mnf_operations.py<br/>판본·근거·판정과 복기 조회"]
         choices["<b>CIO 검토</b><br/>컴포넌트 · mnf_decisions.py<br/>대안·제외 사유·답변 검증"]
         risk["<b>공유 위험 계산</b><br/>컴포넌트 · mnf_rules.py<br/>계획 가격·수량·노출 한도 검증"]
     end
     agy -->|"운용 명령"| cli
     agy -->|"연구 명령"| research
+    cli -->|"읽기 전용 조사·압축·초안"| prep
+    cli -->|"위험 기반 수량 계산"| risk
     cli -->|"조회 또는 기록 호출"| mnf
+    prep -->|"수량·위험 검증"| risk
     mnf -->|"계획과 근거를 비교 입력으로 전달"| choices
     mnf -->|"최대 위험 계산"| risk
     mnf -->|"거래일 기록 및 참조할 판본 조회"| records
@@ -175,11 +183,11 @@ flowchart TB
     classDef store fill:#e8f3ef,stroke:#4b7569,color:#163c30
     class records store
     classDef primary fill:#e6f0fb,stroke:#3d6590,color:#173652
-    class cli,mnf,choices,risk,research primary
+    class cli,prep,mnf,choices,risk,research primary
     style operation fill:none,stroke:#747b85,stroke-dasharray:5 4
 ```
 
-범례에서 컴포넌트는 운용 CLI의 코드 책임이다. 화살표는 호출 및 기록 방향이다. [운용 진입점](../research/mnf.py) · [거래일 운용](../research/mnf_operations.py) · [CIO 검토](../research/mnf_decisions.py) · [공유 규칙](../research/mnf_rules.py) · [연구 진입점](../research/scenarios/__main__.py)
+범례에서 컴포넌트는 운용 CLI의 코드 책임이다. 화살표는 호출 및 기록 방향이다. [운용 진입점](../research/mnf.py) · [준비·초안](../research/mnf_prep.py) · [후보 압축](../research/mnf_screen.py) · [거래일 운용](../research/mnf_operations.py) · [CIO 검토](../research/mnf_decisions.py) · [공유 규칙](../research/mnf_rules.py) · [연구 진입점](../research/scenarios/__main__.py)
 
 ## C4 레벨 4 코드
 
@@ -296,7 +304,7 @@ flowchart TB
         SESSION["인스턴스 · Antigravity CLI (agy)"]
         TOOLS["인스턴스 · FastMCP stdio와 원천 입력 CLI"]
         OPERATION["인스턴스 · Python 스윙 운용 CLI"]
-        PILOT["인스턴스 · 3거래일 지수 관찰 / 사용자 systemd"]
+        PILOT["인스턴스 · 거래일 관찰기 / 사용자 systemd"]
         SCENARIOS["인스턴스 · Python 시나리오 연구 CLI / Qlib"]
         MARKET["인스턴스 · KIS Open API REST / systemd"]
         DATA[("저장소 인스턴스 · 시장·후보·표본 연구")]
@@ -309,11 +317,12 @@ flowchart TB
     end
     CIO -->|개발·연구·로컬 인수| SESSION
     SESSION -->|MCP와 입력 CLI 호출| TOOLS
-    SESSION -->|계획·판정·복기 명령| OPERATION
+    SESSION -->|준비·계획·판정·복기 명령| OPERATION
     SESSION -->|자료 판본·검증·리허설| SCENARIOS
     SESSION -->|정책·기록 읽기| REPO
     TOOLS -->|시장 조회 소켓| MARKET
-    PILOT -->|시장 조회 소켓| MARKET
+    OPERATION -->|시장·종목 조회 소켓| MARKET
+    PILOT -->|지수·계획 종목 시세 소켓| MARKET
     MARKET -->|KIS 시장정보 요청| SOURCES
     TOOLS -->|공식 자료 개별 확인| SOURCES
     SCENARIOS -->|허용된 연구 자료 수집| SOURCES

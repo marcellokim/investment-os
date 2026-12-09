@@ -3,11 +3,13 @@
   "enableTerminalSandbox": true,
   "permissions": {
     "allow": [
-      "command(regex:^\\./(invest|mnf)(\\s+--store\\s+[^\\s;&|`$()<>]+)?\\s+(brief|day|options|week)(\\s+[^;&|`$()<>]+)?$)"
+      "command(regex:^\\./(invest|mnf)(\\s+--store\\s+[^\\s;&|`$()<>\\\\\\r\\n]+)?\\s+(brief|day|options|week|survey|screen|size|draft)(\\s+[^;&|`$()<>\\\\\\r\\n]+)?$)"
     ],
     "deny": [
       "write_file(*)",
       "command(regex:^.*\\b(record|freeze)\\b.*$)",
+      "command(regex:^.*--review\\b.*$)",
+      "command(regex:^.*\\sweek\\s+(?:.*\\s)?['\"]?-.*$)",
       "command(regex:^.*(;|&&|\\|\\||\\||`|\\$\\(|>|>>).*$)"
     ]
   }

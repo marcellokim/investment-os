@@ -49,7 +49,7 @@ ERRORS = {
     "expected an ISO trading date": "거래일을 YYYY-MM-DD 형식으로 입력해 주세요.",
     "자료가 없거나 요청을 처리할 수 없습니다.": "운용 원장을 읽지 못했어요. /invest 에서 다시 확인해 주세요.",
 }
-PHASES = {"pre_open": "장전", "intraday": "장중", "post_close": "장후"}
+PHASES = {"pre_open": "장전", "open_gap": "시초 점검", "entry_check": "진입 점검", "intraday": "장중", "post_close": "장후"}
 MODES = {"synthetic": "합성 테스트", "retrospective": "회고"}
 PERMISSION = {"allowed": "허용", "selective": "선별 허용", "denied": "차단", "unknown": "미확인"}
 OBSERVATIONS = {"missed": "조회 창을 놓침", "late": "조회 결과가 늦게 도착", "missing": "필수 자료 누락"}

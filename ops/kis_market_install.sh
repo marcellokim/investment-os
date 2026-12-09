@@ -3,16 +3,39 @@
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
-if [[ $EUID != 0 || ! -t 0 || ! -t 1 || ! -t 2 || ! ${SUDO_UID:-} =~ ^[1-9][0-9]*$ ]]; then
-    printf 'Run the verified release from your private WSL terminal via sudo.\n' >&2
+has_operator_arg=0
+operator_arg=""
+if (($# == 2)) && [[ $1 == --operator-user ]]; then
+    has_operator_arg=1
+    operator_arg=$2
+    if [[ -z $operator_arg ]]; then
+        printf 'Invalid operator username.\n' >&2
+        exit 2
+    fi
+elif (($# != 0)); then
+    printf 'Usage: %s [--operator-user <username>]\n' "$0" >&2
+    exit 2
+fi
+if [[ $EUID != 0 || ! -t 0 || ! -t 1 || ! -t 2 ]]; then
+    printf 'Run the verified release from your private terminal via sudo.\n' >&2
     exit 2
 fi
 src=$(builtin cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 [[ $src == /run/kis-market-release.* && $(stat -c '%u:%a' "$src") == 0:700 ]] || exit 2
-uid=$SUDO_UID
-entry=$(getent passwd "$uid")
-operator=${entry%%:*}
-[[ $operator =~ ^[a-z_][a-z0-9_-]*$ && $(id -u "$operator") == "$uid" ]] || exit 2
+if (( has_operator_arg )); then
+    operator=$operator_arg
+    [[ $operator =~ ^[a-z_][a-z0-9_-]*$ ]] || { printf 'Invalid operator username.\n' >&2; exit 2; }
+    uid=$(id -u "$operator" 2>/dev/null) || { printf 'Unknown operator user: %s\n' "$operator" >&2; exit 2; }
+    [[ $uid =~ ^[1-9][0-9]*$ ]] || { printf 'Operator user must be non-root.\n' >&2; exit 2; }
+    entry=$(getent passwd "$uid")
+    [[ ${entry%%:*} == "$operator" ]] || exit 2
+else
+    [[ ${SUDO_UID:-} =~ ^[1-9][0-9]*$ ]] || { printf 'Run via sudo or pass --operator-user <username>.\n' >&2; exit 2; }
+    uid=$SUDO_UID
+    entry=$(getent passwd "$uid")
+    operator=${entry%%:*}
+    [[ $operator =~ ^[a-z_][a-z0-9_-]*$ && $(id -u "$operator") == "$uid" ]] || exit 2
+fi
 lib=/usr/local/lib/kis-investment-market
 cfg=/etc/kis-investment-market
 unit=kis-investment-market

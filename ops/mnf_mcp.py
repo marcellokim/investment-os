@@ -1,6 +1,6 @@
 """MNF projections and local research drafts for Hermes, with no broker path."""
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fcntl import LOCK_EX, flock
 from hashlib import sha256
 from importlib import import_module
@@ -17,6 +17,13 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ops.kis_lean_history import DATASET_NAME, INDEX_CSV, STOCK_CSV, SYMBOL, _open_private, _read_private, load_dataset
+from research.mnf_prep import (
+    DEFAULT_SECTORS,
+    draft_plan_from_spec as run_draft_plan,
+    market_survey as run_market_survey,
+    screen_symbols as run_screen_symbols,
+)
+from research.mnf_rules import size_long_plan as run_size_long_plan
 from research.mnf_screen import LOOKBACK, RULE_VERSION, candidate_metrics, market_metrics
 from research.mnf_workflow import DEFAULT_FIXTURE, replay
 
@@ -260,6 +267,65 @@ def followup(previous: str, current: str) -> str:
     return 'silent'
 
 
+def _kis_socket_fetch():
+    from ops.kis_market_service import ADDRESS, request
+
+    def _call(query):
+        return request(ADDRESS, query)
+
+    return _call
+
+
+def market_survey_tool(through_date: str, sectors: list[str] | None = None, include_intraday: bool = True, *,
+                       fetch=None) -> dict:
+    """Read-only MNF-F01 market and sector survey via the local KIS socket."""
+    try:
+        reader = _kis_socket_fetch() if fetch is None else fetch
+        chosen = DEFAULT_SECTORS if sectors is None else sectors
+        return run_market_survey(reader, through_date=through_date, sectors=chosen,
+                                 include_intraday=include_intraday)
+    except (OSError, ValueError, TypeError):
+        return {'status': 'invalid_request', 'order_authorized': False}
+
+
+def screen_symbols_tool(
+    symbols: list[str],
+    through_date: str,
+    min_avg_turnover_krw: str | None = None,
+    include_intraday: bool = False,
+    *,
+    fetch=None,
+) -> dict:
+    """Read-only MNF-F02 candidate compression on 1..12 KRX symbols via the local KIS socket."""
+    try:
+        reader = _kis_socket_fetch() if fetch is None else fetch
+        return run_screen_symbols(
+            reader,
+            symbols,
+            through_date=through_date,
+            min_avg_turnover_krw=min_avg_turnover_krw,
+            include_intraday=include_intraday,
+        )
+    except (OSError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def size_plan_tool(spec: dict) -> dict:
+    """Pure MNF-F05 risk-to-quantity calculation; never authorizes orders."""
+    try:
+        return run_size_long_plan(spec)
+    except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def draft_plan_tool(spec: dict, *, clock=None) -> dict:
+    """Assemble an unapproved Stage-1 MNF plan draft; never writes or authorizes orders."""
+    try:
+        return run_draft_plan(spec) if clock is None else run_draft_plan(spec, clock=clock)
+    except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
 def monitor_health() -> dict:
     return {'state': 'blocked', 'scope': 'KRX public KIS WebSocket', 'stream_active': False,
             'reason': 'verified secure live transport not configured', 'last_event_at': None}
@@ -294,6 +360,89 @@ def main() -> None:
     def get_mnf_scenario_seed(draft_id: str, symbol: str) -> dict:
         """Read the scenario evidence for a selected candidate in a saved screen draft."""
         return scenario_seed(drafts, draft_id, symbol)
+
+    @mcp.tool()
+    def survey_krx_market(through_date: str, sectors: list[str] | None = None,
+                          include_intraday: bool = True) -> dict:
+        """Read-only MNF-F01 KRX market, VKOSPI and sector relative-strength survey via local KIS socket."""
+        return market_survey_tool(through_date, sectors=sectors, include_intraday=include_intraday)
+
+    @mcp.tool()
+    def screen_krx_symbols(
+        symbols: list[str],
+        through_date: str,
+        min_avg_turnover_krw: str | None = None,
+        include_intraday: bool = False,
+    ) -> dict:
+        """Read-only MNF-F02 candidate screen on 1–12 KRX symbols via local KIS socket."""
+        return screen_symbols_tool(
+            symbols,
+            through_date,
+            min_avg_turnover_krw=min_avg_turnover_krw,
+            include_intraday=include_intraday,
+        )
+
+    @mcp.tool()
+    def size_mnf_plan(
+        trigger: str,
+        cap: str,
+        protect: str,
+        target: str,
+        stress_exit: str,
+        cost_per_unit: str,
+        risk_budget: str,
+        max_position_value: str,
+        max_total_exposure: str,
+        existing_exposure: str = '0',
+        tranche_count: int = 1,
+    ) -> dict:
+        """Calculate exact MNF long quantity, tranches and R-multiple from price and risk limits."""
+        return size_plan_tool({
+            'trigger': trigger, 'cap': cap, 'protect': protect, 'target': target,
+            'stress_exit': stress_exit, 'cost_per_unit': cost_per_unit,
+            'risk_budget': risk_budget, 'max_position_value': max_position_value,
+            'max_total_exposure': max_total_exposure, 'existing_exposure': existing_exposure,
+            'tranche_count': tranche_count,
+        })
+
+    @mcp.tool()
+    def draft_mnf_plan(
+        session_info: dict,
+        market: dict,
+        sectors: str,
+        candidate: dict,
+        entry_params: dict,
+        risk_spec: dict,
+        holdings: list[dict] | None = None,
+        observe: list[dict] | None = None,
+        excluded: list[dict] | None = None,
+        prohibitions: list[str] | None = None,
+        prepared_by: str = 'Investment OS AI draft',
+        evidence: dict | None = None,
+        mode: str = 'forward',
+    ) -> dict:
+        """Assemble an unapproved freeze-compatible Stage-1 MNF plan draft with exact risk sizing."""
+        spec = {
+            'session_info': session_info,
+            'market': market,
+            'sectors': sectors,
+            'candidate': candidate,
+            'entry_params': entry_params,
+            'risk_spec': risk_spec,
+            'prepared_by': prepared_by,
+            'mode': mode,
+        }
+        if holdings is not None:
+            spec['holdings'] = holdings
+        if observe is not None:
+            spec['observe'] = observe
+        if excluded is not None:
+            spec['excluded'] = excluded
+        if prohibitions is not None:
+            spec['prohibitions'] = prohibitions
+        if evidence is not None:
+            spec['evidence'] = evidence
+        return draft_plan_tool(spec)
 
     @mcp.tool()
     def get_monitor_health() -> dict:

@@ -31,8 +31,21 @@ PRICE = re.compile(r'[0-9]{1,13}(?:\.[0-9]{1,6})?')
 MAX_BODY = 128 * 1024
 SYMBOL = re.compile(r'[0-9]{6}')
 INDEX_CODE = re.compile(r'[0-9]{4}')
+VOLATILITY_INDEX_CODES = frozenset({'0503'})
 SEOUL = ZoneInfo('Asia/Seoul')
 HEADER_VALUE = re.compile(r'[\x21-\x7e]{1,8192}')
+SIGNED_INT = re.compile(r'[+-]?[0-9]{1,16}')
+UNSIGNED_INT = re.compile(r'[0-9]{1,16}')
+PCT_VALUE = re.compile(r'[+-]?[0-9]{1,6}(?:\.[0-9]{1,6})?')
+MARKET_WARNINGS = {'01': 'market_warning_caution', '02': 'market_warning_warning', '03': 'market_warning_danger'}
+STATUS_CODE_EXCLUSIONS = {
+    '51': 'managed_issue',
+    '52': 'market_warning_danger',
+    '53': 'market_warning_warning',
+    '54': 'market_warning_caution',
+    '58': 'trading_halt',
+    '59': 'short_term_overheated',
+}
 
 
 class ProbeError(Exception):
@@ -107,8 +120,57 @@ def _quote_with_headers(symbol, headers):
     price = output.get('stck_prpr')
     if not isinstance(price, str) or not re.fullmatch(r'[0-9]{1,13}', price) or int(price) <= 0:
         raise ProbeError('quote: no valid KRW price returned')
-    return {'status': 'ok', 'environment': 'live', 'requested_symbol': symbol, 'reported_symbol': symbol,
-            'market': 'KRX', 'price_krw': int(price), 'fetched_at_utc': datetime.now(UTC).isoformat()}
+    result = {'status': 'ok', 'environment': 'live', 'requested_symbol': symbol, 'reported_symbol': symbol,
+              'market': 'KRX', 'price_krw': int(price), 'fetched_at_utc': datetime.now(UTC).isoformat()}
+    for raw_key, out_key in (('stck_oprc', 'open_krw'), ('stck_hgpr', 'high_krw'), ('stck_lwpr', 'low_krw'),
+                             ('stck_sdpr', 'prev_close_krw'), ('acml_vol', 'volume'),
+                             ('acml_tr_pbmn', 'turnover_krw'), ('aspr_unit', 'tick_size_krw')):
+        raw = output.get(raw_key)
+        if isinstance(raw, str) and UNSIGNED_INT.fullmatch(raw):
+            result[out_key] = int(raw)
+    for raw_key, out_key in (('frgn_ntby_qty', 'foreign_net_qty'), ('pgtr_ntby_qty', 'program_net_qty')):
+        raw = output.get(raw_key)
+        if isinstance(raw, str) and SIGNED_INT.fullmatch(raw):
+            result[out_key] = int(raw)
+    change = output.get('prdy_ctrt')
+    if isinstance(change, str) and PCT_VALUE.fullmatch(change):
+        result['change_pct'] = change
+    sector = output.get('bstp_kor_isnm')
+    if isinstance(sector, str):
+        cleaned = sector.strip()
+        if cleaned and len(cleaned) <= 64 and all(ch.isprintable() for ch in cleaned):
+            result['sector_name'] = cleaned
+    status_keys = {'temp_stop_yn', 'iscd_stat_cls_code', 'sltr_yn', 'mang_issu_cls_code',
+                   'short_over_yn', 'invt_caful_yn', 'mrkt_warn_cls_code', 'acml_vol'}
+    if status_keys & output.keys():
+        stat_code = output.get('iscd_stat_cls_code')
+        stat_code = stat_code if isinstance(stat_code, str) else ''
+        warn_code = output.get('mrkt_warn_cls_code')
+        warn_code = warn_code if isinstance(warn_code, str) else ''
+        halted = output.get('temp_stop_yn') == 'Y' or stat_code == '58'
+        exclusions = []
+
+        def add_flag(flag: str) -> None:
+            if flag and flag not in exclusions:
+                exclusions.append(flag)
+
+        if halted:
+            add_flag('trading_halt')
+        if output.get('sltr_yn') == 'Y':
+            add_flag('clearance_trade')
+        if output.get('mang_issu_cls_code') == 'Y':
+            add_flag('managed_issue')
+        if output.get('short_over_yn') == 'Y':
+            add_flag('short_term_overheated')
+        if output.get('invt_caful_yn') == 'Y':
+            add_flag('investment_caution')
+        if stat_flag := STATUS_CODE_EXCLUSIONS.get(stat_code):
+            add_flag(stat_flag)
+        if warn := MARKET_WARNINGS.get(warn_code):
+            add_flag(warn)
+        result['trading_state'] = 'halted' if halted else ('no_trade' if result.get('volume') == 0 else 'traded')
+        result['forced_exclusions'] = exclusions
+    return result
 
 
 def session_date(value):
@@ -144,11 +206,14 @@ def _index_snapshot(code, headers):
             or not isinstance(change, str) or not re.fullmatch(r'[+-]?[0-9]{1,6}(?:\.[0-9]{1,6})?', change)):
         raise ProbeError('index snapshot: invalid or missing market fields')
     counts = {k: int(v) for k, v in counts.items()}
+    result = {'status': 'ok', 'source': 'KIS live REST', 'requested_index_code': code,
+              'index_level': level, 'change_pct': change, **counts,
+              'finality': 'unverified_snapshot', 'fetched_at_utc': datetime.now(UTC).isoformat()}
     if not (counts['advancing'] + counts['declining'] + counts['unchanged']):
-        raise ProbeError('index snapshot: market breadth unavailable')
-    return {'status': 'ok', 'source': 'KIS live REST', 'requested_index_code': code,
-            'index_level': level, 'change_pct': change, **counts,
-            'finality': 'unverified_snapshot', 'fetched_at_utc': datetime.now(UTC).isoformat()}
+        if code not in VOLATILITY_INDEX_CODES:
+            raise ProbeError('index snapshot: market breadth unavailable')
+        result['breadth'] = 'not_applicable'
+    return result
 
 
 def _index_daily(code, through, headers):
