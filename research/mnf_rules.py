@@ -91,6 +91,9 @@ def size_long_plan(spec):
     unit_stress_risk = cap - stress + fees
     reward_per_unit = target - cap - fees
     remaining_exposure = max(Decimal(0), total - existing)
+    for val in (trigger, cap, protect, target, stress, fees, budget, concentration, total, existing):
+        if val != 0 and not -18 <= val.adjusted() <= 40:
+            raise ValueError("risk sizing value out of representable range")
 
     qty_by_risk = int(Fraction(budget) // Fraction(unit_stress_risk))
     qty_by_position = int(Fraction(concentration) // Fraction(cap))

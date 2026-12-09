@@ -88,10 +88,11 @@ def run(args):
                 result = rules.size_long_plan(read(args.path))
             case "draft":
                 result = prep.draft_plan_from_spec(read(args.path))
+        output = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
     except (KeyError, OSError, TypeError, ValueError, InvalidOperation, sqlite3.Error) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
-    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+    print(output)
     return 0
 
 

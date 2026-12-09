@@ -5,6 +5,7 @@ Read-only analysis and unapproved plan drafts only. Never submits orders or gran
 
 from datetime import date, timedelta
 from decimal import Context, Decimal, InvalidOperation, localcontext
+import json
 import re
 
 from research.mnf_rules import size_long_plan
@@ -26,6 +27,8 @@ _PERMISSIONS = frozenset({"allowed", "selective", "denied", "unknown"})
 _GRADE_TO_PERMISSION = {"A": "allowed", "B": "selective", "C": "denied", "D": "denied"}
 _BASIS = frozenset({"open", "last", "close"})
 _OPS = frozenset({"gt", "ge", "lt", "le"})
+_ACTIONS = frozenset({"watch", "reduce", "exit"})
+_CONDITION_STATES = frozenset({"traded", "halted", "no_trade", "missing"})
 _FINALITIES = frozenset({"final", "provisional", "missing", "conflicting"})
 _DRAFT_SPEC_FIELDS = frozenset({
     "session_info", "session", "market", "sectors", "candidate", "entry_params", "risk_spec",
@@ -101,23 +104,23 @@ def _nonneg_int(value):
 
 def _parse_daily_bars(reply, through_date):
     if reply.get("status") != "ok":
-        return None
+        return None, None
     bars = reply.get("bars")
     if not isinstance(bars, list) or not bars or any(not isinstance(bar, dict) for bar in bars):
-        return None
+        return None, None
     if bars[-1].get("date") != through_date:
-        return None
+        return None, None
     with localcontext(Context(prec=38)):
         try:
             dates = [session(bar["date"]) for bar in bars]
             if any(dates[i] <= dates[i - 1] for i in range(1, len(dates))):
-                return None
+                return None, None
             closes = [Decimal(str(bar["index_close"])) for bar in bars]
             turnovers = [_nonneg_int(bar["turnover_provider_units"]) for bar in bars]
         except (KeyError, ValueError, TypeError, InvalidOperation):
-            return None
+            return None, None
         if any(not val.is_finite() or val <= 0 for val in closes):
-            return None
+            return None, None
         latest_close = closes[-1]
         ret_1d = ((latest_close / closes[-2] - 1) * 100) if len(closes) >= 2 else None
         ret_window = ((latest_close / closes[0] - 1) * 100) if len(closes) >= 2 else None
@@ -137,7 +140,7 @@ def _parse_daily_bars(reply, through_date):
             "turnover_provider_units": turnovers[-1],
             "turnover_vs_prior_avg": _fmt(turnover_ratio) if turnover_ratio is not None else None,
             "fetched_at_utc": reply.get("fetched_at_utc"),
-        }
+        }, (dates[-2] if len(dates) >= 2 else None)
 
 
 def _parse_snapshot(reply):
@@ -185,9 +188,11 @@ def market_survey(fetch, *, through_date, sectors=DEFAULT_SECTORS, include_intra
 
     missing = []
     benchmarks = {}
+    benchmark_prev_dates = {}
     for code, label in BENCHMARKS:
         daily_reply = _safe_fetch(fetch, {"op": "index_daily", "code": code, "through": through})
-        confirmed = _parse_daily_bars(daily_reply, through)
+        confirmed, prev_date = _parse_daily_bars(daily_reply, through)
+        benchmark_prev_dates[label] = prev_date
         if confirmed is None:
             missing.append({"scope": label, "code": code, "kind": "index_daily",
                             "error": daily_reply.get("error", "unavailable")})
@@ -205,6 +210,7 @@ def market_survey(fetch, *, through_date, sectors=DEFAULT_SECTORS, include_intra
         }
 
     kospi_conf = benchmarks["KOSPI"]["confirmed_prior_close"]
+    kospi_prev = benchmark_prev_dates["KOSPI"]
     kospi_intra = benchmarks["KOSPI"]["intraday_snapshot"]
     kosdaq_intra = benchmarks["KOSDAQ"]["intraday_snapshot"]
     vkospi_conf = benchmarks["VKOSPI"]["confirmed_prior_close"]
@@ -232,7 +238,7 @@ def market_survey(fetch, *, through_date, sectors=DEFAULT_SECTORS, include_intra
         for code in sector_list:
             name = SECTOR_NAMES.get(code, f"업종-{code}")
             daily_reply = _safe_fetch(fetch, {"op": "index_daily", "code": code, "through": through})
-            confirmed = _parse_daily_bars(daily_reply, through)
+            confirmed, sector_prev = _parse_daily_bars(daily_reply, through)
             if confirmed is None:
                 missing.append({"scope": name, "code": code, "kind": "index_daily",
                                 "error": daily_reply.get("error", "unavailable")})
@@ -246,9 +252,12 @@ def market_survey(fetch, *, through_date, sectors=DEFAULT_SECTORS, include_intra
             rel_1d = None
             rel_win = None
             if confirmed and kospi_conf:
-                if confirmed["return_1d_pct"] is not None and kospi_conf["return_1d_pct"] is not None:
+                if (confirmed["return_1d_pct"] is not None and kospi_conf["return_1d_pct"] is not None
+                        and sector_prev == kospi_prev):
                     rel_1d = _fmt(Decimal(confirmed["return_1d_pct"]) - Decimal(kospi_conf["return_1d_pct"]))
-                if confirmed["return_window_pct"] is not None and kospi_conf["return_window_pct"] is not None:
+                if (confirmed["return_window_pct"] is not None and kospi_conf["return_window_pct"] is not None
+                        and confirmed["window_start"] == kospi_conf["window_start"]
+                        and confirmed["bars"] == kospi_conf["bars"]):
                     rel_win = _fmt(Decimal(confirmed["return_window_pct"]) - Decimal(kospi_conf["return_window_pct"]))
             intra_rel = None
             if intraday and kospi_intra:
@@ -264,12 +273,15 @@ def market_survey(fetch, *, through_date, sectors=DEFAULT_SECTORS, include_intra
             })
 
     def _rank_key(row):
-        metric = row["intraday_rel_vs_kospi_pp"] if include_intraday else row["rel_vs_kospi_window_pp"]
-        if metric is None:
-            metric = row["rel_vs_kospi_window_pp"]
-        if metric is None:
-            return (1, Decimal(0), row["code"])
-        return (0, -Decimal(metric), row["code"])
+        if include_intraday:
+            if row["intraday_rel_vs_kospi_pp"] is not None:
+                return (0, -Decimal(row["intraday_rel_vs_kospi_pp"]), row["code"])
+            if row["rel_vs_kospi_window_pp"] is not None:
+                return (1, -Decimal(row["rel_vs_kospi_window_pp"]), row["code"])
+            return (2, Decimal(0), row["code"])
+        if row["rel_vs_kospi_window_pp"] is not None:
+            return (0, -Decimal(row["rel_vs_kospi_window_pp"]), row["code"])
+        return (1, Decimal(0), row["code"])
 
     ranked = sorted(sector_rows, key=_rank_key)
     as_of = clock()
@@ -321,22 +333,27 @@ def screen_symbols(
         history = _safe_fetch(fetch, {"op": "recent_history", "symbol": code, "through": through})
         intraday_quote = None
         exclusions = []
+        exclusion_status = "not_requested"
         if include_intraday:
             quote = _safe_fetch(fetch, {"op": "quote", "symbol": code})
             if quote.get("status") == "ok":
                 intraday_quote = {**quote, "finality": "unverified_snapshot"}
+                has_status_fields = "forced_exclusions" in quote or "trading_state" in quote
+                exclusion_status = "checked" if has_status_fields else "unavailable"
                 raw_excl = quote.get("forced_exclusions", ())
                 if isinstance(raw_excl, (list, tuple)):
                     exclusions = [flag.strip() for flag in raw_excl if isinstance(flag, str) and flag.strip()]
                 if quote.get("trading_state") == "halted" and "trading_halt" not in exclusions:
                     exclusions.append("trading_halt")
             else:
+                exclusion_status = "unavailable"
                 errors.append({"symbol": code, "kind": "quote", "error": quote.get("error", "unavailable")})
         if history.get("status") != "ok":
             candidates.append({
                 "symbol": code,
                 "disposition": "unavailable",
                 "reasons": [history.get("error", "history_unavailable")],
+                "forced_exclusions_status": exclusion_status,
                 "intraday_snapshot": intraday_quote,
             })
             errors.append({"symbol": code, "kind": "recent_history", "error": history.get("error", "unavailable")})
@@ -375,6 +392,7 @@ def screen_symbols(
                 "window_start": date.fromisoformat(stock_days[end - LOOKBACK]).isoformat(),
                 "fetched_at_utc": history.get("fetched_at_utc"),
                 **metrics,
+                "forced_exclusions_status": exclusion_status,
                 "intraday_snapshot": intraday_quote,
             })
         except (KeyError, ValueError, TypeError, UnicodeEncodeError, InvalidOperation, ZeroDivisionError) as exc:
@@ -382,6 +400,7 @@ def screen_symbols(
                 "symbol": code,
                 "disposition": "unavailable",
                 "reasons": [str(exc) or "invalid_history"],
+                "forced_exclusions_status": exclusion_status,
                 "intraday_snapshot": intraday_quote,
             })
             errors.append({"symbol": code, "kind": "validation", "error": str(exc) or "invalid_history"})
@@ -394,6 +413,9 @@ def screen_symbols(
 
     candidates.sort(key=_sort_key)
     eligible = [row["symbol"] for row in candidates if row["disposition"] == "scenario_draft_candidate"]
+    warnings = []
+    if include_intraday and any(row["forced_exclusions_status"] == "unavailable" for row in candidates):
+        warnings.append("intraday_exclusion_flags_unavailable")
     as_of = clock()
     return {
         "status": "ok" if reference_kospi is not None else "unavailable",
@@ -408,6 +430,7 @@ def screen_symbols(
         "market": market_summary,
         "eligible_candidates": eligible,
         "candidates": candidates,
+        "warnings": warnings,
         "errors": errors,
         "review_status": "unreviewed",
         "order_authorized": False,
@@ -447,6 +470,49 @@ def _validate_market(market):
         raise ValueError("market grade does not match the recorded permission")
 
 
+def _validate_evidence(evidence, *, now_ts):
+    if not isinstance(evidence, dict) or not _text(evidence.get("source")):
+        raise ValueError("evidence must be an object with a non-empty source")
+    if "at" not in evidence or "available_at" not in evidence:
+        raise ValueError("evidence requires at and available_at timestamps")
+    obs_at = timestamp(evidence["at"])
+    avail_at = timestamp(evidence["available_at"])
+    if evidence.get("finality") not in _FINALITIES or obs_at > avail_at or avail_at > now_ts:
+        raise ValueError("invalid evidence finality or timestamps")
+    if "fresh_until" in evidence and timestamp(evidence["fresh_until"]) <= avail_at:
+        raise ValueError("freshness must extend beyond availability")
+    return obs_at, avail_at
+
+
+def _validate_condition(condition, label):
+    if (not isinstance(condition, dict) or condition.get("basis") not in _BASIS
+            or condition.get("op") not in _OPS
+            or not numeric(condition.get("price")) or not 0 < condition["price"] < 10**13):
+        raise ValueError(f"invalid {label} condition")
+
+
+def _validate_holdings(rows):
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError("holdings must be a list of objects")
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("symbol"), str) or not SYMBOL.fullmatch(row["symbol"]):
+            raise ValueError("holdings entries require a six-digit symbol")
+        if not _text(row.get("thesis")) or not _text(row.get("invalidation")):
+            raise ValueError("holdings entries require non-empty thesis and invalidation")
+        conditions = row.get("conditions")
+        if not isinstance(conditions, list) or not conditions:
+            raise ValueError("a held scenario requires ordered protection conditions")
+        copied_conditions = []
+        for cond in conditions:
+            _validate_condition(cond, "held protection")
+            if cond.get("action") not in _ACTIONS or not _text(cond.get("reason")):
+                raise ValueError("invalid held protection action or reason")
+            copied_conditions.append(dict(cond))
+        normalized.append({**row, "conditions": copied_conditions})
+    return normalized
+
+
 def _validate_symbol_rows(rows, label, *, expected_role=None):
     if not isinstance(rows, (list, tuple)):
         raise ValueError(f"{label} must be a list of objects")
@@ -454,14 +520,33 @@ def _validate_symbol_rows(rows, label, *, expected_role=None):
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("symbol"), str) or not SYMBOL.fullmatch(row["symbol"]):
             raise ValueError(f"{label} entries require a six-digit symbol")
+        if "requires_attention" in row and type(row["requires_attention"]) is not bool:
+            raise ValueError(f"{label} requires_attention must be a boolean")
         if expected_role is not None:
             role = row.get("role")
             if role is not None and role != expected_role:
                 raise ValueError(f"{label} entries must have role '{expected_role}'")
-            normalized.append({**row, "role": expected_role})
+            normalized.append({**row, "role": expected_role, "requires_attention": row.get("requires_attention", False)})
         else:
             normalized.append(dict(row))
     return normalized
+
+
+def _validate_confirmed_close(observation, *, prev_close, plan_avail, now_ts):
+    if not isinstance(observation, dict):
+        raise ValueError("confirmed_close must be an object")
+    obs_at, obs_avail = _validate_evidence(observation.get("evidence"), now_ts=now_ts)
+    state = observation.get("state")
+    if state not in _CONDITION_STATES or observation.get("basis") not in _BASIS or not _text(observation.get("venue")):
+        raise ValueError("invalid confirmed_close state, basis or venue")
+    px = observation.get("price")
+    if state == "traded" and not (numeric(px) and 0 < px < 10**13):
+        raise ValueError("confirmed_close traded observation requires a valid price")
+    if state != "traded" and px is not None:
+        raise ValueError("non-traded confirmed_close observation cannot carry a price")
+    if obs_at != prev_close or obs_avail > plan_avail:
+        raise ValueError("confirmed_close must match previous_close and precede plan availability")
+    return {**observation, "evidence": dict(observation["evidence"])}
 
 
 def build_plan_draft(
@@ -522,7 +607,7 @@ def build_plan_draft(
     if type(manual_required) is not bool:
         raise ValueError("manual_required must be a boolean")
 
-    holding_rows = _validate_symbol_rows(holdings, "holdings")
+    holding_rows = _validate_holdings(holdings)
     observe_rows = _validate_symbol_rows(observe, "observe", expected_role="observe")
     excluded_rows = _validate_symbol_rows(excluded, "excluded", expected_role="excluded")
     active_row = {**candidate, "role": "active", "requires_attention": False}
@@ -530,15 +615,62 @@ def build_plan_draft(
     seen_symbols = [row["symbol"] for row in [*holding_rows, *all_candidates]]
     if len(set(seen_symbols)) != len(seen_symbols):
         raise ValueError("a symbol may have only one role in a drafted session plan")
+    watchlist_limit = max(len([row for row in all_candidates if row.get("role") != "excluded"]), 1)
+    if watchlist_limit > 100:
+        raise ValueError("day watchlist exceeds its declared capacity")
+
+    now_ts = timestamp(clock())
+    if evidence is not None:
+        _, plan_avail = _validate_evidence(evidence, now_ts=now_ts)
+        if not prev_close <= plan_avail < opening:
+            raise ValueError("plan evidence must lie between previous_close and open")
+        plan_evidence = dict(evidence)
+    else:
+        if mode == "forward" and now_ts >= opening:
+            raise ValueError("forward plan draft must be prepared before session opening")
+        avail = min(now_ts, opening - timedelta(seconds=1))
+        if avail < prev_close:
+            raise ValueError("explicit evidence required before previous_close")
+        plan_avail = avail
+        stamp = avail.isoformat()
+        plan_evidence = {
+            "source": "Investment OS AI plan draft",
+            "at": stamp,
+            "available_at": stamp,
+            "finality": "final",
+        }
 
     if "confirmation" in entry_params and entry_params["confirmation"] is not None:
-        confirmation = entry_params["confirmation"]
-        if (not isinstance(confirmation, dict) or confirmation.get("basis") not in _BASIS
-                or confirmation.get("op") not in _OPS
-                or not numeric(confirmation.get("price")) or not 0 < confirmation["price"] < 10**13):
-            raise ValueError("invalid entry confirmation condition")
+        _validate_condition(entry_params["confirmation"], "entry confirmation")
+        confirmation = dict(entry_params["confirmation"])
     else:
         confirmation = None
+
+    confirmed_close = None
+    entry_price_basis = None
+    if confirmation is not None and confirmation["basis"] == "close":
+        confirmed_close = _validate_confirmed_close(
+            entry_params.get("confirmed_close"),
+            prev_close=prev_close,
+            plan_avail=plan_avail,
+            now_ts=now_ts,
+        )
+        basis_next = entry_params.get("entry_price_basis")
+        if basis_next not in {"open", "last"}:
+            raise ValueError("close-basis confirmation requires entry_price_basis 'open' or 'last'")
+        entry_price_basis = basis_next
+    else:
+        if "confirmed_close" in entry_params and entry_params["confirmed_close"] is not None:
+            confirmed_close = _validate_confirmed_close(
+                entry_params["confirmed_close"],
+                prev_close=prev_close,
+                plan_avail=plan_avail,
+                now_ts=now_ts,
+            )
+        if "entry_price_basis" in entry_params and entry_params["entry_price_basis"] is not None:
+            if entry_params["entry_price_basis"] not in {"open", "last"}:
+                raise ValueError("entry_price_basis must be 'open' or 'last'")
+            entry_price_basis = entry_params["entry_price_basis"]
 
     sizing = size_long_plan(risk_spec)
     if sizing["status"] != "sized":
@@ -553,6 +685,8 @@ def build_plan_draft(
 
     if confirmation is None:
         trigger_dec = Decimal(risk_spec["trigger"])
+        if not (Decimal(0) < trigger_dec < Decimal(10**13)):
+            raise ValueError("trigger price out of freeze-compatible numeric range")
         trigger_num = int(trigger_dec) if trigger_dec == int(trigger_dec) else float(trigger_dec)
         if not numeric(trigger_num) or not 0 < trigger_num < 10**13:
             raise ValueError("trigger price out of freeze-compatible numeric range")
@@ -570,44 +704,20 @@ def build_plan_draft(
         "first_check_at": entry_params["first_check_at"],
         "expires_at": entry_params["expires_at"],
         "confirmation": confirmation,
-        "branches": branches,
+        "branches": dict(branches),
         "risk": sizing["risk"],
     }
-    if "confirmed_close" in entry_params:
-        entry["confirmed_close"] = entry_params["confirmed_close"]
-    if "entry_price_basis" in entry_params:
-        entry["entry_price_basis"] = entry_params["entry_price_basis"]
+    if confirmed_close is not None:
+        entry["confirmed_close"] = confirmed_close
+    if entry_price_basis is not None:
+        entry["entry_price_basis"] = entry_price_basis
 
-    watchlist_limit = max(len([row for row in all_candidates if row.get("role") != "excluded"]), 1)
-    if evidence is not None:
-        if not isinstance(evidence, dict) or not _text(evidence.get("source")):
-            raise ValueError("evidence must be an object with a non-empty source")
-        obs_at = timestamp(evidence["at"])
-        avail_at = timestamp(evidence["available_at"])
-        if evidence.get("finality") not in _FINALITIES or obs_at > avail_at:
-            raise ValueError("invalid evidence finality or timestamps")
-        if "fresh_until" in evidence and timestamp(evidence["fresh_until"]) <= avail_at:
-            raise ValueError("freshness must extend beyond availability")
-        if not prev_close <= avail_at < opening:
-            raise ValueError("plan evidence must lie between previous_close and open")
-        plan_evidence = dict(evidence)
-    else:
-        avail = min(timestamp(clock()), opening - timedelta(seconds=1))
-        if avail < prev_close:
-            raise ValueError("explicit evidence required before previous_close")
-        stamp = avail.isoformat()
-        plan_evidence = {
-            "source": "Investment OS AI plan draft",
-            "at": stamp,
-            "available_at": stamp,
-            "finality": "final",
-        }
     plan = {
         "mode": mode,
-        "session": session_info,
+        "session": dict(session_info),
         "evidence": plan_evidence,
         "prepared_by": prepared_by,
-        "market": market,
+        "market": {**market, "groups": list(market["groups"])},
         "sectors": sectors,
         "holdings": holding_rows,
         "candidates": all_candidates,
@@ -615,6 +725,7 @@ def build_plan_draft(
         "prohibitions": list(prohibitions),
         "entry": entry,
     }
+    json.dumps(plan, allow_nan=False)
     return {
         "status": "draft_unapproved",
         "review_status": "unreviewed",

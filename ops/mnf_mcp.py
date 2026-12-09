@@ -284,8 +284,8 @@ def market_survey_tool(through_date: str, sectors: list[str] | None = None, incl
         chosen = DEFAULT_SECTORS if sectors is None else sectors
         return run_market_survey(reader, through_date=through_date, sectors=chosen,
                                  include_intraday=include_intraday)
-    except (OSError, ValueError, TypeError):
-        return {'status': 'invalid_request', 'order_authorized': False}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
 def screen_symbols_tool(

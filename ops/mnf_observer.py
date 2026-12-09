@@ -16,6 +16,7 @@ from research.scenarios.data import digest, locked, now, read, timestamp, write
 
 MARKETS = {"KOSPI": "0001", "KOSDAQ": "1001"}
 OBSERVATION_WINDOW = timedelta(minutes=5)
+_HOLDING_ALERT_STATUSES = frozenset({"condition_met", "review_required", "missing", "halted", "no_trade"})
 
 
 def input_evidence(source, observed_at, available_at, finality, *, fresh_until=None):
@@ -344,11 +345,11 @@ def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
         last_prot = {item["symbol"]: item for item in last_intra["protection"]} if last_intra else {}
         holding_alerts = []
         for row in snapshot["holdings"]:
-            if row["status"] in {"condition_met", "review_required"}:
+            if row["status"] in _HOLDING_ALERT_STATUSES:
                 holding_alerts.append(holding_line(row))
             elif row["status"] == "stale":
                 prior = last_prot.get(row["symbol"])
-                if prior and prior["status"] in {"condition_met", "review_required"}:
+                if prior and prior["status"] in _HOLDING_ALERT_STATUSES:
                     holding_alerts.append(holding_line(prior))
         labels[0:0] = sorted(holding_alerts)
         entry_status = snapshot["entry"]["status"]

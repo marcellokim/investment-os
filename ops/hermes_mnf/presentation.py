@@ -215,7 +215,7 @@ def render_home(home):
                    (row["deadline"] is None or snapshot["as_of"] < row["deadline"])]
     urgent = [holding_line(row) for row in snapshot["holdings"]
               if row["status"] in {"condition_met", "review_required"}]
-    unverified = any(row["status"] in {"unknown", "information_missing", "stale", "different_basis", "halted", "no_trade"}
+    unverified = any(row["status"] in {"unknown", "information_missing", "missing", "stale", "different_basis", "halted", "no_trade"}
                      for row in snapshot["holdings"])
     lines.extend(urgent[:2])
     if len(urgent) > 2:
@@ -226,7 +226,7 @@ def render_home(home):
         first = outstanding[0]
         lines.append(f"{'당시 ' if home['read_only'] else ''}CIO 검토 {len(outstanding)}건 · {scope(first)} {first['symbol']}{timing(first)}")
     elif not (urgent or unverified or problems or snapshot["entry"]["status"] in
-              {"pre_open_missing", "new_risk_blocked", "information_missing", "stale"} or
+              {"pre_open_missing", "new_risk_blocked", "information_missing", "missing", "stale", "halted", "no_trade"} or
               snapshot["entry"]["status"] == "manual_required" and not any(row["cio_record"] for row in rows)):
         lines.append("지금 확인할 일 없음" if not home["read_only"] else "이 시점에 대기 중인 검토 없음")
     if not urgent and snapshot["holdings"]:

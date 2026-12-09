@@ -14,7 +14,8 @@ import unittest
 from unittest.mock import patch
 
 from ops import kis_quote_check as kis
-from ops import mnf_mcp, mnf_observer
+from ops import mnf_gateway, mnf_mcp, mnf_observer
+from ops.hermes_mnf import presentation
 from ops.mnf_delivery import DeliveryQueue
 from research import mnf as mnf_cli
 from research import mnf_operations as mnf
@@ -99,6 +100,8 @@ class Stage1RulesAndScreenTests(unittest.TestCase):
             {**valid, "cost_per_unit": "abc"},
             {**valid, "existing_exposure": "bad"},
             {**valid, "risk_budget": "NaN"},
+            {**valid, "risk_budget": "1e100000"},
+            {**valid, "cost_per_unit": "1e-100000"},
         ):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
@@ -305,9 +308,45 @@ class Stage1PrepAndObserverTests(unittest.TestCase):
         mcp_out = mnf_mcp.market_survey_tool("2026-12-08", sectors=["0015"], include_intraday=False, fetch=fetch)
         self.assertEqual(mcp_out["status"], "ok")
         self.assertIsNone(mcp_out["benchmarks"]["KOSPI"]["intraday_snapshot"])
-        self.assertEqual(mnf_mcp.market_survey_tool("not-a-date", fetch=fetch)["status"], "invalid_request")
+        bad_mcp = mnf_mcp.market_survey_tool("not-a-date", fetch=fetch)
+        self.assertEqual(bad_mcp["status"], "invalid_request")
+        self.assertIn("reason", bad_mcp)
         self.assertEqual(mnf_mcp.market_survey_tool("2026-12-08", sectors=[["0015"]], fetch=fetch)["status"],
                          "invalid_request")
+
+        # Intraday-ranked sectors must never be interleaved with confirmed-only fallbacks; mismatched windows -> None
+        def mixed_fetch(query):
+            op, code = query["op"], query["code"]
+            if op == "index_daily":
+                if code == "0015":
+                    # Huge confirmed window return (+20%) but intraday snapshot fails below
+                    return {"status": "ok", "bars": [
+                        {"date": "2026-12-07", "index_close": "100.00", "turnover_provider_units": 100},
+                        {"date": "2026-12-08", "index_close": "120.00", "turnover_provider_units": 100},
+                    ]}
+                if code == "0014":
+                    # Mismatched window_start (2026-12-06 instead of 2026-12-07)
+                    return {"status": "ok", "bars": [
+                        {"date": "2026-12-06", "index_close": "100.00", "turnover_provider_units": 100},
+                        {"date": "2026-12-08", "index_close": "110.00", "turnover_provider_units": 100},
+                    ]}
+                return fetch(query)
+            if op == "index_snapshot":
+                if code == "0015":
+                    return {"status": "error", "error": "down"}
+                if code == "0014":
+                    return {"status": "ok", "index_level": "110.00", "change_pct": "-2.00",
+                            "advancing": 10, "declining": 20, "unchanged": 1, "turnover_provider_units": 100}
+                return fetch(query)
+            raise AssertionError(query)
+
+        mixed = prep.market_survey(mixed_fetch, through_date="2026-12-08", sectors=("0015", "0013", "0014"),
+                                   include_intraday=True, clock=lambda: "2026-12-09T10:05:00+09:00")
+        # 0014 (-0.96pp intraday) and 0013 (-1.21pp intraday) MUST both rank ahead of 0015 (intraday missing -> tier 1)
+        self.assertEqual([row["code"] for row in mixed["sectors_ranked"]], ["0014", "0013", "0015"])
+        by_code = {row["code"]: row for row in mixed["sectors_ranked"]}
+        self.assertIsNone(by_code["0014"]["rel_vs_kospi_1d_pp"])
+        self.assertIsNone(by_code["0014"]["rel_vs_kospi_window_pp"])
 
         # Malformed bars / negative snapshot counts degrade cleanly into missing_sources without crashing
         bad_res = prep.market_survey(
@@ -381,6 +420,19 @@ class Stage1PrepAndObserverTests(unittest.TestCase):
         )
         self.assertEqual(halt_only["candidates"][0]["disposition"], "screened_out")
         self.assertIn("forced_exclusion:trading_halt", halt_only["candidates"][0]["reasons"])
+        self.assertEqual(halt_only["candidates"][0]["forced_exclusions_status"], "checked")
+        self.assertEqual(halt_only["warnings"], [])
+
+        # Legacy quote without trading_state / forced_exclusions must surface unavailable check (never pretend checked)
+        legacy_quote = prep.screen_symbols(
+            lambda q: ({"status": "ok", "price_krw": 116} if q["op"] == "quote" else fetch(q)),
+            ["005380"], through_date=through, include_intraday=True,
+        )
+        self.assertEqual(legacy_quote["candidates"][0]["forced_exclusions_status"], "unavailable")
+        self.assertIn("intraday_exclusion_flags_unavailable", legacy_quote["warnings"])
+        daily_only = prep.screen_symbols(fetch, ["005380"], through_date=through, include_intraday=False)
+        self.assertEqual(daily_only["candidates"][0]["forced_exclusions_status"], "not_requested")
+        self.assertEqual(daily_only["warnings"], [])
 
         # MCP screen_krx_symbols delegates cleanly and rejects bad inputs
         mcp_screen = mnf_mcp.screen_symbols_tool(["005380"], through, fetch=fetch)
@@ -467,6 +519,59 @@ class Stage1PrepAndObserverTests(unittest.TestCase):
                 self.assertEqual(book["plan"]["entry"]["risk"]["quantity"], 9)
                 self.assertEqual(book["prior_post_close_id"], prior_close["record_id"])
                 self.assertFalse(book["order_authorized"])
+
+                # Close-basis confirmation validates confirmed_close + entry_price_basis and freezes cleanly
+                close_entry = {
+                    **base_entry,
+                    "confirmation": {"basis": "close", "op": "ge", "price": 100000},
+                    "confirmed_close": {
+                        "venue": "KRX", "basis": "close", "state": "traded", "price": 100500,
+                        "evidence": {"source": "KIS confirmed close", "at": fixtures.at(prev, "15:30"),
+                                     "available_at": fixtures.at(prev, "17:30"), "finality": "final"},
+                    },
+                    "entry_price_basis": "open",
+                }
+                close_draft = prep.build_plan_draft(
+                    session_info=sess_info,
+                    market={"permission": "selective", "groups": ["운송장비"], "context": "업종 차별화"},
+                    sectors="운송장비 상대강도 1위", candidate=base_candidate, entry_params=close_entry,
+                    risk_spec=base_risk, clock=lambda: fixtures.at(day, "08:30"),
+                )
+                self.assertEqual(close_draft["status"], "draft_unapproved")
+                with TemporaryDirectory() as tmp2:
+                    root2 = Path(tmp2)
+                    with patch.object(journal, "now", return_value=fixtures.at(prev, "17:00")):
+                        doc2 = root2 / "005380.md"
+                        doc2.write_text("# s-005380-v1\n\n운송장비 주도주 돌파 가설 · manual_required\n")
+                        sc2 = journal.freeze(root2, "s-005380", 1, doc2, fixtures.at("2025-03-31", "15:30"))
+                    close_draft["plan"]["candidates"][0]["scenario"]["plan_sha256"] = sc2["plan_sha256"]
+                    book2 = mnf.freeze(root2, close_draft["plan"])
+                    self.assertEqual(book2["plan"]["entry"]["confirmation"]["basis"], "close")
+                    self.assertEqual(book2["plan"]["entry"]["entry_price_basis"], "open")
+
+                # Reject missing/bad confirmed_close, forward clock >= open, future evidence, bad holdings, >100 observe, NaN
+                for kwargs in (
+                    {"entry_params": {**base_entry, "confirmation": {"basis": "close", "op": "ge", "price": 100000}}},
+                    {"entry_params": {**close_entry, "entry_price_basis": "close"}},
+                    {"clock": lambda: fixtures.at(day, "10:30")},
+                    {"evidence": fixtures.evidence(day, "08:50"), "clock": lambda: fixtures.at(day, "08:30")},
+                    {"holdings": [{"symbol": "005930"}]},
+                    {"observe": [{"symbol": f"{i:06d}"} for i in range(100001, 100101)]},
+                    {"candidate": {**base_candidate, "score": float("nan")}},
+                ):
+                    with self.subTest(rejected=kwargs), self.assertRaises(ValueError):
+                        prep.build_plan_draft(
+                            session_info=sess_info,
+                            market={"permission": "selective", "groups": ["운송장비"], "context": "업종 차별화"},
+                            sectors="운송장비 상대강도 1위",
+                            candidate=kwargs.get("candidate", base_candidate),
+                            entry_params=kwargs.get("entry_params", base_entry),
+                            risk_spec=base_risk,
+                            holdings=kwargs.get("holdings", ()),
+                            observe=kwargs.get("observe", ()),
+                            evidence=kwargs.get("evidence"),
+                            clock=kwargs.get("clock", lambda: fixtures.at(day, "08:30")),
+                        )
 
     def test_plan_aware_observer_monitors_holdings_and_preapproved_entry_and_links_prior_outcome(self):
         case = fixtures.MnfOperationsTests()
@@ -739,6 +844,75 @@ class Stage1PrepAndObserverTests(unittest.TestCase):
         self.assertEqual(checks["005930"]["state"], "missing")
         self.assertEqual(checks["000660"]["state"], "missing")
 
+    def test_holding_quote_failure_keeps_alert_and_never_shows_nothing_to_check(self):
+        case = fixtures.MnfOperationsTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        root, day, prev, at = case.root, fixtures.MONDAY, "2025-03-07", fixtures.at
+        plan = case.plan(day, prev)
+        plan["mode"] = "forward"
+        plan["entry"]["manual_required"] = False
+        plan["entry"]["first_check_at"] = at(day, "09:05")
+        with patch.object(mnf, "now", return_value=at(day, "08:30")):
+            mnf.freeze(root, plan)
+        calendar = {
+            "source": "synthetic exchange calendar",
+            "sessions": [{"date": day, "previous_close": at(prev, "15:30"),
+                          "open": at(day, "09:00"), "close": at(day, "15:30")}],
+        }
+        queue = DeliveryQueue(root / "delivery.sqlite3")
+        quotes = {
+            "005930": {"status": "ok", "price_krw": 96, "trading_state": "traded", "forced_exclusions": []},
+            "000660": {"status": "ok", "price_krw": 98, "trading_state": "traded", "forced_exclusions": []},
+        }
+
+        def fetch(query):
+            if query["op"] == "index_daily":
+                return {"status": "ok", "bars": [{"date": prev, "index_close": "5200.00", "turnover_provider_units": 100}]}
+            if query["op"] == "index_snapshot":
+                return {"status": "ok", "index_level": "5200.00", "change_pct": "0.00",
+                        "advancing": 400, "declining": 400, "unchanged": 40, "turnover_provider_units": 50}
+            return quotes[query["symbol"]]
+
+        msg_seq = iter(range(1, 20))
+
+        def drain_as_sent():
+            item = queue.claim("222")
+            if item is not None:
+                queue.finish("222", item["id"], item["attempt"], "sent", message_id=next(msg_seq))
+            return item
+
+        with patch.object(mnf, "now", return_value=at(day, "08:50")):
+            mnf_observer.tick(root, calendar, fetch, clock=lambda: at(day, "08:50"), chat_id="222")
+        self.assertIsNotNone(drain_as_sent())
+
+        # 09:05: holding 005930 triggers watch protection
+        with patch.object(mnf, "now", return_value=at(day, "09:05")):
+            mnf_observer.tick(root, calendar, fetch, clock=lambda: at(day, "09:05"), chat_id="222")
+        alert09 = drain_as_sent()["text"]
+        self.assertIn("보유 005930 · 사전 조건 충족", alert09)
+
+        # 10:00: holding 005930 quote fails while entry 000660 succeeds (unmet).
+        # MUST alert missing holding status instead of emitting a false "해제됐어요" notice!
+        quotes["005930"] = {"status": "error", "error": "timeout"}
+        with patch.object(mnf, "now", return_value=at(day, "10:00")):
+            mnf_observer.tick(root, calendar, fetch, clock=lambda: at(day, "10:00"), chat_id="222")
+        alert10 = drain_as_sent()["text"]
+        self.assertIn("보유 005930 · 미확인", alert10)
+        self.assertNotIn("해제됐어요", alert10)
+
+        # 10:01: /invest home must NOT claim "지금 확인할 일 없음" while holding quote is missing
+        with patch.object(mnf, "now", return_value=at(day, "10:01")):
+            home = mnf_gateway.Runtime(root, {"user_id": "111", "chat_id": "222"}).home(day, at(day, "10:01"))
+        rendered = presentation.render_home(home)
+        self.assertIn("보유 005930 · 미확인", rendered)
+        self.assertNotIn("지금 확인할 일 없음", rendered)
+
+        # 10:06: after 5m fresh_until expires, missing holding alert stays active (no false cleared alert)
+        with patch.object(mnf, "now", return_value=at(day, "10:06")):
+            mnf_observer.tick(root, calendar, fetch, clock=lambda: at(day, "10:06"), chat_id="222")
+        self.assertIsNone(queue.claim("222"))
+
 
 class ReleaseAndCliBoundaryTests(unittest.TestCase):
     def test_cli_size_command_and_mcp_size_tool(self):
@@ -838,6 +1012,59 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
             self.assertEqual(rc_bad, 1)
             self.assertEqual(json.loads(err.getvalue())["status"], "error")
 
+            # NaN inside JSON input must exit 1 with JSON error on stderr (never crash with traceback)
+            nan_path = root / "nan.json"
+            nan_path.write_text(json.dumps({**valid_spec, "candidate": {**valid_spec["candidate"], "x": float("nan")}}))
+            with redirect_stderr(StringIO()) as err:
+                rc_nan = mnf_cli.main(["--store", str(store), "draft", str(nan_path)])
+            self.assertEqual(rc_nan, 1)
+            self.assertEqual(json.loads(err.getvalue())["status"], "error")
+
+            # End-to-end CLI subprocess: draft (with close-basis confirmation) -> freeze in temp store
+            repo = Path(__file__).resolve().parents[1]
+            with patch.object(journal, "now", return_value=at(prev, "17:00")):
+                doc = root / "005380.md"
+                doc.write_text("# s-005380-v1\n\n운송장비 주도주 돌파 가설 · manual_required\n")
+                frozen_sc = journal.freeze(store, "s-005380", 1, doc, at("2025-03-31", "15:30"))
+            e2e_spec = {
+                **valid_spec,
+                "mode": "synthetic",
+                "candidate": {
+                    **valid_spec["candidate"],
+                    "scenario": {"id": "s-005380", "version": 1, "plan_sha256": frozen_sc["plan_sha256"]},
+                },
+                "observe": [],
+                "entry_params": {
+                    **valid_spec["entry_params"],
+                    "confirmation": {"basis": "close", "op": "ge", "price": 100000},
+                    "confirmed_close": {
+                        "venue": "KRX", "basis": "close", "state": "traded", "price": 100500,
+                        "evidence": {"source": "KIS confirmed close", "at": at(prev, "15:30"),
+                                     "available_at": at(prev, "17:30"), "finality": "final"},
+                    },
+                    "entry_price_basis": "open",
+                },
+            }
+            e2e_spec_path = root / "e2e-draft.json"
+            write(e2e_spec_path, e2e_spec)
+            draft_proc = subprocess.run(
+                ["/usr/bin/python3", "-B", "-m", "research.mnf", "--store", str(store), "draft", str(e2e_spec_path)],
+                cwd=repo, capture_output=True, text=True, check=True,
+            )
+            draft_out = json.loads(draft_proc.stdout)
+            self.assertEqual(draft_out["status"], "draft_unapproved")
+            self.assertFalse(draft_out["order_authorized"])
+            plan_path = root / "e2e-plan.json"
+            write(plan_path, draft_out["plan"])
+            freeze_proc = subprocess.run(
+                ["/usr/bin/python3", "-B", "-m", "research.mnf", "--store", str(store), "freeze", str(plan_path)],
+                cwd=repo, capture_output=True, text=True, check=True,
+            )
+            frozen_out = json.loads(freeze_proc.stdout)
+            self.assertEqual(frozen_out["plan"]["entry"]["risk"]["quantity"], 9)
+            self.assertEqual(frozen_out["plan"]["entry"]["confirmation"]["basis"], "close")
+            self.assertFalse(frozen_out["order_authorized"])
+
             # Abbreviated --rev must be rejected by allow_abbrev=False
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as cm:
                 mnf_cli.main(["--store", str(store), "week", day, "--rev", str(spec_path)])
@@ -879,6 +1106,7 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
         settings = json.loads((repo / "operate/agy-ops.settings.json").read_text(encoding="utf-8"))
         perms = settings["permissions"]
         self.assertIn("write_file(*)", perms["deny"])
+        self.assertIn("edit_file(*)", perms["deny"])
 
         def extract_patterns(entries):
             patterns = []
@@ -918,6 +1146,12 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
             "./invest week 2026-12-07 --rev /tmp/w.json",
             "./invest week 2026-12-07 --r /tmp/w.json",
             "./invest week 2026-12-07 -\\-review /tmp/w.json",
+            "./invest week 2026-12-07 ''--rev''iew /tmp/w.json",
+            "./invest week 2026-12-07 \"\"--rev''iew /tmp/w.json",
+            "./invest week 2026-12-07 \"\"--r''eview=/tmp/w.json",
+            "./invest --store /tmp/s week 2026-12-07 ''--rev''iew /tmp/w.json",
+            "./invest week ''--rev''iew /tmp/w.json 2026-12-07",
+            "./invest week -h",
             "./invest freeze /tmp/plan.json",
             "./invest record 2026-12-09 decision /tmp/d.json",
             "./invest brief 2026-12-09; id",
