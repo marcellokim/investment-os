@@ -4,19 +4,19 @@
 
 시나리오 밖의 자료는 [시장 기본 규칙](mnf-market-rules.md)과 [AI 판단 지침](mnf-ai-market-judgment.md)에서 주제별로 보기 쉽게 연결했다. 각 절의 근거는 원문·기존 원장·공식 기관 문서를 표시한다.
 
-2026-12-04 KST에 공개 「매매기법」 1–33편을 개별 열람하고 본문 대조표에 추가했다. 두 문서 합계는 고유 글 **215편**, 본문 근거 **205편**, 목차 **10편**이다. 기존 원문 7편은 교차 확인에 사용했으며 새로 집계하지 않았다. [매매기법 글별 본문 대조](mnf-trading-techniques.md#게시글별-본문-대조)
+2026-12-04 KST에 공개 「매매기법」 1–33편을 개별 열람하고 본문 대조표에 추가했다. 2026-12-11 KST에 공개 「실전매매운영메뉴얼」 2편, 「리스크관리」 2편, 「호가.체결」 1편을 `aside`로 개별 열람해 하단에 추가했다. 두 문서 합계는 누적 고유 글 **220편**, 본문 근거 **209편**, 목차 **11편**이다(인라인 이미지 미판독). 기존 원문 7편은 교차 확인에 사용했으며 새로 집계하지 않았다. [매매기법 글별 본문 대조](mnf-trading-techniques.md#게시글별-본문-대조) · [단계 1 방법론 정제 및 격차 설계](mnf-stage1-system-synthesis.md)
 
 ## 검수 범위
 
 - [전체 범위 원장](mnf-corpus-study.md)의 6,681편은 2026-12-01 화면 표시 총계다. [분류 스냅샷](mnf-category-inventory.csv)은 카테고리 집계이며 게시글 ID의 전체 목록은 미확보다.
-- 기존 MNF 연구 문서에 나타난 고유 ID 160편을 모두 대조했다. 이번 공개 화면에서 새로 확인한 ID 22편을 더해 이 원장에는 **182편**이 있다.
-- 공개 텍스트 본문 근거는 **172편**이다. 이번 직접 대조 38편, 직전 작업의 공개 화면 대조 8편, 기존 글별 또는 테마별 본문 검토 기록 126편이다. 나머지 10편은 목차다. 이미지·차트·영상의 전문 판독은 별도다.
+- 2026-12-03 KST 기준 기존 MNF 연구 문서의 고유 ID 160편과 신규 공개 화면 22편(182편: 본문 근거 172편, 목차 10편)에, 2026-12-11 KST `aside` 개별 공개 열람 5편(본문 근거 4편, 목차 1편)을 더해 이 원장에는 **187편**이 있다.
+- 이 원장의 공개 텍스트 본문 근거는 **176편**(목차 11편)이며, 별도 [매매기법 본문 대조](mnf-trading-techniques.md#게시글별-본문-대조) 33편을 합산하면 누적 **220편**(본문 근거 209편, 목차 11편)이다. 이미지·차트·영상의 전문 판독은 별도다.
 - 본문 상태는 실제 근거의 범위다. 기존 독해 요지의 대조를 이번 원문 재열람으로 세지 않는다. 요지에 등장하는 기준 수치·성과·주문의 실제 가능성은 별도 검증 대상이다.
 - 이번 열람에서 목차의 내용과 본문 연결 유무를 확인한 직장인 스윙 실전서는 목차로 유지했다. 운영학교 소개 글은 공개 소개 본문까지 대조했으며, 소개된 과목의 모든 본문을 검수한 범위에 포함하지 않는다.
 
 ## 글별 확인 결과
 
-별칭 S는 스윙 원장, W는 직장인 스윙, I는 입력 원장, K는 시장 구조 독해, T는 시스템매매, Z는 전 과목 연결, G는 실전 지식 공백, L은 기존 설계 메모다. 같은 원문에 별칭이 여러 개여도 아래에는 한 행만 둔다. 항목 이름을 클릭하면 원문을 열고, 규칙 번호로 언제 적용·보류하는지 볼 수 있다.
+별칭 S는 스윙 원장, W는 직장인 스윙, I는 입력 원장, K는 시장 구조 독해, T는 시스템매매, Z는 전 과목 연결, G는 실전 지식 공백, L은 기존 설계 메모, O는 2026-12-11 운영·리스크·호가체결 추가 열람이다. 같은 원문에 별칭이 여러 개여도 아래에는 한 행만 둔다. 항목 이름을 클릭하면 원문을 열고, 규칙 번호로 언제 적용·보류하는지 볼 수 있다.
 
 | 별칭 | 제목과 원문 ID | 근거 범위 | 판단·운영에 남긴 요지 | 연결 규칙 |
 | --- | --- | --- | --- | --- |
@@ -202,6 +202,11 @@
 | W27 | 51-5. 천재성보다 구조, 의욕보다 반복이 중요하다 · [224306732163](https://m.blog.naver.com/mnf_institute/224306732163) | 이번 본문 | 피곤한 날의 후보 제한, 놓친 날의 추격 금지, 이익 난 날의 일부 실현·잔량 계획이 실제로 작동했는지 본다. 여러 조건에서 같은 방식으로 기록해야 실패 원인을 좁힐 수 있다. | [B23](mnf-scenario-judgment-rules.md#b23) [B13](mnf-scenario-judgment-rules.md#b13) [V05](mnf-scenario-judgment-rules.md#v05) |
 | W28 | 51-6. 직장인 스윙의 최종 목표는 자유가 아니라 안정된 역량이다 · [224306734316](https://m.blog.naver.com/mnf_institute/224306734316) | 이번 본문 | 상승장의 손익과 다른 국면에서도 남는 관찰·진입·위험·생활 관리 역량을 구별한다. 직장과 일상에 대한 압박으로 성과 목표나 거래 위험을 끌어올리지 않는다. | [V20](mnf-scenario-judgment-rules.md#v20) [B15](mnf-scenario-judgment-rules.md#b15) [B06](mnf-scenario-judgment-rules.md#b06) |
 | W29 | 0-1. 왜 직장인의 매매는 늘 시간 부족에서 무너지는가 · [224296007636](https://m.blog.naver.com/mnf_institute/224296007636) | 이번 본문 | 업무 중 관측이 끊기면 장중 움직임을 해석하고 바로 대응하는 전략의 전제가 사라진다. 실제로 볼 수 있는 시간에서 판단과 보호를 이어갈 수 있는 구조를 설계한다. | [E21](mnf-scenario-judgment-rules.md#e21) [C11](mnf-scenario-judgment-rules.md#c11) [B06](mnf-scenario-judgment-rules.md#b06) [V14](mnf-scenario-judgment-rules.md#v14) |
+| O01 | 실전매매 운영 매뉴얼 (목차) · [224321393198](https://m.blog.naver.com/mnf_institute/224321393198) | 목차 (2026-12-11) | 제1~8부 37장 전체 지도. 제6부에서 실전 경보를 **시장·구조·계좌·상태 4대 경보**로 분리해 금지행동·루틴·복기와 연결한다. | [M01](mnf-scenario-judgment-rules.md#m01) [R10](mnf-scenario-judgment-rules.md#r10) [B15](mnf-scenario-judgment-rules.md#b15) |
+| O02 | 1장. 실전매매란 무엇인가 · [224419859036](https://m.blog.naver.com/mnf_institute/224419859036) | 본문 (2026-12-11) | 실전매매는 예측이 아니라 대응의 기술이며, 수익보다 생존이 먼저다. 장전 준비의 본질은 장중 결정을 장전에 미리 내리는 것이며, 하루 최대 손실·1회 손실 한도·최대 매매 횟수·연속 손실 중단 기준을 사전에 고정해 반복 가능성을 확보한다(이미지 1장 미판독). | [A08](mnf-scenario-judgment-rules.md#a08) [R01](mnf-scenario-judgment-rules.md#r01) [R10](mnf-scenario-judgment-rules.md#r10) [B23](mnf-scenario-judgment-rules.md#b23) [V15](mnf-scenario-judgment-rules.md#v15) |
+| O03 | 리스크 관리 10대 원칙 카드 · [224280147854](https://m.blog.naver.com/mnf_institute/224280147854) | 본문 (2026-12-11) | 종료 기준 없는 진입 금지, 비중은 확신이 아닌 제한으로 결정, 손실 시 먼저 종료 후 해석, 손실 직후 만회 금지, **수익 뒤 과신·기준 완화 금지**, 애매하면 미진입, 일일 손실 한도 초과 시 즉시 중단, 결과보다 구조 선복기(이미지 1장 미판독). | [R01](mnf-scenario-judgment-rules.md#r01) [R02](mnf-scenario-judgment-rules.md#r02) [R10](mnf-scenario-judgment-rules.md#r10) [R11](mnf-scenario-judgment-rules.md#r11) [B03](mnf-scenario-judgment-rules.md#b03) [B05](mnf-scenario-judgment-rules.md#b05) [B08](mnf-scenario-judgment-rules.md#b08) |
+| O04 | 9-7. 원칙 위반을 어떻게 다뤄야 하는가 · [224280124421](https://m.blog.naver.com/mnf_institute/224280124421) | 본문 (2026-12-11) | 원칙 위반을 결과와 분리해 행동 단위로 기록하고 출발 감정을 확인한다. 위반은 **장중 즉시 중단 대상**과 **장후 복기 대상**으로 나누며, 반복 위반은 자책이 아니라 **수정 문장 + 구조적 제한(비중 상한 축소·재진입 금지 시간·절차 제약)**으로 연결한다(이미지 1장 미판독). | [B08](mnf-scenario-judgment-rules.md#b08) [B09](mnf-scenario-judgment-rules.md#b09) [B13](mnf-scenario-judgment-rules.md#b13) [B14](mnf-scenario-judgment-rules.md#b14) [B17](mnf-scenario-judgment-rules.md#b17) [R10](mnf-scenario-judgment-rules.md#r10) |
+| O05 | 실전 패턴 (호가창·체결창 실전서) · [224359964821](https://m.blog.naver.com/mnf_institute/224359964821) | 본문 (2026-12-11) | 20개 실전 체결·호가 패턴 정리. 스윙 Stage-1 REST 관점에서는 **시초 3–5분 구조 안착(#7/#9/#16)**, **오후·종가 마감 질(#8/#19/#20)**, **상단 소모·분배(#10/#14) vs 박스 압축(#3)**, **저점 스윕 회복(#11) vs 재붕괴(#12)**가 핵심이며, 허수 벽(#4/#18) 등 틱 전용 패턴은 Stage-1 제외(이미지 1장 미판독). | [E04](mnf-scenario-judgment-rules.md#e04) [E05](mnf-scenario-judgment-rules.md#e05) [E19](mnf-scenario-judgment-rules.md#e19) [P07](mnf-scenario-judgment-rules.md#p07) [P12](mnf-scenario-judgment-rules.md#p12) [H02](mnf-scenario-judgment-rules.md#h02) |
 
 ## 이어서 검수할 단위
 
