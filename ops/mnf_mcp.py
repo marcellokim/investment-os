@@ -23,9 +23,11 @@ from research.mnf_prep import (
     market_survey as run_market_survey,
     screen_symbols as run_screen_symbols,
 )
-from research.mnf_rules import size_long_plan as run_size_long_plan
+from research.mnf_review import analyze_week as run_analyze_week
+from research.mnf_rules import portfolio_risk_summary as run_portfolio_risk, size_long_plan as run_size_long_plan
 from research.mnf_screen import LOOKBACK, RULE_VERSION, candidate_metrics, market_metrics
 from research.mnf_workflow import DEFAULT_FIXTURE, replay
+from research.scenarios.data import DEFAULT_ROOT
 
 KST = ZoneInfo('Asia/Seoul')
 DRAFT_ID = re.compile(r'mnf-screen-[a-f0-9]{64}')
@@ -326,6 +328,39 @@ def draft_plan_tool(spec: dict, *, clock=None) -> dict:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
+def week_review_tool(monday: str, reveal_outcomes: bool = False, *, root: Path | None = None) -> dict:
+    """Read-only dual-blind weekly review analysis (B08/Z06); never authorizes orders."""
+    try:
+        root_path = root.resolve() if root is not None else DEFAULT_ROOT.resolve()
+        return run_analyze_week(root_path, monday, reveal_outcomes=reveal_outcomes)
+    except (OSError, KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def portfolio_risk_tool(spec: dict) -> dict:
+    """Pure portfolio Open R, concentration and circuit-breaker check; never authorizes orders."""
+    try:
+        if not isinstance(spec, dict) or 'holdings' not in spec:
+            raise ValueError("spec requires 'holdings'")
+        return run_portfolio_risk(**spec)
+    except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def orderbook_tool(symbol: str, *, fetch=None) -> dict:
+    """Read-only KRX top-5 asking price & spread snapshot via local KIS socket."""
+    try:
+        if not isinstance(symbol, str) or not re.fullmatch(r'[0-9]{6}', symbol):
+            raise ValueError('symbol must be a six-digit KRX stock code')
+        reader = _kis_socket_fetch() if fetch is None else fetch
+        reply = reader({'op': 'asking_price', 'symbol': symbol})
+        if not isinstance(reply, dict):
+            raise ValueError('invalid market reply')
+        return {**reply, 'order_authorized': False}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
 def monitor_health() -> dict:
     return {'state': 'blocked', 'scope': 'KRX public KIS WebSocket', 'stream_active': False,
             'reason': 'verified secure live transport not configured', 'last_event_at': None}
@@ -410,9 +445,9 @@ def main() -> None:
         session_info: dict,
         market: dict,
         sectors: str,
-        candidate: dict,
-        entry_params: dict,
-        risk_spec: dict,
+        candidate: dict | None = None,
+        entry_params: dict | None = None,
+        risk_spec: dict | None = None,
         holdings: list[dict] | None = None,
         observe: list[dict] | None = None,
         excluded: list[dict] | None = None,
@@ -420,6 +455,7 @@ def main() -> None:
         prepared_by: str = 'Investment OS AI draft',
         evidence: dict | None = None,
         mode: str = 'forward',
+        no_entry_reason: str | None = None,
     ) -> dict:
         """Assemble an unapproved freeze-compatible Stage-1 MNF plan draft with exact risk sizing."""
         spec = {
@@ -432,6 +468,8 @@ def main() -> None:
             'prepared_by': prepared_by,
             'mode': mode,
         }
+        if no_entry_reason is not None:
+            spec['no_entry_reason'] = no_entry_reason
         if holdings is not None:
             spec['holdings'] = holdings
         if observe is not None:
@@ -448,6 +486,21 @@ def main() -> None:
     def get_monitor_health() -> dict:
         """Read the live KIS WebSocket capability state; does not connect or issue keys."""
         return monitor_health()
+
+    @mcp.tool()
+    def analyze_mnf_week_review(monday: str, reveal_outcomes: bool = False) -> dict:
+        """Analyze a Monday ISO week with dual-blind guarantees (B08/Z06); read-only."""
+        return week_review_tool(monday, reveal_outcomes=reveal_outcomes)
+
+    @mcp.tool()
+    def check_portfolio_risk(spec: dict) -> dict:
+        """Check portfolio Open R, common-factor concentration and circuit breakers; read-only."""
+        return portfolio_risk_tool(spec)
+
+    @mcp.tool()
+    def inspect_krx_orderbook(symbol: str) -> dict:
+        """Read live KRX 5-level orderbook spread and liquidity via local KIS socket."""
+        return orderbook_tool(symbol)
 
     mcp.run(transport='stdio')
 

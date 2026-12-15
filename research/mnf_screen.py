@@ -3,6 +3,8 @@ from datetime import date
 from decimal import Context, Decimal, InvalidOperation, localcontext
 import re
 
+from research.mnf_structure import analyze_daily_structure
+
 RULE_VERSION = 'mnf-daily-screen-research-v1'
 STAGE1_RULE_VERSION = 'mnf-daily-screen-research-v2'
 LOOKBACK = 20
@@ -93,12 +95,14 @@ def candidate_metrics(
     min_avg_turnover_krw: Decimal | str | int | None = None,
     forced_exclusions: list[str] | tuple[str, ...] = (),
     extended: bool | None = None,
+    turnover_by_day: dict[str, int] | None = None,
+    include_structure: bool = False,
 ) -> dict:
     with localcontext(Context(prec=38)):
         exclusions = _parse_exclusions(forced_exclusions)
         min_turnover = parse_min_turnover(min_avg_turnover_krw)
         if extended is None:
-            extended = min_turnover is not None or bool(exclusions)
+            extended = min_turnover is not None or bool(exclusions) or include_structure or turnover_by_day is not None
         stock, index = _parse(stock_csv, end), _parse(index_csv, end)
         prior, latest = stock[:-1], stock[-1]
         opening, _, _, close, volume = latest
@@ -106,7 +110,21 @@ def candidate_metrics(
         sma = sum(bar[3] for bar in prior) / LOOKBACK
         valid_volume = volume > 0 and all(bar[4] > 0 for bar in prior)
         relative_volume = volume * LOOKBACK / sum(bar[4] for bar in prior) if valid_volume else None
-        avg_turnover = sum(bar[3] * bar[4] for bar in prior) / LOOKBACK if valid_volume else None
+
+        stock_days_prior = [line.split(b',')[0].decode('ascii') for line in stock_csv.splitlines()[end - LOOKBACK:end]]
+        if (
+            isinstance(turnover_by_day, dict)
+            and all(isinstance(turnover_by_day.get(d), int) and turnover_by_day[d] >= 0 for d in stock_days_prior)
+        ):
+            avg_turnover = Decimal(sum(turnover_by_day[d] for d in stock_days_prior)) / LOOKBACK
+            turnover_basis = 'provider_acml_tr_pbmn'
+        elif valid_volume:
+            avg_turnover = sum(bar[3] * bar[4] for bar in prior) / LOOKBACK
+            turnover_basis = 'adjusted_close_x_volume_proxy'
+        else:
+            avg_turnover = None
+            turnover_basis = 'unavailable'
+
         avg_range_pct = sum((bar[1] - bar[2]) / bar[3] * 100 for bar in prior) / LOOKBACK
         stock_return, index_return = _return(stock), _return(index)
         # Compare exact return ratios by cross multiplication, not rounded display values.
@@ -153,9 +171,14 @@ def candidate_metrics(
                               if prior_high > prior_low else None)
             result.update({
                 'avg_turnover_krw_20d': _fmt(avg_turnover) if avg_turnover is not None else None,
+                'turnover_basis': turnover_basis,
                 'avg_range_pct_20d': _fmt(avg_range_pct),
                 'distance_from_prior_high_pct': _fmt(distance_from_high),
                 'range_position_pct': _fmt(range_position) if range_position is not None else None,
                 'forced_exclusions': exclusions,
             })
+        if include_structure:
+            result['structure'] = analyze_daily_structure(
+                stock_csv, end, turnover_by_day=turnover_by_day,
+            )
         return result

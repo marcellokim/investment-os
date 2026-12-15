@@ -10,10 +10,12 @@ import subprocess
 
 FILES = (
     "ops/hermes_mnf", "ops/systemd", "ops/mnf_backup.py", "ops/mnf_delivery.py", "ops/mnf_gateway.py",
-    "ops/mnf_notify.py", "ops/mnf_observer.py", "ops/kis_market_service.py", "ops/kis_quote_check.py",
-    "ops/kis_market_install.sh", "ops/kis-investment-market.service", "ops/kis-investment-market.socket",
+    "ops/mnf_ingest.py", "ops/mnf_inputs.py", "ops/mnf_notify.py", "ops/mnf_observer.py",
+    "ops/kis_market_service.py", "ops/kis_quote_check.py", "ops/kis_market_install.sh",
+    "ops/kis-investment-market.service", "ops/kis-investment-market.socket",
     "research/mnf.py", "research/mnf_operations.py", "research/mnf_decisions.py", "research/mnf_rules.py",
-    "research/mnf_screen.py", "research/mnf_prep.py", "research/swing_replay.py",
+    "research/mnf_screen.py", "research/mnf_structure.py", "research/mnf_prep.py", "research/mnf_review.py",
+    "research/swing_replay.py",
     "research/scenarios/__main__.py", "research/scenarios/data.py", "research/scenarios/fills.py",
     "research/scenarios/fixtures.py", "research/scenarios/journal.py", "research/scenarios/order_ledger.py",
     "research/scenarios/rehearsal.py", "research/scenarios/rules.py",

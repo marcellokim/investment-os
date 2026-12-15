@@ -19,7 +19,9 @@ HOST = 'openapi.koreainvestment.com'
 PORT = 9443
 TOKEN_PATH = '/oauth2/tokenP'
 QUOTE_PATH = '/uapi/domestic-stock/v1/quotations/inquire-price'
+ASKING_PRICE_PATH = '/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn'
 TR_ID = 'FHKST01010100'
+ASKING_TR_ID = 'FHKST01010200'
 DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice'
 INDEX_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice'
 INDEX_SNAPSHOT_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-price'
@@ -182,12 +184,76 @@ def session_date(value):
         raise ProbeError('invalid session date') from None
 
 
-def recent_window(through, today=None):
+def recent_window(through, today=None, *, allow_today=False):
     end = session_date(through)
     today = today or datetime.now(SEOUL).date()
-    if not today - timedelta(days=14) <= end < today or end.weekday() >= 5:
+    in_range = (today - timedelta(days=14) <= end <= today) if allow_today else (today - timedelta(days=14) <= end < today)
+    if not in_range or end.weekday() >= 5:
         raise ProbeError('choose a past weekday within 14 days; current session excluded')
-    return end - timedelta(days=83), end
+    return end - timedelta(days=115), end
+
+
+def _asking_price(symbol, headers):
+    if not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    path = ASKING_PRICE_PATH + '?' + urlencode({'FID_COND_MRKT_DIV_CODE': 'J', 'FID_INPUT_ISCD': symbol})
+    reply = _request_json('asking price', 'GET', path, headers={**headers, 'tr_id': ASKING_TR_ID})
+    if reply.get('rt_cd') != '0':
+        raise ProbeError('asking price: KIS rejected')
+    output1 = reply.get('output1')
+    output2 = reply.get('output2')
+    if isinstance(output2, list) and len(output2) == 1:
+        output2 = output2[0]
+    if not isinstance(output1, dict) or (output2 is not None and not isinstance(output2, dict)):
+        raise ProbeError('asking price: invalid response shape')
+    if isinstance(output2, dict) and output2.get('stck_shrn_iscd') and output2.get('stck_shrn_iscd') != symbol:
+        raise ProbeError('asking price: symbol mismatch')
+
+    def _uint(mapping, key):
+        raw = mapping.get(key)
+        if isinstance(raw, str) and UNSIGNED_INT.fullmatch(raw):
+            return int(raw)
+        return None
+
+    ask_levels = [(_uint(output1, f'askp{i}'), _uint(output1, f'askp_rsqn{i}')) for i in range(1, 6)]
+    bid_levels = [(_uint(output1, f'bidp{i}'), _uint(output1, f'bidp_rsqn{i}')) for i in range(1, 6)]
+    best_ask, best_bid = ask_levels[0][0], bid_levels[0][0]
+    if best_ask is None or best_bid is None or best_ask <= 0 or best_bid <= 0 or best_ask < best_bid:
+        raise ProbeError('asking price: invalid top of book')
+    mid = Decimal(best_ask + best_bid) / Decimal(2)
+    spread = best_ask - best_bid
+    spread_bps = f"{(Decimal(spread) / mid * Decimal(10000)):.2f}"
+    top5_ask_val = sum(px * qty for px, qty in ask_levels if px is not None and qty is not None)
+    top5_bid_val = sum(px * qty for px, qty in bid_levels if px is not None and qty is not None)
+    result = {
+        'status': 'ok',
+        'source': 'KIS live REST',
+        'requested_symbol': symbol,
+        'market': 'KRX',
+        'best_ask_krw': best_ask,
+        'best_bid_krw': best_bid,
+        'best_ask_qty': ask_levels[0][1] or 0,
+        'best_bid_qty': bid_levels[0][1] or 0,
+        'spread_krw': spread,
+        'spread_bps': spread_bps,
+        'top5_ask_value_krw': top5_ask_val,
+        'top5_bid_value_krw': top5_bid_val,
+        'total_ask_qty': _uint(output1, 'total_askp_rsqn'),
+        'total_bid_qty': _uint(output1, 'total_bidp_rsqn'),
+        'finality': 'unverified_snapshot',
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+    }
+    if isinstance(output2, dict):
+        if (prpr := _uint(output2, 'stck_prpr')) is not None and prpr > 0:
+            result['price_krw'] = prpr
+        if (exp_px := _uint(output2, 'antc_cnpr')) is not None:
+            result['expected_price_krw'] = exp_px
+        if (exp_vol := _uint(output2, 'antc_vol')) is not None:
+            result['expected_volume'] = exp_vol
+        vi = output2.get('vi_cls_code')
+        if isinstance(vi, str) and re.fullmatch(r'[A-Za-z0-9]{1,8}', vi):
+            result['vi_cls_code'] = vi
+    return result
 
 
 def _index_snapshot(code, headers):
@@ -266,7 +332,7 @@ def _calendar_day(day, headers):
             'fetched_at_utc': datetime.now(UTC).isoformat()}
 
 
-def _daily_series(headers, symbol, *, index, start=HISTORY_START, end=HISTORY_END):
+def _daily_series(headers, symbol, *, index, start=HISTORY_START, end=HISTORY_END, turnover=None):
     stage, endpoint, tr_id, market = (
         ('index daily', INDEX_PATH, 'FHKUP03500100', 'U') if index
         else ('stock daily', DAILY_PATH, 'FHKST03010100', 'J')
@@ -281,7 +347,7 @@ def _daily_series(headers, symbol, *, index, start=HISTORY_START, end=HISTORY_EN
               else ('stck_oprc', 'stck_hgpr', 'stck_lwpr', 'stck_clpr'))
     data = {}
     cursor = end
-    for _ in range(2 if index else 1):
+    for _ in range(3 if index else 2):
         params['FID_INPUT_DATE_2'] = cursor.strftime('%Y%m%d')
         reply = _request_json(stage, 'GET', endpoint + '?' + urlencode(params), headers={**headers, 'tr_id': tr_id})
         if reply.get('rt_cd') != '0':
@@ -292,7 +358,7 @@ def _daily_series(headers, symbol, *, index, start=HISTORY_START, end=HISTORY_EN
         output = reply.get('output2')
         if not isinstance(output, list) or not 1 <= len(output) <= 100:
             raise ProbeError(f'{stage}: incomplete or invalid daily response')
-        oldest = _merge_daily_page(output, fields, cursor, data, stage, start=start)
+        oldest = _merge_daily_page(output, fields, cursor, data, stage, start=start, turnover=turnover)
         if oldest <= start + timedelta(days=7):
             break
         cursor = oldest - timedelta(days=1)
@@ -303,7 +369,7 @@ def _daily_series(headers, symbol, *, index, start=HISTORY_START, end=HISTORY_EN
     return days, data
 
 
-def _merge_daily_page(output, fields, cursor, data, stage, *, start=HISTORY_START):
+def _merge_daily_page(output, fields, cursor, data, stage, *, start=HISTORY_START, turnover=None):
     oldest = cursor
     for row in output:
         try:
@@ -322,8 +388,42 @@ def _merge_daily_page(output, fields, cursor, data, stage, *, start=HISTORY_STAR
         except (KeyError, TypeError, ValueError):
             raise ProbeError(f'{stage}: invalid or duplicate daily row') from None
         data[day] = ','.join((day, *values)) + '\n'
+        if turnover is not None:
+            raw_turn = row.get('acml_tr_pbmn')
+            if isinstance(raw_turn, str) and UNSIGNED_INT.fullmatch(raw_turn):
+                turnover[day] = int(raw_turn)
         oldest = min(oldest, dt)
     return oldest
+
+
+def _index_history(code, start, end, headers):
+    if not isinstance(code, str) or not INDEX_CODE.fullmatch(code):
+        raise ProbeError('expected a four-digit KIS index code')
+    turnover = {}
+    days, index = _daily_series(headers, code, index=True, start=start, end=end, turnover=turnover)
+    payload = {
+        'status': 'ok',
+        'source': 'KIS live REST',
+        'requested_index_code': code,
+        'from': start.isoformat(),
+        'to': end.isoformat(),
+        'bars': len(days),
+        'index_csv': ''.join(index[d] for d in days),
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+    }
+    if turnover:
+        payload['turnover_by_day'] = turnover
+    return payload
+
+
+def _history_with_turnover(symbol, headers, *, start=HISTORY_START, end=HISTORY_END):
+    stock_turnover = {}
+    index_turnover = {}
+    days, stock = _daily_series(headers, symbol, index=False, start=start, end=end, turnover=stock_turnover)
+    index_days, index = _daily_series(headers, KOSPI, index=True, start=start, end=end, turnover=index_turnover)
+    if days != index_days:
+        raise ProbeError('daily history: stock and index trading dates differ')
+    return days, stock, index, stock_turnover, index_turnover
 
 
 def read_history(symbol, app_key, app_secret, root):

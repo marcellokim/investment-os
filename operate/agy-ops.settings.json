@@ -3,7 +3,7 @@
   "enableTerminalSandbox": true,
   "permissions": {
     "allow": [
-      "command(regex:^\\./(invest|mnf)(\\s+--store\\s+[^\\s;&|`$()<>\\\\\\r\\n]+)?\\s+(brief|day|options|survey|screen|size|draft)(\\s+[^;&|`$()<>\\\\\\r\\n]+)?$)",
+      "command(regex:^\\./(invest|mnf)(\\s+--store\\s+[^\\s;&|`$()<>\\\\\\r\\n]+)?\\s+(brief|day|options|survey|screen|size|draft|review|portfolio-risk)(\\s+[^;&|`$()<>\\\\\\r\\n]+)?$)",
       "command(regex:^\\./(invest|mnf)(\\s+--store\\s+[^\\s;&|`$()<>\\\\\\r\\n]+)?\\s+week\\s+[0-9]{4}-[0-9]{2}-[0-9]{2}$)"
     ],
     "deny": [

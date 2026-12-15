@@ -1,7 +1,8 @@
 """Run the MNF index observation stages for an explicitly enrolled calendar."""
 
 import argparse
-from datetime import timedelta
+from datetime import time as clock_time, timedelta
+from decimal import Decimal
 from pathlib import Path
 import json
 import os
@@ -34,7 +35,15 @@ def _tracked_symbols(plan):
     return list(dict.fromkeys(symbols))
 
 
-def _plan_slots(root, session, base_slots):
+def _parse_hhmm(raw, fallback):
+    text_val = raw if isinstance(raw, str) else fallback
+    parsed = clock_time.fromisoformat(text_val)
+    if parsed.tzinfo is not None or parsed.second:
+        raise ValueError("slot time requires HH:MM")
+    return parsed
+
+
+def _plan_slots(root, session, base_slots, *, intraday_interval_minutes=None):
     slots = [("pre_open", "pre_open", base_slots["pre_open"])]
     intraday_slots = [("intraday", "intraday", base_slots["intraday"])]
     plan_file = root / "mnf" / "days" / session["date"] / "plan.json"
@@ -56,6 +65,23 @@ def _plan_slots(root, session, base_slots):
             )
             if has_open_holding and all(item[2] != opening for item in intraday_slots):
                 intraday_slots.append(("open_gap", "intraday", opening))
+            monitoring = plan.get("monitoring") or {}
+            interval = monitoring.get("interval_minutes", intraday_interval_minutes)
+            if _tracked_symbols(plan) and type(interval) is int and 5 <= interval <= 60:
+                aft_t = _parse_hhmm(monitoring.get("afternoon_risk_at"), "14:30")
+                ovn_t = _parse_hhmm(monitoring.get("overnight_risk_at"), "15:20")
+                aft_ts = opening.replace(hour=aft_t.hour, minute=aft_t.minute, second=0, microsecond=0)
+                ovn_ts = opening.replace(hour=ovn_t.hour, minute=ovn_t.minute, second=0, microsecond=0)
+                for special_name, special_ts in (("afternoon_risk", aft_ts), ("overnight_risk", ovn_ts)):
+                    if opening < special_ts < closing and all(item[2] != special_ts for item in intraday_slots):
+                        intraday_slots.append((special_name, "intraday", special_ts))
+                step = timedelta(minutes=interval)
+                cursor = opening + step
+                last_periodic = closing - timedelta(minutes=10)
+                while cursor <= last_periodic:
+                    if all(item[2] != cursor for item in intraday_slots):
+                        intraday_slots.append((f"intraday_{cursor.strftime('%H%M')}", "intraday", cursor))
+                    cursor += step
         except (KeyError, OSError, TypeError, ValueError):
             pass
     intraday_slots.sort(key=lambda item: (item[2], item[0]))
@@ -125,15 +151,33 @@ def _build_checks_and_exceptions(plan, raw, *, checkpoint, closing=False):
             checks[symbol] = {"venue": "KRX", "basis": basis, "state": "no_trade", "price": None}
             ok_count += 1
         else:
-            if wants_open and type(reply.get("open_krw")) is int and reply["open_krw"] > 0:
-                px = reply["open_krw"]
-            elif wants_open:
-                basis = "last"
-                px = reply.get("price_krw")
+            if wants_open:
+                open_px = reply.get("open_krw")
+                if type(open_px) is int and open_px > 0:
+                    px = open_px
+                else:
+                    px = None
+                    exceptions.append({
+                        "kind": "open_missing",
+                        "scope": symbol,
+                        "material": True,
+                        "alarm_class": "state",
+                        "reason": "시초가(open_krw) 미수신 · last 대체 금지",
+                    })
             else:
                 px = reply.get("price_krw")
             if type(px) is int and px > 0:
-                checks[symbol] = {"venue": "KRX", "basis": basis, "state": "traded", "price": px}
+                row = {"venue": "KRX", "basis": basis, "state": "traded", "price": px}
+                for key in ("open_krw", "high_krw", "low_krw", "volume", "turnover_krw", "tick_size_krw"):
+                    val = reply.get(key)
+                    if type(val) is int and val >= 0:
+                        row[key] = val
+                hi = row.get("high_krw")
+                lo = row.get("low_krw")
+                ref_px = reply.get("price_krw") if type(reply.get("price_krw")) is int else px
+                if type(hi) is int and type(lo) is int and hi > lo and lo <= ref_px <= hi:
+                    row["close_position_in_range"] = f"{(Decimal(ref_px - lo) / Decimal(hi - lo)):.4f}"
+                checks[symbol] = row
                 ok_count += 1
             else:
                 checks[symbol] = {"venue": "KRX", "basis": basis, "state": "missing", "price": None}
@@ -142,9 +186,150 @@ def _build_checks_and_exceptions(plan, raw, *, checkpoint, closing=False):
                 "kind": "market_warning",
                 "scope": symbol,
                 "material": None,
+                "alarm_class": "market",
                 "reason": "KIS 시장경고/제외 신호: " + ", ".join(exclusions),
             })
     return checks, exceptions, ok_count
+
+
+def _prior_close_holding_symbols(root, previous):
+    prior_path = root / "mnf" / "days" / previous
+    plan_file = prior_path / "plan.json"
+    if not plan_file.is_file() or not any((prior_path / "post_close").glob("*.json")):
+        return ()
+    try:
+        prior_book = read(plan_file)
+    except (OSError, ValueError):
+        return ()
+    symbols = []
+    for holding in prior_book.get("plan", {}).get("holdings", ()):
+        if any(rule.get("basis") == "close" for rule in holding.get("conditions", ())):
+            sym = holding.get("symbol")
+            if isinstance(sym, str) and sym not in symbols:
+                symbols.append(sym)
+    return tuple(symbols)
+
+
+def _extract_confirmed_close_checks(prior_book, previous, raw):
+    daily = raw.get("prior_holding_daily") or {}
+    if not isinstance(daily, dict):
+        return {}, []
+    day_key = previous.replace("-", "")
+    checks = {}
+    for holding in prior_book["plan"].get("holdings", ()):
+        sym = holding.get("symbol")
+        if not sym or not any(rule.get("basis") == "close" for rule in holding.get("conditions", ())):
+            continue
+        reply = daily.get(sym)
+        if not isinstance(reply, dict) or reply.get("status") != "ok":
+            checks[sym] = {"venue": prior_book["plan"]["session"]["venue"], "basis": "close",
+                           "state": "missing", "price": None}
+            continue
+        csv_text = reply.get("stock_csv")
+        if not isinstance(csv_text, str):
+            checks[sym] = {"venue": prior_book["plan"]["session"]["venue"], "basis": "close",
+                           "state": "missing", "price": None}
+            continue
+        matched_line = next((line for line in csv_text.splitlines() if line.startswith(day_key + ",")), None)
+        if matched_line is None:
+            checks[sym] = {"venue": prior_book["plan"]["session"]["venue"], "basis": "close",
+                           "state": "missing", "price": None}
+            continue
+        parts = matched_line.split(",")
+        try:
+            close_dec = Decimal(parts[4])
+            if close_dec <= 0:
+                raise ValueError
+            px = int(close_dec) if close_dec == close_dec.to_integral_value() else float(close_dec)
+        except (IndexError, ValueError):
+            checks[sym] = {"venue": prior_book["plan"]["session"]["venue"], "basis": "close",
+                           "state": "missing", "price": None}
+            continue
+        checks[sym] = {"venue": prior_book["plan"]["session"]["venue"], "basis": "close",
+                       "state": "traded", "price": px}
+    if not checks:
+        return {}, []
+    prior_close = prior_book["plan"]["session"]["close"]
+    event = {
+        "evidence": input_evidence(f"KIS 시세/{previous}/confirmed_daily", prior_close, raw["available_at"], "final"),
+        "checks": checks,
+    }
+    protections = mnf._protection(prior_book["plan"], event, closing=True)
+    return checks, protections
+
+
+def _prior_close_breach_exceptions(root, previous, raw):
+    prior_path = root / "mnf" / "days" / previous
+    plan_file = prior_path / "plan.json"
+    if not plan_file.is_file() or not any((prior_path / "post_close").glob("*.json")):
+        return []
+    try:
+        prior_book = read(plan_file)
+        _, protections = _extract_confirmed_close_checks(prior_book, previous, raw)
+    except (FileNotFoundError, KeyError, OSError, TypeError, ValueError):
+        return []
+    alerts = []
+    for item in protections:
+        if item["status"] == "condition_met":
+            alerts.append({
+                "kind": "confirmed_close_protection_met",
+                "scope": item["symbol"],
+                "material": True,
+                "alarm_class": "structure",
+                "reason": f"전일 확정 종가 보호 조건 충족: {item.get('planned_response', 'review')} ({item.get('reason', '')})",
+            })
+        elif item["status"] == "missing" and any(
+            rule.get("basis") == "close"
+            for h in prior_book["plan"].get("holdings", ())
+            if h.get("symbol") == item["symbol"]
+            for rule in h.get("conditions", ())
+        ):
+            alerts.append({
+                "kind": "confirmed_close_missing",
+                "scope": item["symbol"],
+                "material": True,
+                "alarm_class": "state",
+                "reason": "전일 보유 종목 확정 종가 미수신",
+            })
+    return alerts
+
+
+def _load_ingest_exceptions(root, day, available):
+    ingest_file = root / "mnf" / "prep" / day / "ingest.json"
+    if not ingest_file.is_file():
+        return []
+    try:
+        payload = read(ingest_file)
+    except (OSError, ValueError):
+        return [{
+            "kind": "ingest_unreadable",
+            "scope": "market",
+            "material": True,
+            "alarm_class": "state",
+            "reason": "사전 수집(ingest.json) 손상 또는 판독 불가",
+        }]
+    avail = payload.get("available_at")
+    if isinstance(avail, str):
+        try:
+            if timestamp(avail) > timestamp(available):
+                return []
+        except ValueError:
+            return []
+    valid = []
+    for item in payload.get("exceptions") or ():
+        if not isinstance(item, dict):
+            continue
+        if all(isinstance(item.get(k), str) and item[k].strip() for k in ("kind", "scope", "reason")):
+            entry = {
+                "kind": item["kind"],
+                "scope": item["scope"],
+                "material": item.get("material"),
+                "reason": item["reason"],
+            }
+            if item.get("alarm_class") in mnf.ALARM_CLASSES:
+                entry["alarm_class"] = item["alarm_class"]
+            valid.append(entry)
+    return valid
 
 
 def _record_prior_outcome(root, previous, raw):
@@ -156,10 +341,15 @@ def _record_prior_outcome(root, previous, raw):
         prior_book = read(plan_file)
         prior_close = prior_book["plan"]["session"]["close"]
         summary = _summarize_market(raw["replies"], "pre_open")
-        mnf.record(root, previous, "outcome", {
+        payload = {
             "evidence": input_evidence(f"KIS 지수/{previous}/confirmed_daily", prior_close, raw["available_at"], "final"),
             "summary": f"익일 장전 확정 지수 일봉 대조: {summary}",
-        })
+        }
+        checks, protections = _extract_confirmed_close_checks(prior_book, previous, raw)
+        if checks:
+            payload["confirmed_close_checks"] = checks
+            payload["confirmed_close_protection"] = protections
+        mnf.record(root, previous, "outcome", payload)
     except (FileNotFoundError, KeyError, OSError, TypeError, ValueError):
         return
 
@@ -201,7 +391,7 @@ def ensure_plan(root, session, at):
     })
 
 
-def collect(previous, phase, fetch, clock, *, symbols=()):
+def collect(previous, phase, fetch, clock, *, symbols=(), prior_holding_symbols=()):
     requested_at = clock()
     replies = {}
     for market, code in MARKETS.items():
@@ -212,6 +402,15 @@ def collect(previous, phase, fetch, clock, *, symbols=()):
         except (OSError, ValueError) as exc:
             replies[market] = {"status": "error", "error_type": type(exc).__name__}
     payload = {"requested_at": requested_at, "available_at": clock(), "replies": replies}
+    if phase == "pre_open" and prior_holding_symbols:
+        prior_daily = {}
+        for symbol in prior_holding_symbols:
+            try:
+                prior_daily[symbol] = fetch({"op": "recent_history", "symbol": symbol, "through": previous})
+            except (OSError, ValueError) as exc:
+                prior_daily[symbol] = {"status": "error", "error_type": type(exc).__name__}
+        payload["prior_holding_daily"] = prior_daily
+        payload["available_at"] = clock()
     if phase != "pre_open" and symbols:
         quotes = {}
         for symbol in symbols:
@@ -252,6 +451,8 @@ def record_stage(root, book, previous, phase, raw, *, deadline, slot_name=None):
         entry = plan.get("entry")
         if slot_name == "open_gap":
             checkpoint = "open_gap"
+        elif slot_name in {"afternoon_risk", "overnight_risk"}:
+            checkpoint = slot_name
         elif slot_name == "entry_check":
             checkpoint = ("open_gap" if entry and timestamp(entry["first_check_at"]) == timestamp(plan["session"]["open"])
                           else "planned_entry")
@@ -264,10 +465,13 @@ def record_stage(root, book, previous, phase, raw, *, deadline, slot_name=None):
                     "kind": "data_missing",
                     "scope": "market",
                     "material": True,
+                    "alarm_class": "state",
                     "reason": "장중 지수 스냅샷 미수신",
                 })
             finality = "final" if ok_quotes > 0 else "missing"
-            fresh_until = (avail_ts + OBSERVATION_WINDOW).isoformat()
+            mon_iv = (plan.get("monitoring") or {}).get("interval_minutes")
+            fresh_window = max(OBSERVATION_WINDOW, timedelta(minutes=mon_iv)) if type(mon_iv) is int else OBSERVATION_WINDOW
+            fresh_until = (avail_ts + fresh_window).isoformat()
         else:
             finality = "provisional" if len(ok) == len(MARKETS) else "missing"
     else:
@@ -281,8 +485,10 @@ def record_stage(root, book, previous, phase, raw, *, deadline, slot_name=None):
     value = {"evidence": evidence}
     market_note = _summarize_market(raw["replies"], phase)
     if phase == "pre_open":
+        pre_exceptions = _prior_close_breach_exceptions(root, previous, {**raw, "available_at": available})
+        pre_exceptions.extend(_load_ingest_exceptions(root, day, available))
         value.update(dict.fromkeys(mnf.PRE_OPEN, "지수 관찰 범위 외 근거는 별도 확인"),
-                     domestic_market=market_note, exceptions=[], user_checked=None)
+                     domestic_market=market_note, exceptions=pre_exceptions, user_checked=None)
     elif phase == "intraday":
         value.update(checkpoint=checkpoint, checks=checks, exceptions=exceptions, user_checked=None)
     else:
@@ -337,31 +543,37 @@ def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
         return
     observations = observation_status(root, day, at)
     labels = []
-    for obs_slot in ("open_gap", "entry_check", "intraday"):
-        if (status := observations.get(obs_slot)) in OBSERVATIONS or status and status.startswith("blocked_"):
-            labels.append(f"{PHASES[obs_slot]} 관측 · {OBSERVATIONS.get(status, '계획 또는 자료 확인 필요')}")
+    for obs_slot, status in sorted(observations.items()):
+        if obs_slot in {"pre_open", "post_close"}:
+            continue
+        if status in OBSERVATIONS or status and status.startswith("blocked_"):
+            phase_label = PHASES.get(obs_slot, f"장중({obs_slot})" if obs_slot.startswith("intraday_") else obs_slot)
+            labels.append(f"{phase_label} 관측 · {OBSERVATIONS.get(status, '계획 또는 자료 확인 필요')} · [상태경보]")
     if snapshot:
         last_intra = snapshot["intraday"][-1] if snapshot.get("intraday") else None
         last_prot = {item["symbol"]: item for item in last_intra["protection"]} if last_intra else {}
         holding_alerts = []
         for row in snapshot["holdings"]:
             if row["status"] in _HOLDING_ALERT_STATUSES:
-                holding_alerts.append(holding_line(row))
+                tag = "[구조경보]" if row["status"] in {"condition_met", "review_required"} else "[상태경보]"
+                holding_alerts.append(f"{holding_line(row)} · {tag}")
             elif row["status"] == "stale":
                 prior = last_prot.get(row["symbol"])
                 if prior and prior["status"] in _HOLDING_ALERT_STATUSES:
-                    holding_alerts.append(holding_line(prior))
+                    tag = "[구조경보]" if prior["status"] in {"condition_met", "review_required"} else "[상태경보]"
+                    holding_alerts.append(f"{holding_line(prior)} · {tag}")
         labels[0:0] = sorted(holding_alerts)
         entry_status = snapshot["entry"]["status"]
         if entry_status == "condition_met":
-            labels.append(entry_line(snapshot))
+            labels.append(f"{entry_line(snapshot)} · [구조경보]")
         elif (entry_status == "stale" and last_intra
               and last_intra.get("entry", {}).get("status") == "condition_met"):
-            labels.append(entry_line({**snapshot, "entry": last_intra["entry"]}))
-        elif snapshot["intraday_permission_changed"] and entry_status == "new_risk_blocked":
-            labels.append(entry_line(snapshot))
+            labels.append(f"{entry_line({**snapshot, 'entry': last_intra['entry']})} · [구조경보]")
+        elif (snapshot["intraday_permission_changed"] or snapshot.get("stop_today")) and entry_status == "new_risk_blocked":
+            alarm_tag = "[계좌경보]" if snapshot.get("stop_today") else "[시장경보]"
+            labels.append(f"{entry_line(snapshot)} · {alarm_tag}")
         if snapshot.get("holding_observation", {}).get("finality") == "conflicting":
-            labels.append("장중 자료 상충 · 오늘 기록에서 근거 확인")
+            labels.append("장중 자료 상충 · 오늘 기록에서 근거 확인 · [상태경보]")
         active = sorted((row for row in snapshot["decision_requests"] if not row["cio_record"] and
                          (row["deadline"] is None or timestamp(at) < timestamp(row["deadline"]))), key=priority)
         labels += [f"CIO 검토 · {scope(row)} {row['symbol']}{timing(row)}" +
@@ -375,7 +587,7 @@ def enqueue_notices(queue, root, chat_id, day, receipts, at, closing):
     queue.transition(day, chat_id, json.dumps(labels, ensure_ascii=False), text)
 
 
-def tick(root, calendar, fetch, *, clock=now, chat_id=None):
+def tick(root, calendar, fetch, *, clock=now, chat_id=None, intraday_interval_minutes=None):
     if chat_id is not None and not re.fullmatch(r"[1-9][0-9]{0,19}", chat_id):
         raise ValueError("invalid enrolled Telegram chat ID")
     rows = list(calendar_rows(calendar))
@@ -387,7 +599,8 @@ def tick(root, calendar, fetch, *, clock=now, chat_id=None):
         if day > observed.date().isoformat():
             continue
         stage_receipts = []
-        for slot_name, phase, opening in _plan_slots(root, session, base_slots):
+        slots = _plan_slots(root, session, base_slots, intraday_interval_minutes=intraday_interval_minutes)
+        for slot_name, phase, opening in slots:
             if observed < opening:
                 continue
             path = root / "observations" / day / slot_name
@@ -406,7 +619,12 @@ def tick(root, calendar, fetch, *, clock=now, chat_id=None):
                             if raw_path.is_file():
                                 raw = read(raw_path)
                             else:
-                                raw = collect(previous.date().isoformat(), phase, fetch, clock, symbols=tracked)
+                                prev_day = previous.date().isoformat()
+                                prior_syms = _prior_close_holding_symbols(root, prev_day) if phase == "pre_open" else ()
+                                raw = collect(
+                                    prev_day, phase, fetch, clock,
+                                    symbols=tracked, prior_holding_symbols=prior_syms,
+                                )
                                 write(raw_path, raw)
                             status, record_id = record_stage(root, book, previous.date().isoformat(), phase,
                                                              raw, deadline=deadline, slot_name=slot_name)
@@ -427,10 +645,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", required=True, type=Path)
     parser.add_argument("--calendar", required=True, type=Path)
+    parser.add_argument("--intraday-interval", type=int, default=10,
+                        help="periodic intraday minutes for tracked plans (5-60, 0 disables)")
     args = parser.parse_args()
     from ops.kis_market_service import ADDRESS, request
+    interval = args.intraday_interval if 5 <= args.intraday_interval <= 60 else None
     result = tick(args.store, read(args.calendar), lambda query: request(ADDRESS, query),
-                  chat_id=os.environ.get("MNF_TELEGRAM_CHAT_ID"))
+                  chat_id=os.environ.get("MNF_TELEGRAM_CHAT_ID"), intraday_interval_minutes=interval)
     print(json.dumps(result, ensure_ascii=False))
 
 

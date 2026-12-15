@@ -1,0 +1,18 @@
+[Unit]
+Description=Investment OS isolated read-only external market/disclosure ingest
+
+[Service]
+Type=oneshot
+User=mnf-runtime
+Group=mnf-runtime
+UMask=0077
+StateDirectory=investment-os
+StateDirectoryMode=0700
+WorkingDirectory=/opt/investment-os/current
+EnvironmentFile=-/etc/investment-os/ingest.env
+ExecStart=/usr/bin/python3 -B -m ops.mnf_ingest --store /var/lib/investment-os --calendar /etc/investment-os/calendar.json
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

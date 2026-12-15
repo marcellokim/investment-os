@@ -30,8 +30,10 @@ ADDRESS = '/run/kis-investment-market.sock'
 CREDENTIAL = 'kis-market.json'
 SEALED_PATH = Path('/etc/kis-investment-market/market.cred')
 MAX_REQ = 256
-MAX_REPLY = 65536
+MAX_REPLY = 131072
 TOKEN_COOLDOWN = 65
+INDEX_CACHE_TTL = 300
+INDEX_CACHE_MAX = 8
 SEOUL = ZoneInfo('Asia/Seoul')
 
 
@@ -49,6 +51,7 @@ class MarketService:
         self.issued_at = 0
         self.token = None
         self.last_request = float('-inf')
+        self._index_cache = {}
         try:
             cached = json.loads(self.cipher.decrypt(self.cache.read_bytes()))
             self.token = cached['token']
@@ -111,23 +114,39 @@ class MarketService:
             raise kis.ProbeError('invalid market request')
         op, symbol = payload.get('op'), payload.get('symbol')
         start, end = kis.HISTORY_START, kis.HISTORY_END
-        if ((op == 'index_snapshot' and set(payload) == {'op', 'code'})
-                or (op == 'index_daily' and set(payload) == {'op', 'code', 'through'})):
+        allow_today = False
+        local_dt = datetime.fromtimestamp(self.clock(), SEOUL)
+        local_today = local_dt.date()
+        keys = set(payload)
+        if op == 'index_snapshot' and keys == {'op', 'code'}:
             code = payload['code']
             if not isinstance(code, str) or not kis.INDEX_CODE.fullmatch(code):
                 raise kis.ProbeError('expected a four-digit KIS index code')
-            if op == 'index_daily':
-                _, end = kis.recent_window(payload['through'])
-        elif op == 'calendar_day' and set(payload) == {'op', 'date'}:
+        elif op in ('index_daily', 'index_history') and {'op', 'code', 'through'} <= keys <= {'op', 'code', 'through', 'allow_today'}:
+            code = payload['code']
+            if not isinstance(code, str) or not kis.INDEX_CODE.fullmatch(code):
+                raise kis.ProbeError('expected a four-digit KIS index code')
+            allow_today = payload.get('allow_today', False)
+            if type(allow_today) is not bool:
+                raise kis.ProbeError('invalid market request')
+            if allow_today and local_dt.time() < wall_time(15, 30):
+                raise kis.ProbeError('same-day bars unavailable before 15:30 KST')
+            start, end = kis.recent_window(payload['through'], today=local_today, allow_today=allow_today)
+        elif op == 'calendar_day' and keys == {'op', 'date'}:
             end = kis.session_date(payload['date'])
-            today = datetime.fromtimestamp(self.clock(), SEOUL).date()
-            if abs(end - today) > timedelta(days=14):
+            if abs(end - local_today) > timedelta(days=14):
                 raise kis.ProbeError('calendar day must be within 14 days of today')
-        elif (op in ('quote', 'history', 'recent_history')
-              and set(payload) == ({'op', 'symbol', 'through'} if op == 'recent_history' else {'op', 'symbol'})
+        elif (op in ('quote', 'asking_price', 'history') and keys == {'op', 'symbol'}
               and isinstance(symbol, str) and kis.SYMBOL.fullmatch(symbol)):
-            if op == 'recent_history':
-                start, end = kis.recent_window(payload['through'])
+            pass
+        elif (op == 'recent_history' and {'op', 'symbol', 'through'} <= keys <= {'op', 'symbol', 'through', 'allow_today'}
+              and isinstance(symbol, str) and kis.SYMBOL.fullmatch(symbol)):
+            allow_today = payload.get('allow_today', False)
+            if type(allow_today) is not bool:
+                raise kis.ProbeError('invalid market request')
+            if allow_today and local_dt.time() < wall_time(15, 30):
+                raise kis.ProbeError('same-day bars unavailable before 15:30 KST')
+            start, end = kis.recent_window(payload['through'], today=local_today, allow_today=allow_today)
         else:
             raise kis.ProbeError('invalid market request')
         now = time.monotonic()
@@ -137,23 +156,92 @@ class MarketService:
             headers = self.headers()
             if op == 'quote':
                 return kis._quote_with_headers(symbol, headers)
+            if op == 'asking_price':
+                return kis._asking_price(symbol, headers)
             if op == 'index_snapshot':
                 return kis._index_snapshot(code, headers)
             if op == 'index_daily':
-                return kis._index_daily(code, end, headers)
+                reply = kis._index_daily(code, end, headers)
+                if allow_today and end == local_today:
+                    reply['finality'] = 'provisional_same_day'
+                return reply
+            if op == 'index_history':
+                return self._cached_index_history(code, start, end, headers, same_day=(allow_today and end == local_today))
             if op == 'calendar_day':
                 return kis._calendar_day(end, headers)
-            days, stock, index = kis._history_with_headers(symbol, headers, start=start, end=end)
-            if op == 'recent_history' and days[-1] != end.strftime('%Y%m%d'):
+            if op == 'history':
+                days, stock, index = kis._history_with_headers(symbol, headers, start=start, end=end)
+                return {'status': 'ok', 'source': 'KIS live REST', 'symbol': symbol,
+                        'from': start.isoformat(), 'to': end.isoformat(),
+                        'stock_price_type': 'adjusted', 'bars': len(days),
+                        'fetched_at_utc': datetime.now(UTC).isoformat(),
+                        'stock_csv': ''.join(stock[d] for d in days),
+                        'kospi_csv': ''.join(index[d] for d in days)}
+            # recent_history with KOSPI cache + optional acml_tr_pbmn turnover
+            stock_turnover = {}
+            stock_days, stock = kis._daily_series(
+                headers, symbol, index=False, start=start, end=end, turnover=stock_turnover,
+            )
+            idx_days, idx_data, _ = self._cached_kospi(start, end, headers, same_day=(allow_today and end == local_today))
+            if stock_days != idx_days:
+                raise kis.ProbeError('daily history: stock and index trading dates differ')
+            if stock_days[-1] != end.strftime('%Y%m%d'):
                 raise kis.ProbeError('requested trading session unavailable')
-            return {'status': 'ok', 'source': 'KIS live REST', 'symbol': symbol,
-                    'from': start.isoformat(), 'to': end.isoformat(),
-                    'stock_price_type': 'adjusted', 'bars': len(days),
-                    'fetched_at_utc': datetime.now(UTC).isoformat(),
-                    'stock_csv': ''.join(stock[d] for d in days),
-                    'kospi_csv': ''.join(index[d] for d in days)}
+            payload_out = {
+                'status': 'ok',
+                'source': 'KIS live REST',
+                'symbol': symbol,
+                'from': start.isoformat(),
+                'to': end.isoformat(),
+                'stock_price_type': 'adjusted',
+                'bars': len(stock_days),
+                'finality': 'provisional_same_day' if (allow_today and end == local_today) else 'final',
+                'fetched_at_utc': datetime.now(UTC).isoformat(),
+                'stock_csv': ''.join(stock[d] for d in stock_days),
+                'kospi_csv': ''.join(idx_data[d] for d in stock_days),
+            }
+            if stock_turnover:
+                payload_out['turnover_by_day'] = stock_turnover
+            return payload_out
         finally:
             self.last_request = time.monotonic()
+
+    def _cached_kospi(self, start, end, headers, *, same_day=False):
+        key = (kis.KOSPI, start.isoformat(), end.isoformat())
+        now_ts = self.clock()
+        if not same_day:
+            hit = self._index_cache.get(key)
+            if hit is not None and now_ts - hit[0] < INDEX_CACHE_TTL:
+                return hit[1], hit[2], hit[3]
+        turnover = {}
+        idx_days, idx_data = kis._daily_series(headers, kis.KOSPI, index=True, start=start, end=end, turnover=turnover)
+        if not same_day:
+            if len(self._index_cache) >= INDEX_CACHE_MAX:
+                oldest = next(iter(self._index_cache))
+                del self._index_cache[oldest]
+            self._index_cache[key] = (now_ts, idx_days, idx_data, turnover)
+        return idx_days, idx_data, turnover
+
+    def _cached_index_history(self, code, start, end, headers, *, same_day=False):
+        if code == kis.KOSPI and not same_day:
+            days, data, turnover = self._cached_kospi(start, end, headers, same_day=False)
+            out = {
+                'status': 'ok',
+                'source': 'KIS live REST',
+                'requested_index_code': code,
+                'from': start.isoformat(),
+                'to': end.isoformat(),
+                'bars': len(days),
+                'finality': 'final',
+                'index_csv': ''.join(data[d] for d in days),
+                'fetched_at_utc': datetime.now(UTC).isoformat(),
+            }
+            if turnover:
+                out['turnover_by_day'] = turnover
+            return out
+        reply = kis._index_history(code, start, end, headers)
+        reply['finality'] = 'provisional_same_day' if same_day else 'final'
+        return reply
 
     def handle(self, conn):
         try:

@@ -129,3 +129,12 @@ MNF 6개 학교(시장·기업·기술·실행·운영·인간)와 실전운용 
 1. **시장 `C`등급 정책:** 현 코드(`C → denied` 신규 전면 차단) 유지 vs MNF 원문의 제한적 저위험 시험 허용 여부.
 2. **CIO 위험 파라미터 기준선:** 건별 `1R`, 포트폴리오 총 잔여 위험 상한, 업종/공통요인 최대 비중, 주문액/20일 ADV 상한, 일일/연속손실/MDD 서킷브레이커 및 냉각 기간.
 3. **로컬 인프라 확인 2건:** 루트 소유 `/usr/local/lib/kis-investment-market/kis_quote_check.py`의 최신 파서(`open_krw`/`forced_exclusions`/`VKOSPI`) 동기화 여부, KIS `inquire-daily-itemchartprice`의 장후 정산 시각 및 `acml_tr_pbmn` 실조회 확인.
+
+---
+
+## 7. 구현 반영 현황 (2026-12-15 KST)
+
+CIO의 단계 1 전수 구현 승인(`2026-12-15 KST`)에 따라 5절의 `P0`–`P2` 9개 항목(격차 `G1`–`G15`)을 표준 라이브러리 기반으로 구현하고 [refinement 회귀 테스트](../../tests/test_mnf_stage1_refinements.py) 및 전체 회귀·개장 중 KIS 소켓 실조회로 검증했다.
+
+- **정책·보안 경계 준수:** 투자 정본(`02`)·인프라 정본(`03`) 및 `mnf-observer.service`의 `RestrictAddressFamilies=AF_UNIX`는 유지했고, 시장 `C → denied` 기본값과 연구용 기본 위험/경고 파라미터(`research/mnf_rules.py` `DEFAULT_RISK_POLICY`, `research/mnf_prep.py` `_DEFAULT_SURVEY_THRESHOLDS`)는 CIO가 런타임 설정·입력으로 명시적 재정의할 수 있게 분리했다(전 경로 `order_authorized: False`).
+- **소유자 `sudo` 후속 조치 1건:** 저장소의 `ops/kis_quote_check.py`·`ops/kis_market_service.py`는 115역일 창·`acml_tr_pbmn`·`asking_price`·`VKOSPI`·`KOSPI` 캐시 반영을 완료했으나, 루트 소유 `/usr/local/lib/kis-investment-market/` 배포본 동기화와 서비스 재시작은 소유자 터미널 `sudo` 검토 후 적용한다.

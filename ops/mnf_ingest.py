@@ -1,0 +1,348 @@
+"""Isolated external read-only ingest helpers for MNF Stage-1.
+
+Runs separately from the AF_UNIX-restricted observer daemon, persisting
+validated JSON snapshots under `<store>/mnf/prep/<day>/ingest.json`.
+Never submits orders or accesses broker accounts.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+import json
+import os
+from pathlib import Path
+import re
+
+from ops import mnf_inputs
+from research.scenarios.data import locked, now, read, session, write
+
+_SYMBOL = re.compile(r"[0-9]{6}")
+
+
+def _extract_symbol(row: dict) -> str | None:
+    short = row.get("ISU_SRT_CD")
+    if isinstance(short, str) and _SYMBOL.fullmatch(short):
+        return short
+    isin = row.get("ISU_CD")
+    if isinstance(isin, str):
+        if _SYMBOL.fullmatch(isin):
+            return isin
+        if len(isin) == 12 and _SYMBOL.fullmatch(isin[3:9]):
+            return isin[3:9]
+    return None
+
+
+def _parse_int_field(raw) -> int | None:
+    if raw in (None, "", "-"):
+        return None
+    cleaned = str(raw).replace(",", "").strip()
+    if re.fullmatch(r"[+-]?[0-9]{1,16}", cleaned):
+        return int(cleaned)
+    return None
+
+
+def _parse_decimal_field(raw) -> Decimal | None:
+    if raw in (None, "", "-"):
+        return None
+    cleaned = str(raw).replace(",", "").strip()
+    try:
+        val = Decimal(cleaned)
+    except InvalidOperation:
+        return None
+    return val if val.is_finite() else None
+
+
+def rank_krx_sectors_and_leaders(
+    master_rows: dict[str, dict],
+    krx_rows: list[dict],
+    industry_names: dict[str, str],
+    *,
+    market: str = "KOSPI",
+    min_turnover_krw: int = 0,
+    top_sectors: int = 5,
+    top_per_sector: int = 4,
+) -> dict:
+    """Join current KIS industry master with KRX daily trading rows to compress sectors & leaders."""
+    if market not in {"KOSPI", "KOSDAQ"}:
+        raise ValueError("market must be KOSPI or KOSDAQ")
+    if type(min_turnover_krw) is not int or min_turnover_krw < 0:
+        raise ValueError("min_turnover_krw must be a nonnegative integer")
+
+    sectors: dict[str, dict] = {}
+    matched = 0
+    for row in krx_rows:
+        sym = _extract_symbol(row)
+        if not sym or sym not in master_rows:
+            continue
+        meta = master_rows[sym]
+        ind_code = meta.get("industry_code", "0000")
+        if ind_code == "0000":
+            continue
+        matched += 1
+        turnover = _parse_int_field(row.get("ACC_TRDVAL")) or 0
+        change = _parse_int_field(row.get("CMPPREVDD_PRC"))
+        chg_pct = _parse_decimal_field(row.get("FLUC_RT"))
+        close_px = _parse_int_field(row.get("TDD_CLSPRC"))
+
+        bucket = sectors.setdefault(
+            ind_code,
+            {
+                "industry_code": ind_code,
+                "industry_name": industry_names.get(ind_code, f"업종-{ind_code}"),
+                "advancing": 0,
+                "declining": 0,
+                "unchanged": 0,
+                "total_turnover_krw": 0,
+                "_items": [],
+            },
+        )
+        bucket["total_turnover_krw"] += turnover
+        if change is not None:
+            if change > 0:
+                bucket["advancing"] += 1
+            elif change < 0:
+                bucket["declining"] += 1
+            else:
+                bucket["unchanged"] += 1
+        if turnover >= min_turnover_krw:
+            bucket["_items"].append({
+                "symbol": sym,
+                "name": meta.get("name") or row.get("ISU_NM") or sym,
+                "turnover_krw": turnover,
+                "close_krw": close_px,
+                "change_pct": f"{chg_pct:.2f}" if chg_pct is not None else None,
+                "_sort_chg": chg_pct if chg_pct is not None else Decimal("-999"),
+            })
+
+    summarized = []
+    for bucket in sectors.values():
+        active = bucket["advancing"] + bucket["declining"]
+        breadth_ratio = f"{Decimal(bucket['advancing']) / Decimal(active):.4f}" if active > 0 else "0.0000"
+        leaders = sorted(
+            bucket.pop("_items"),
+            key=lambda item: (-item["turnover_krw"], -item["_sort_chg"], item["symbol"]),
+        )[:top_per_sector]
+        for leader in leaders:
+            leader.pop("_sort_chg", None)
+        summarized.append({
+            **bucket,
+            "stock_count": bucket["advancing"] + bucket["declining"] + bucket["unchanged"],
+            "breadth_ratio": breadth_ratio,
+            "leaders": leaders,
+        })
+
+    by_turnover = sorted(
+        summarized,
+        key=lambda item: (-item["total_turnover_krw"], -Decimal(item["breadth_ratio"]), item["industry_code"]),
+    )[:top_sectors]
+    by_breadth = sorted(
+        summarized,
+        key=lambda item: (-Decimal(item["breadth_ratio"]), -item["total_turnover_krw"], item["industry_code"]),
+    )[:top_sectors]
+    return {
+        "market": market,
+        "classification_finality": "current_master_joined_to_krx_daily",
+        "matched_instruments": matched,
+        "top_sectors_by_turnover": by_turnover,
+        "top_sectors_by_breadth": by_breadth,
+        "order_authorized": False,
+    }
+
+
+def collect_dart_exceptions(
+    symbols: list[str] | tuple[str, ...],
+    start_day: date,
+    end_day: date,
+    *,
+    corp_map: dict[str, str],
+    fetch_filings,
+    fetched_at: str,
+) -> list[dict]:
+    """Fetch bounded OpenDART filing metadata and convert to material=None MNF exceptions."""
+    exceptions = []
+    seen = set()
+    for symbol in symbols:
+        if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol) or symbol in seen:
+            continue
+        seen.add(symbol)
+        corp_code = corp_map.get(symbol)
+        if not corp_code:
+            exceptions.append({
+                "kind": "disclosure_lookup_missing",
+                "scope": symbol,
+                "material": None,
+                "alarm_class": "state",
+                "reason": f"OpenDART 고유번호 미매핑 ({symbol})",
+                "observed_at": fetched_at,
+            })
+            continue
+        try:
+            reply = fetch_filings(corp_code, start_day, end_day)
+        except (mnf_inputs.InputError, OSError, ValueError) as exc:
+            exceptions.append({
+                "kind": "disclosure_unavailable",
+                "scope": symbol,
+                "material": True,
+                "alarm_class": "state",
+                "reason": f"OpenDART 공시 조회 실패: {exc}",
+                "observed_at": fetched_at,
+            })
+            continue
+        for filing in reply.get("filings") or ():
+            title = str(filing.get("title") or "").strip()
+            receipt = str(filing.get("receipt") or "")
+            filed = str(filing.get("filed_date") or "")
+            is_amendment = "정정" in title or "첨부정정" in title
+            exceptions.append({
+                "kind": "correction" if is_amendment else "disclosure",
+                "scope": symbol,
+                "material": None,
+                "alarm_class": "structure",
+                "reason": f"{filed} {'정정공시' if is_amendment else '공시'}: {title}",
+                "receipt": receipt,
+                "filed_date": filed,
+                "url": filing.get("url"),
+                "observed_at": fetched_at,
+            })
+    return exceptions
+
+
+def build_ingest_snapshot(
+    day: str,
+    *,
+    krx_breadth: dict | None = None,
+    sector_leaders: dict | None = None,
+    dart_exceptions: list[dict] | tuple[dict, ...] = (),
+    ecb_fx: dict | None = None,
+    fetched_at: str | None = None,
+) -> dict:
+    """Assemble an immutable read-only external ingest artifact."""
+    day_iso = session(day)
+    avail = fetched_at or now()
+    payload = {
+        "status": "ok",
+        "day": day_iso,
+        "available_at": avail,
+        "krx_breadth": krx_breadth,
+        "sector_leaders": sector_leaders,
+        "exceptions": list(dart_exceptions),
+        "ecb_fx": ecb_fx,
+        "order_authorized": False,
+    }
+    json.dumps(payload, allow_nan=False)
+    return payload
+
+
+def save_ingest_snapshot(store: Path, day: str, snapshot: dict) -> Path:
+    """Persist external ingest artifact for pre-open observer consumption without gateway calls."""
+    day_iso = session(day)
+    if not isinstance(snapshot, dict) or snapshot.get("order_authorized") is not False:
+        raise ValueError("ingest snapshot requires order_authorized=False")
+    json.dumps(snapshot, allow_nan=False)
+    prep_dir = Path(store) / "mnf" / "prep" / day_iso
+    with locked(prep_dir):
+        target = prep_dir / "ingest.json"
+        write(target, snapshot)
+    return target
+
+
+def _resolve_session_args(args) -> tuple[str, str, list[str]] | None:
+    store = args.store.resolve()
+    symbols = list(args.symbols or ())
+    if args.calendar is not None:
+        cal = read(args.calendar)
+        day_iso = session(args.day) if args.day else now()[:10]
+        matched = next((row for row in cal.get("sessions", ()) if row.get("date") == day_iso), None)
+        if matched is None:
+            print(json.dumps({"status": "skipped_not_enrolled", "day": day_iso, "order_authorized": False},
+                             ensure_ascii=False))
+            return None
+        prior_iso = session(args.prior_session) if args.prior_session else session(matched["previous_close"][:10])
+        if not symbols:
+            plan_path = store / "mnf" / "days" / day_iso / "plan.json"
+            if plan_path.is_file():
+                plan = read(plan_path).get("plan") or {}
+                found = [row["symbol"] for row in plan.get("holdings", ()) if isinstance(row.get("symbol"), str)]
+                entry = plan.get("entry")
+                if isinstance(entry, dict) and isinstance(entry.get("symbol"), str):
+                    found.append(entry["symbol"])
+                for cand in plan.get("candidates", ()):
+                    if cand.get("role") != "excluded" and isinstance(cand.get("symbol"), str):
+                        found.append(cand["symbol"])
+                symbols = list(dict.fromkeys(found))
+        return day_iso, prior_iso, symbols
+    if not args.day or not args.prior_session:
+        raise ValueError("provide --calendar or both --day and --prior-session")
+    return session(args.day), session(args.prior_session), symbols
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--store", required=True, type=Path)
+    parser.add_argument("--calendar", type=Path, help="enrolled exchange calendar JSON")
+    parser.add_argument("--day", help="target session date YYYY-MM-DD")
+    parser.add_argument("--prior-session", help="latest completed trading date YYYY-MM-DD")
+    parser.add_argument("--symbols", nargs="*", default=[], help="six-digit KRX symbols for OpenDART checks")
+    parser.add_argument("--fx", nargs="*", default=["USD"], help="ECB currency codes vs EUR")
+    args = parser.parse_args(argv)
+
+    try:
+        resolved = _resolve_session_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if resolved is None:
+        return 0
+    day_iso, prior_iso, target_symbols = resolved
+    prior_date = date.fromisoformat(prior_iso)
+    fetched = now()
+
+    krx_res = None
+    krx_key = os.environ.get("KRX_API_KEY", "")
+    if krx_key:
+        try:
+            krx_res = mnf_inputs.krx_verify(prior_date, krx_key)
+        except mnf_inputs.InputError as exc:
+            krx_res = exc.result()
+
+    dart_excs: list[dict] = []
+    dart_key = os.environ.get("OPENDART_API_KEY", "")
+    if target_symbols and dart_key:
+        corp_map = {}
+        for sym in target_symbols:
+            try:
+                corp_map[sym] = mnf_inputs.dart_corp(sym, dart_key)["corp_code"]
+            except mnf_inputs.InputError:
+                continue
+        dart_excs = collect_dart_exceptions(
+            target_symbols,
+            prior_date - timedelta(days=3),
+            date.fromisoformat(day_iso),
+            corp_map=corp_map,
+            fetch_filings=lambda corp, s, e: mnf_inputs.dart_filings(corp, s, e, dart_key),
+            fetched_at=fetched,
+        )
+
+    fx_map = {}
+    for ccy in args.fx:
+        try:
+            fx_map[ccy] = mnf_inputs.ecb_fx(ccy, prior_date)
+        except mnf_inputs.InputError as exc:
+            fx_map[ccy] = exc.result()
+
+    snap = build_ingest_snapshot(
+        day_iso,
+        krx_breadth=krx_res,
+        dart_exceptions=dart_excs,
+        ecb_fx=fx_map,
+        fetched_at=fetched,
+    )
+    out_path = save_ingest_snapshot(args.store.resolve(), day_iso, snap)
+    print(json.dumps({"status": "ok", "path": str(out_path), "exceptions": len(dart_excs), "order_authorized": False},
+                     ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

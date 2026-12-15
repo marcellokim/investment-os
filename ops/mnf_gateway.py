@@ -20,7 +20,7 @@ from research.scenarios.data import DIGEST, now, read, session, timestamp
 MAX_LINE = 16_384
 MAX_RESPONSE = 131_072
 SOCKET = "/run/investment-os.sock"
-VIEWS = {"home", "brief", "day", "options", "week", "outcomes"}
+VIEWS = {"home", "brief", "day", "options", "week", "outcomes", "prep"}
 CALENDAR = Path("/etc/investment-os/calendar.json")
 
 
@@ -49,6 +49,49 @@ def call(path, payload):
 
 def configured_identity():
     return {key: os.environ.get(f"MNF_TELEGRAM_{key.upper()}", "") for key in ("user_id", "chat_id")}
+
+
+def _summarize_prep_artifacts(store: Path, day: str) -> dict:
+    prep_dir = store / "mnf" / "prep" / day
+    artifacts = {}
+    for kind in ("survey", "screen", "draft", "ingest"):
+        path = prep_dir / f"{kind}.json"
+        if not path.is_file():
+            continue
+        data = read(path)
+        if kind == "survey":
+            artifacts[kind] = {
+                "status": data.get("status"),
+                "prep_pass": data.get("prep_pass", "confirmed"),
+                "finality": data.get("finality"),
+                "top_confirmed_sectors": [row.get("code") for row in data.get("sectors_confirmed_ranked", ())[:5]],
+                "top_intraday_sectors": [row.get("code") for row in data.get("sectors_intraday_ranked", ())[:5]],
+                "warnings": data.get("warnings", []),
+            }
+        elif kind == "screen":
+            artifacts[kind] = {
+                "status": data.get("status"),
+                "prep_pass": data.get("prep_pass", "confirmed"),
+                "rule_version": data.get("rule_version"),
+                "eligible_candidates": data.get("eligible_candidates", []),
+                "warnings": data.get("warnings", []),
+            }
+        elif kind == "draft":
+            plan_obj = data.get("plan") or {}
+            entry_obj = plan_obj.get("entry") if isinstance(plan_obj, dict) else None
+            artifacts[kind] = {
+                "status": data.get("status"),
+                "execution_mode": data.get("execution_mode"),
+                "entry_symbol": entry_obj.get("symbol") if isinstance(entry_obj, dict) else None,
+                "needs_cio_approval": data.get("needs_cio_approval", []),
+            }
+        else:
+            artifacts[kind] = {
+                "status": data.get("status"),
+                "available_at": data.get("available_at"),
+                "exception_count": len(data.get("exceptions") or ()),
+            }
+    return {"day": day, "available_artifacts": sorted(artifacts), "artifacts": artifacts, "order_authorized": False}
 
 
 def request_summary(row):
@@ -82,6 +125,8 @@ def stage_view(result):
                                              if "permission" in step["record"]["value"]), plan["market"]["permission"])
         details["intraday_permission_changed"] = any("permission" in step["record"]["value"]
                                                       for step in result["intraday"])
+        details["stop_today"] = any(step["record"]["value"].get("stop_today") is True
+                                    for step in result["intraday"])
         details["pre_open"] = result["pre_open_status"]
         details["intraday_count"] = len(result["intraday"])
         details["intraday"] = [{"record_id": step["record"]["record_id"],
@@ -152,9 +197,15 @@ def stage_snapshot(store, day, at):
 
 def observation_status(store, day, at):
     receipts = {}
-    for phase in ("pre_open", "open_gap", "entry_check", "intraday", "post_close"):
+    slots = ["pre_open", "open_gap", "entry_check", "intraday", "afternoon_risk", "overnight_risk", "post_close"]
+    obs_dir = store / "observations" / day
+    if obs_dir.is_dir():
+        for extra in sorted(obs_dir.glob("intraday_*/receipt.json")):
+            if extra.parent.name not in slots:
+                slots.append(extra.parent.name)
+    for phase in slots:
         try:
-            row = read(store / "observations" / day / phase / "receipt.json")
+            row = read(obs_dir / phase / "receipt.json")
         except FileNotFoundError:
             continue
         if row.get("available_at") is None or timestamp(row["available_at"]) <= timestamp(at):
@@ -239,6 +290,8 @@ class Runtime:
             raise ValueError("expected an ISO trading date") from exc
         if operation == "home":
             return self.home(day, at)
+        if operation == "prep":
+            return _summarize_prep_artifacts(self.store, day)
         if operation == "brief":
             book = read(self.store / "mnf" / "days" / day / "plan.json")
             opening = timestamp(book["plan"]["session"]["open"])

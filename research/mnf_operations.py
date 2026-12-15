@@ -2,10 +2,11 @@
 
 from bisect import bisect_right
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, time as clock_time, timedelta
+from decimal import Decimal, InvalidOperation
 
 from research import mnf_decisions
-from research.mnf_rules import plan_risk
+from research.mnf_rules import check_protection_ratchet, plan_risk, price as positive_price
 from research.scenarios import journal, order_ledger
 from research.scenarios.data import SYMBOL, digest, locked, now, numeric, read, session, timestamp, write
 from research.scenarios.rules import RELATIONS, integer, text
@@ -21,6 +22,8 @@ BASIS = {"open", "last", "close"}
 ACTIONS = {"watch", "reduce", "exit"}
 CONDITION_STATES = {"traded", "halted", "no_trade", "missing"}
 ADHERENCE = {"followed", "adaptation", "deviation", "unknown"}
+ALARM_CLASSES = {"market", "structure", "account", "state"}
+HOLDING_STATES = {"maintain", "watch", "reduce", "exit"}
 ERROR_CODES = {f"{group}{n}" for group, count in
                (("M", 2), ("S", 2), ("P", 2), ("E", 5), ("R", 3), ("L", 3), ("H", 3), ("T", 3), ("O", 4))
                for n in range(1, count + 1)}
@@ -78,9 +81,43 @@ def _symbol(value):
     return value
 
 
+def _dec(value):
+    if isinstance(value, bool):
+        raise ValueError("boolean cannot be coerced to Decimal")
+    if isinstance(value, Decimal):
+        result = value
+    elif isinstance(value, (int, float, str)):
+        try:
+            result = Decimal(str(value))
+        except InvalidOperation as exc:
+            raise ValueError("invalid numeric condition value") from exc
+    else:
+        raise ValueError("expected numeric or Decimal value")
+    if not result.is_finite():
+        raise ValueError("expected finite Decimal value")
+    return result
+
+
+def _validate_deadline(value):
+    if not isinstance(value, str):
+        raise ValueError("invalid deadline format")
+    try:
+        session(value)
+        return ("date", value)
+    except ValueError:
+        return ("ts", timestamp(value))
+
+
+def _deadline_reached(deadline, eval_ts):
+    kind, parsed = _validate_deadline(deadline)
+    if kind == "date":
+        return eval_ts.date().isoformat() >= parsed
+    return eval_ts >= parsed
+
+
 def _condition(value, allowed_bases):
     if (value["basis"] not in allowed_bases or value["op"] not in RELATIONS
-            or not numeric(value["price"]) or not 0 < value["price"] < 10**13):
+            or not numeric(value["price"]) or not 0 < _dec(value["price"]) < Decimal(10**13)):
         raise ValueError("invalid frozen price condition")
 
 
@@ -105,6 +142,14 @@ def _entry_plan(value, active, previous, opening, closing):
     if entry["symbol"] != active[0]["symbol"] or type(entry["manual_required"]) is not bool:
         raise ValueError("entry only applies to the selected active candidate")
     _required(entry, ("hypothesis", "invalidation"))
+    if "technique" in entry and entry["technique"] is not None:
+        tech = entry["technique"]
+        keys_req = ("family", "reference_zone", "trigger_type", "management")
+        if not isinstance(tech, dict) or set(tech) != set(keys_req):
+            raise ValueError("entry technique requires 4 axes: family, reference_zone, trigger_type, management")
+        _required(tech, keys_req)
+    if "opening_confirm_after_minutes" in entry and entry["opening_confirm_after_minutes"] is not None:
+        integer(entry["opening_confirm_after_minutes"], 1, 30)
     conditions = entry["branches"]
     if set(conditions) != {"expected", "stronger", "different"}:
         raise ValueError("freeze A/B/C responses (expected, stronger, different)")
@@ -142,6 +187,22 @@ def freeze(root, value):
         raise ValueError("a symbol may have only one role in a session")
     for holding in holdings:
         _required(holding, ("thesis", "invalidation"))
+        if "quantity" in holding:
+            integer(holding["quantity"], 1, 10**9)
+        if "entry_date" in holding:
+            session(holding["entry_date"])
+        if "initial_r_krw" in holding:
+            positive_price(holding["initial_r_krw"])
+        if "state" in holding and holding["state"] not in HOLDING_STATES:
+            raise ValueError("invalid held lifecycle state")
+        if holding.get("add_on_requested") is True and holding.get("state") == "watch":
+            raise ValueError(f"{holding['symbol']}: cannot add to a holding in watch state")
+        if "reaction_deadline" in holding and holding["reaction_deadline"] is not None:
+            _validate_deadline(holding["reaction_deadline"])
+        if "group" in holding:
+            _required(holding, ("group",))
+        if "new_structural_support" in holding:
+            _required(holding, ("new_structural_support",))
         if not isinstance(holding["conditions"], list) or not holding["conditions"]:
             raise ValueError("a held scenario requires ordered protection conditions")
         for condition in holding["conditions"]:
@@ -149,6 +210,19 @@ def freeze(root, value):
             if condition["action"] not in ACTIONS:
                 raise ValueError("invalid held protection action")
             _required(condition, ("reason",))
+    if "monitoring" in value and value["monitoring"] is not None:
+        mon = value["monitoring"]
+        if not isinstance(mon, dict):
+            raise ValueError("monitoring configuration must be an object")
+        if "interval_minutes" in mon:
+            integer(mon["interval_minutes"], 5, 60)
+        for key in ("afternoon_risk_at", "overnight_risk_at"):
+            if key in mon:
+                if not isinstance(mon[key], str):
+                    raise ValueError(f"monitoring {key} must be HH:MM")
+                parsed_t = clock_time.fromisoformat(mon[key])
+                if parsed_t.tzinfo is not None or parsed_t.second or parsed_t.isoformat(timespec="minutes") != mon[key]:
+                    raise ValueError(f"monitoring {key} must be HH:MM")
     for row in candidates:
         _required(row, ("group", "reason", "next_check"))
         if row["role"] not in {"active", "observe", "excluded"} or type(row["requires_attention"]) is not bool:
@@ -199,6 +273,9 @@ def freeze(root, value):
                 if (old_ref == links[code]["plan_sha256"] and
                         any(old[key] != new[key] for key in ("thesis", "invalidation", "conditions"))):
                     raise ValueError(f"{code}: changing held protection requires a new scenario version")
+                ratchet = check_protection_ratchet(old, new)
+                if not ratchet["allowed"]:
+                    raise ValueError(f"{code}: cannot loosen held protection without new_structural_support")
         correction = value.get("weekly_correction")
         if correction is not None:
             review = week(root, correction["monday"])
@@ -247,6 +324,8 @@ def _record_shape(phase, value, plan):
                 raise ValueError("unknown intraday checkpoint")
             if "permission" in value and value["permission"] not in {"denied", "unknown"}:
                 raise ValueError("intraday amendments can only reduce permission")
+            if "stop_today" in value and type(value["stop_today"]) is not bool:
+                raise ValueError("stop_today must be a boolean")
             for discovery in value.get("discoveries", []):
                 _symbol(discovery["symbol"])
                 _required(discovery, ("reason", "next_check"))
@@ -256,6 +335,8 @@ def _record_shape(phase, value, plan):
                 _symbol(exception["scope"])
             if exception["material"] is not None and type(exception["material"]) is not bool:
                 raise ValueError("exception materiality must be true, false or pending (null)")
+            if "alarm_class" in exception and exception["alarm_class"] not in ALARM_CLASSES:
+                raise ValueError("invalid exception alarm_class")
         _price_rows(value.get("checks", {}))
     if phase == "post_close":
         _required(value, POST_CLOSE)
@@ -281,6 +362,13 @@ def _record_shape(phase, value, plan):
                 integer(measured, 0, 10**6)
     if phase == "outcome":
         _required(value, ("summary",))
+        if "confirmed_close_checks" in value:
+            _price_rows(value["confirmed_close_checks"])
+        if "confirmed_close_protection" in value:
+            if not isinstance(value["confirmed_close_protection"], list) or not all(
+                isinstance(item, dict) for item in value["confirmed_close_protection"]
+            ):
+                raise ValueError("confirmed_close_protection must be a list of objects")
 
 
 def record(root, day, phase, value, *, one_cio_reply=False):
@@ -357,28 +445,37 @@ def _condition_result(condition, value, evidence, venue):
         return value["state"]
     if condition["basis"] != value["basis"]:
         return "different_basis"
-    return "met" if RELATIONS[condition["op"]](value["price"], condition["price"]) else "unmet"
+    return "met" if RELATIONS[condition["op"]](_dec(value["price"]), _dec(condition["price"])) else "unmet"
 
 
-def _protection(plan, event, *, closing=False):
+def _protection(plan, event, *, closing=False, at=None):
     checks = event.get("checks", {})
+    eval_ts = timestamp(at) if isinstance(at, str) else (at if at is not None else timestamp(event["evidence"]["at"]))
     reports = []
     for holding in plan["holdings"]:
         conditions = [rule for rule in holding["conditions"] if closing == (rule["basis"] == "close")]
+        deadline = holding.get("reaction_deadline")
+        due = _deadline_reached(deadline, eval_ts) if deadline is not None else False
         if not conditions:
-            reports.append({"symbol": holding["symbol"], "status": "awaiting_close" if not closing else "no_close_condition"})
+            item = {"symbol": holding["symbol"], "status": "awaiting_close" if not closing else "no_close_condition"}
+            if due:
+                item["time_stop_due"] = True
+            reports.append(item)
             continue
         value = checks.get(holding["symbol"])
         states = [(rule, _condition_result(rule, value, event["evidence"], plan["session"]["venue"])) for rule in conditions]
         first = next(((rule, state) for rule, state in states if state == "met"), None)
         if first:
             rule, _ = first
-            reports.append({"symbol": holding["symbol"], "status": "condition_met", "planned_response": rule["action"],
-                            "basis": rule["basis"], "reason": rule["reason"]})
+            item = {"symbol": holding["symbol"], "status": "condition_met", "planned_response": rule["action"],
+                    "basis": rule["basis"], "reason": rule["reason"]}
         else:
             states_only = [state for _, state in states]
             status = "conditions_unmet" if "unmet" in states_only else states_only[0]
-            reports.append({"symbol": holding["symbol"], "status": status})
+            item = {"symbol": holding["symbol"], "status": status}
+        if due:
+            item["time_stop_due"] = True
+        reports.append(item)
     return reports
 
 
@@ -388,7 +485,8 @@ def _entry_block(plan, pre, intra):
     candidate = next(row for row in plan["candidates"] if row["role"] == "active")
     permission = plan["market"]["permission"]
     if (permission in {"denied", "unknown"} or permission == "selective" and candidate["group"] not in plan["market"]["groups"]
-            or any(row["value"].get("permission") in {"denied", "unknown"} for row in intra)):
+            or any(row["value"].get("permission") in {"denied", "unknown"} for row in intra)
+            or any(row["value"].get("stop_today") is True for row in intra)):
         return {"status": "new_risk_blocked", "symbol": code}
     if not pre:
         return {"status": "pre_open_missing", "symbol": code}
@@ -416,11 +514,20 @@ def _entry_view(plan, pre, intraday, at):
     if block is not None:
         return block
     first = timestamp(entry["first_check_at"])
+    settle_mins = entry.get("opening_confirm_after_minutes")
+    effective_first = (
+        max(first, opening + timedelta(minutes=settle_mins))
+        if settle_mins is not None and entry["confirmation"]["basis"] == "last"
+        else first
+    )
     if at < first:
         return {"status": "not_due", "symbol": code}
+    if at < effective_first:
+        return {"status": "not_due", "symbol": code, "reason": "opening_settle_window"}
     eligible = [row["value"] for row in intraday
                 if row["value"]["checkpoint"] in {"open_gap", "planned_entry"}
-                and timestamp(row["value"]["evidence"]["at"]) >= first and code in row["value"].get("checks", {})]
+                and timestamp(row["value"]["evidence"]["at"]) >= effective_first
+                and code in row["value"].get("checks", {})]
     if not eligible:
         return {"status": "information_missing", "symbol": code}
     event = max(eligible, key=lambda row: (timestamp(row["evidence"]["at"]),
@@ -437,13 +544,13 @@ def _entry_view(plan, pre, intraday, at):
         confirmation = _condition_result(condition, observed, observed["evidence"], venue)
         if confirmation != "met":
             return {"status": confirmation, "symbol": code, "phase": "previous_close"}
-        condition = {"basis": entry["entry_price_basis"], "op": "le", "price": float(entry["risk"]["cap"])}
+        condition = {"basis": entry["entry_price_basis"], "op": "le", "price": Decimal(entry["risk"]["cap"])}
     state = _condition_result(condition, value, event["evidence"], venue)
     if state == "met":
-        price = value["price"]
-        if price <= float(entry["risk"]["protect"]):
+        price_dec = _dec(value["price"])
+        if price_dec <= Decimal(entry["risk"]["protect"]):
             state = "price_at_or_below_protection"
-        elif price > float(entry["risk"]["cap"]):
+        elif price_dec > Decimal(entry["risk"]["cap"]):
             state = "price_cap_exceeded"
         else:
             state = "condition_met"
@@ -514,17 +621,27 @@ def day_view(root, day, *, at=None, reveal=False, rehearsal=None):
                    for event in intra for item in event["value"].get("discoveries", [])}
     result.update(
         pre_open_checklist=list(PRE_OPEN), intraday_checkpoints=list(INTRADAY), post_close_checklist=list(POST_CLOSE),
-        intraday=[{"record": event, "held_protection": _protection(plan, event["value"]),
+        intraday=[{"record": event, "held_protection": _protection(plan, event["value"], at=tick),
                    "entry": _entry_view(plan, pre, intra[:bisect_right(checkpoints, tick)], tick)}
                   for event, tick in zip(intra, checkpoints)],
         deferred_candidates=list(discoveries.values()),
-        close_protection=_protection(plan, closing_review["value"], closing=True) if closing_review else [],
+        close_protection=_protection(plan, closing_review["value"], closing=True, at=at) if closing_review else [],
         review="outcome_blind",
     )
     if reveal:
         if not closing_review:
             raise ValueError("record the process review before viewing outcomes")
-        result.update(review="outcomes_revealed", outcomes=_visible(path, "outcome", at, book))
+        outcomes = _visible(path, "outcome", at, book)
+        result.update(review="outcomes_revealed", outcomes=outcomes)
+        with_confirmed = [row for row in outcomes if "confirmed_close_checks" in row["value"]]
+        if with_confirmed:
+            latest_out = with_confirmed[-1]
+            result["confirmed_close_protection"] = _protection(
+                plan,
+                {"evidence": latest_out["value"]["evidence"], "checks": latest_out["value"]["confirmed_close_checks"]},
+                closing=True,
+                at=at,
+            )
     if rehearsal:
         result["rehearsal"] = order_ledger.status(root, rehearsal, book["plan_id"], at.isoformat())
     return result

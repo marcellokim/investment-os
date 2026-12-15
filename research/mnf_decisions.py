@@ -10,6 +10,10 @@ OPTIONS = {
     "request_evidence": ("추가 근거 확인 후 재검토", "결측과 다음 확인을 기록. 신규 위험 또는 보호 기준 변경은 대기."),
     "defer_new_risk": ("이번 신규 후보 보류", "선택 사유를 기록. 이미 정해진 보유 보호는 별도 평가."),
     "review_successor": ("다음 계획의 변경안 검토", "검토 내용을 새 시나리오 초안으로 이월. 현재 고정 계획에 소급하지 않음."),
+    "approve_draft_for_freeze": ("초안 고정 승인 검토", "연구용 시나리오 동결 후보로 표시. 실제 주문 권한 없음."),
+    "revise_draft": ("초안 수정 요청", "가격·위험·시간 조건 재작성 후 다음 연구에서 재검토."),
+    "review_holding_reduce": ("보유 비중 축소 검토", "가설 약화 또는 기한 만료에 따라 분할 축소 안을 다음 계획에 반영."),
+    "review_trailing_tighten": ("보호 기준 상향 검토", "새 구조 지지 근거를 확인한 뒤 트레일링 보호 상향만 검토(하향 금지)."),
 }
 
 
@@ -67,10 +71,14 @@ def requests(plan_id, plan, entry, pre, intra, close, decisions, at):
             source_rows = [row for row, _ in relevant]
         else:
             continue
+        allowed_holding = ["preserve_protection", "request_evidence", "review_successor"]
+        has_lifecycle = holding.get("state") in {"watch", "reduce"} or "reaction_deadline" in holding
+        if has_lifecycle:
+            allowed_holding.extend(["review_holding_reduce", "review_trailing_tighten"])
         result.append(_request(
             plan_id, "holding", symbol, "보유 가설과 다음 확인 범위를 검토",
             source_rows, [item for _, item in relevant], plan["session"]["close"] if at < closing else None,
-            ("preserve_protection", "request_evidence", "review_successor"), {}, choices,
+            tuple(allowed_holding), {}, choices,
         ))
     return result
 

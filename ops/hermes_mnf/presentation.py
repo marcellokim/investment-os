@@ -49,7 +49,15 @@ ERRORS = {
     "expected an ISO trading date": "거래일을 YYYY-MM-DD 형식으로 입력해 주세요.",
     "자료가 없거나 요청을 처리할 수 없습니다.": "운용 원장을 읽지 못했어요. /invest 에서 다시 확인해 주세요.",
 }
-PHASES = {"pre_open": "장전", "open_gap": "시초 점검", "entry_check": "진입 점검", "intraday": "장중", "post_close": "장후"}
+PHASES = {
+    "pre_open": "장전",
+    "open_gap": "시초 점검",
+    "entry_check": "진입 점검",
+    "intraday": "장중",
+    "afternoon_risk": "오후 점검",
+    "overnight_risk": "마감 점검",
+    "post_close": "장후",
+}
 MODES = {"synthetic": "합성 테스트", "retrospective": "회고"}
 PERMISSION = {"allowed": "허용", "selective": "선별 허용", "denied": "차단", "unknown": "미확인"}
 OBSERVATIONS = {"missed": "조회 창을 놓침", "late": "조회 결과가 늦게 도착", "missing": "필수 자료 누락"}
@@ -179,7 +187,8 @@ def issues(home):
     result = []
     for phase, status in home["observations"].items():
         if status in OBSERVATIONS or status.startswith("blocked_"):
-            result.append(f"{PHASES[phase]} 관측 · {OBSERVATIONS.get(status, '계획 또는 자료 확인 필요')}")
+            label = PHASES.get(phase, f"장중({phase})" if phase.startswith("intraday_") else phase)
+            result.append(f"{label} 관측 · {OBSERVATIONS.get(status, '계획 또는 자료 확인 필요')}")
     for status, label in (("uncertain", "수신 여부 미확인 · 자동 재전송 중지"), ("rejected", "발송 거절")):
         if count := home["delivery"].get(status):
             result.append(f"알림 {count}건 · {label}")
