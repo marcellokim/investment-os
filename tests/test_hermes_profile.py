@@ -100,6 +100,9 @@ class HermesProfileTests(unittest.TestCase):
         self.assertIs(cfg["webapp"]["enabled"], False)
         self.assertEqual(cfg["webapp"]["host"], "127.0.0.1")
         self.assertIs(cfg["gateway"]["allow_all_users"], False)
+        self.assertEqual(cfg["gateway"]["unauthorized_dm_behavior"], "ignore")
+        self.assertEqual(cfg["telegram"]["allowed_chats"], "")
+        self.assertIs(cfg["telegram"]["extra"]["drop_pending_on_cold_boot"], True)
 
         mcp = cfg["mcp_servers"]
         self.assertNotIn("kis-trading-mcp", mcp)

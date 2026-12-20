@@ -94,6 +94,13 @@ webapp:
 
 gateway:
   allow_all_users: false
+  unauthorized_dm_behavior: ignore
+
+telegram:
+  reactions: true
+  allowed_chats: ""
+  extra:
+    drop_pending_on_cold_boot: true
 
 cron:
   catch_up_missed: false
