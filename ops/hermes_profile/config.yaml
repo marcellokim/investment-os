@@ -10,8 +10,16 @@ plugins:
 
 model:
   provider: gemini
-  default: gemini-4-hydrogen
+  default: gemini-helium
   base_url: https://generativelanguage.googleapis.com/v1beta
+
+fallback_providers:
+  - provider: gemini
+    model: gemini-3.8-flash
+    base_url: https://generativelanguage.googleapis.com/v1beta
+  - provider: gemini
+    model: gemini-4-hydrogen
+    base_url: https://generativelanguage.googleapis.com/v1beta
 
 providers:
   gemini:

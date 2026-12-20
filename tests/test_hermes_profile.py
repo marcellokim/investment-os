@@ -70,7 +70,23 @@ class HermesProfileTests(unittest.TestCase):
 
         cfg = yaml.safe_load((BLUEPRINT_DIR / "config.yaml").read_text(encoding="utf-8"))
         self.assertEqual(cfg["model"]["provider"], "gemini")
+        self.assertEqual(cfg["model"]["default"], "gemini-helium")
         self.assertEqual(cfg["model"]["base_url"], "https://generativelanguage.googleapis.com/v1beta")
+        self.assertEqual(
+            cfg["fallback_providers"],
+            [
+                {
+                    "provider": "gemini",
+                    "model": "gemini-3.8-flash",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                },
+                {
+                    "provider": "gemini",
+                    "model": "gemini-4-hydrogen",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                },
+            ],
+        )
         self.assertEqual(cfg["display"]["skin"], "invos")
         self.assertEqual(cfg["plugins"]["enabled"], ["google"])
         self.assertEqual(cfg["approvals"]["unattended_mode"], "deny")
