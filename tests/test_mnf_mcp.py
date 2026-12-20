@@ -123,3 +123,57 @@ class MnfMcpTest(unittest.TestCase):
         self.assertFalse(sized['order_authorized'])
         self.assertIn('max_adv_participation', sized['limits'])
         self.assertEqual(sized['quantity'], 99)
+
+    def test_market_survey_auto_intraday_gating_and_compact_projection(self):
+        ops = []
+
+        def fetch(query):
+            ops.append((query['op'], query['code']))
+            if query['op'] == 'index_daily':
+                return {'status': 'ok', 'bars': [
+                    {'date': '2026-12-17', 'index_close': '100.00', 'turnover_provider_units': 1000},
+                    {'date': '2026-12-18', 'index_close': '103.00', 'turnover_provider_units': 1500},
+                ]}
+            return {'status': 'ok', 'index_level': '104.00', 'change_pct': '1.00',
+                    'advancing': 10, 'declining': 5, 'unchanged': 1, 'turnover_provider_units': 500}
+
+        self.assertEqual(
+            market_survey_tool('2026-12-18', compact='yes', fetch=fetch),
+            {'status': 'invalid_request', 'reason': 'compact must be a boolean', 'order_authorized': False},
+        )
+        self.assertEqual(
+            market_survey_tool('2026-12-18', include_intraday='yes', fetch=fetch),
+            {'status': 'invalid_request', 'reason': 'include_intraday must be a boolean or None',
+             'order_authorized': False},
+        )
+
+        # Weekday regular session (Fri 10:30 KST) auto-enables intraday snapshots
+        ops.clear()
+        intra = market_survey_tool('2026-12-18', all_sectors=True, compact=True,
+                                   fetch=fetch, clock=lambda: '2026-12-18T10:30:00+09:00')
+        self.assertTrue(intra['include_intraday'])
+        self.assertTrue(intra['compact'])
+        self.assertFalse(intra['order_authorized'])
+        self.assertTrue(any(op == 'index_snapshot' for op, _ in ops))
+        self.assertEqual(len(intra['sectors']), len(ALL_DEFAULT_SECTORS))
+        self.assertEqual(len(intra['sectors_ranked_codes']), len(ALL_DEFAULT_SECTORS))
+        self.assertEqual(len(intra['sectors_confirmed_ranked_codes']), len(ALL_DEFAULT_SECTORS))
+        self.assertEqual(len(intra['sectors_intraday_ranked_codes']), len(ALL_DEFAULT_SECTORS))
+        for legacy_key in ('sectors_ranked', 'sectors_confirmed_ranked', 'sectors_intraday_ranked'):
+            self.assertNotIn(legacy_key, intra)
+
+        # Off-hours (Fri 18:00 KST) and Sunday auto-disable intraday snapshots (zero index_snapshot calls)
+        for off_ts in ('2026-12-18T18:00:00+09:00', '2026-12-20T22:00:00+09:00'):
+            ops.clear()
+            compact = market_survey_tool('2026-12-18', all_sectors=True, compact=True,
+                                         fetch=fetch, clock=lambda ts=off_ts: ts)
+            self.assertFalse(compact['include_intraday'])
+            self.assertFalse(compact['order_authorized'])
+            self.assertFalse(any(op == 'index_snapshot' for op, _ in ops))
+            self.assertEqual(compact['sectors_intraday_ranked_codes'], [])
+            self.assertEqual(compact['sectors'][0]['confirmed']['date'], '2026-12-18')
+
+        full = market_survey_tool('2026-12-18', all_sectors=True, compact=False,
+                                  fetch=fetch, clock=lambda: '2026-12-20T22:00:00+09:00')
+        self.assertLess(len(json.dumps(compact, ensure_ascii=False)),
+                        len(json.dumps(full, ensure_ascii=False)) * 0.6)

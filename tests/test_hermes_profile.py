@@ -88,6 +88,12 @@ class HermesProfileTests(unittest.TestCase):
             ],
         )
         self.assertEqual(cfg["display"]["skin"], "invos")
+        self.assertIs(cfg["display"]["prompt_suggestions"], False)
+        self.assertEqual(cfg["timezone"], "Asia/Seoul")
+        self.assertIs(cfg["auxiliary"]["title_generation"]["model_upgrade_enabled"], False)
+        self.assertIs(cfg["auxiliary"]["background_review"]["enabled"], False)
+        self.assertIs(cfg["curator"]["consolidate"], False)
+        self.assertEqual(cfg["auxiliary"]["compression"]["model"], "gemini-3.6-flash")
         self.assertEqual(cfg["plugins"]["enabled"], ["google"])
         self.assertEqual(cfg["approvals"]["unattended_mode"], "deny")
         self.assertIs(cfg["cron"]["catch_up_missed"], False)

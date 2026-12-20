@@ -279,30 +279,102 @@ def _kis_socket_fetch():
     return _call
 
 
+def _is_krx_intraday_window(clock=None) -> bool:
+    """True only during KRX weekday regular/closing window (Mon–Fri 09:00–15:35 KST)."""
+    raw = datetime.now(KST) if clock is None else (clock() if callable(clock) else clock)
+    if isinstance(raw, str):
+        parsed = datetime.fromisoformat(raw)
+        if parsed.utcoffset() is None:
+            raise ValueError('clock timestamp requires timezone offset')
+        current = parsed.astimezone(KST)
+    elif isinstance(raw, datetime):
+        current = raw.astimezone(KST) if raw.utcoffset() is not None else raw.replace(tzinfo=KST)
+    else:
+        raise TypeError('clock must return datetime or ISO string')
+    return current.weekday() < 5 and time(9, 0) <= current.time() <= time(15, 35)
+
+
+def _compact_survey(result: dict) -> dict:
+    """Deduplicate repeated sector objects into one compact list plus three rank-order code lists."""
+    if not isinstance(result, dict) or result.get('status') == 'invalid_request':
+        return result
+    sectors = []
+    for row in result.get('sectors_ranked', []):
+        entry = {
+            'code': row['code'],
+            'name': row['name'],
+            'rel_vs_kospi_1d_pp': row.get('rel_vs_kospi_1d_pp'),
+            'rel_vs_kospi_window_pp': row.get('rel_vs_kospi_window_pp'),
+        }
+        conf = row.get('confirmed_prior_close')
+        if isinstance(conf, dict):
+            entry['confirmed'] = {
+                'date': conf.get('through_date'),
+                'close': conf.get('close'),
+                'return_1d_pct': conf.get('return_1d_pct'),
+                'return_window_pct': conf.get('return_window_pct'),
+                'turnover_vs_prior_avg': conf.get('turnover_vs_prior_avg'),
+                'finality': conf.get('finality'),
+            }
+        else:
+            entry['confirmed'] = None
+        if row.get('intraday_snapshot') is not None:
+            entry['intraday'] = row['intraday_snapshot']
+            entry['intraday_rel_vs_kospi_pp'] = row.get('intraday_rel_vs_kospi_pp')
+        sectors.append(entry)
+
+    out = {
+        k: v
+        for k, v in result.items()
+        if k not in ('sectors_ranked', 'sectors_confirmed_ranked', 'sectors_intraday_ranked')
+    }
+    out['compact'] = True
+    out['sectors'] = sectors
+    out['sectors_ranked_codes'] = [r['code'] for r in result.get('sectors_ranked', [])]
+    out['sectors_confirmed_ranked_codes'] = [r['code'] for r in result.get('sectors_confirmed_ranked', [])]
+    out['sectors_intraday_ranked_codes'] = [r['code'] for r in result.get('sectors_intraday_ranked', [])]
+    return out
+
+
 def market_survey_tool(
     through_date: str,
     sectors: list[str] | None = None,
-    include_intraday: bool = True,
+    include_intraday: bool | None = None,
     all_sectors: bool = False,
     prep_pass: str = 'confirmed',
+    compact: bool = False,
     *,
     fetch=None,
+    clock=None,
 ) -> dict:
     """Read-only MNF-F01 market and sector survey via the local KIS socket."""
     try:
         if type(all_sectors) is not bool:
             raise ValueError('all_sectors must be a boolean')
+        if type(compact) is not bool:
+            raise ValueError('compact must be a boolean')
+        if include_intraday is not None and type(include_intraday) is not bool:
+            raise ValueError('include_intraday must be a boolean or None')
         if prep_pass not in ('confirmed', 'evening_provisional'):
             raise ValueError("prep_pass must be 'confirmed' or 'evening_provisional'")
+        effective_intraday = _is_krx_intraday_window(clock) if include_intraday is None else include_intraday
         reader = _kis_socket_fetch() if fetch is None else fetch
         chosen = (ALL_DEFAULT_SECTORS if all_sectors else DEFAULT_SECTORS) if sectors is None else sectors
-        return run_market_survey(
+        kwargs = {}
+        if clock is not None:
+            def _str_clock():
+                val = clock() if callable(clock) else clock
+                return val.astimezone(KST).isoformat() if isinstance(val, datetime) else val
+            kwargs['clock'] = _str_clock
+        result = run_market_survey(
             reader,
             through_date=through_date,
             sectors=chosen,
-            include_intraday=include_intraday,
+            include_intraday=effective_intraday,
             prep_pass=prep_pass,
+            **kwargs,
         )
+        return _compact_survey(result) if compact else result
     except (OSError, ValueError, TypeError) as exc:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
@@ -423,17 +495,23 @@ def main() -> None:
     def survey_krx_market(
         through_date: str,
         sectors: list[str] | None = None,
-        include_intraday: bool = True,
+        include_intraday: bool | None = None,
         all_sectors: bool = False,
         prep_pass: str = 'confirmed',
+        compact: bool = True,
     ) -> dict:
-        """Read-only MNF-F01 KRX market, VKOSPI and sector relative-strength survey via local KIS socket."""
+        """Read-only MNF-F01 KRX market, VKOSPI and sector survey.
+
+        include_intraday=None auto-enables only during KRX Mon-Fri 09:00-15:35 KST;
+        compact=True deduplicates sector rows for low-token LLM consumption.
+        """
         return market_survey_tool(
             through_date,
             sectors=sectors,
             include_intraday=include_intraday,
             all_sectors=all_sectors,
             prep_pass=prep_pass,
+            compact=compact,
         )
 
     @mcp.tool()

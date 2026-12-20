@@ -13,7 +13,7 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
 
 ## Stage-1 Operational Workflow (MCP First, CLI Ledger Sync)
 
-1. **Market Survey (MNF-F01):** Use `mnf-observation` tool `survey_krx_market(through_date, all_sectors=True, prep_pass=...)` (Pass 1 `evening_provisional` after 15:30 KST vs Pass 2 `confirmed` pre-open) or `./operate/invest survey --through <YYYY-MM-DD> --all-sectors`.
+1. **Market Survey (MNF-F01):** Use `mnf-observation` tool `survey_krx_market(through_date, all_sectors=True, prep_pass=...)` (Pass 1 `evening_provisional` after 15:30 KST vs Pass 2 `confirmed` pre-open; omits `include_intraday` by default so intraday snapshots are queried only during KRX Mon–Fri 09:00–15:35 KST and defaults to `compact=True` for low-token responses) or `./operate/invest survey --through <YYYY-MM-DD> --all-sectors`.
 2. **Candidate Screen & Orderbook (MNF-F02):** Use `screen_krx_symbols(symbols, through_date, include_intraday=..., include_orderbook=True, prep_pass=...)` and `inspect_krx_orderbook(symbol)` for spread/liquidity and structure (5/20/60 SMA, confirmed pivots, sweep recovery, volume quality).
 3. **Portfolio Risk & Sizing (MNF-F05):** Use `check_portfolio_risk(spec)` for Open R, factor concentration, and `stop_today` circuit breakers, then `size_mnf_plan(...)` for exact share counts (tranches, ADV participation cap, structural risk multiplier).
 4. **Plan Draft (Unapproved):** Use `draft_mnf_plan(...)` (supports `candidate: null` cash/holdings-only plans; enforces `protect < confirmation.price <= cap < target`). Freezing requires explicit CIO approval (`./operate/invest freeze <json>`).

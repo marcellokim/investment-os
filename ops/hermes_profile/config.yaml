@@ -36,7 +36,33 @@ display:
   skin: invos
   streaming: true
   compact: false
+  prompt_suggestions: false
   background_process_notifications: concise
+
+timezone: Asia/Seoul
+
+auxiliary:
+  title_generation:
+    enabled: true
+    model_upgrade_enabled: false
+  background_review:
+    enabled: false
+  compression:
+    provider: gemini
+    model: gemini-3.6-flash
+  approval:
+    provider: gemini
+    model: gemini-3.6-flash
+  mcp:
+    provider: gemini
+    model: gemini-3.6-flash
+  memory_query_rewrite:
+    provider: gemini
+    model: gemini-3.6-flash
+
+curator:
+  enabled: true
+  consolidate: false
 
 memory:
   memory_enabled: true
