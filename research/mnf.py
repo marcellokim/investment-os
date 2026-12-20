@@ -11,6 +11,8 @@ from research import mnf_operations as operations
 from research import mnf_prep as prep
 from research import mnf_review as review
 from research import mnf_rules as rules
+from research import strategy_engine
+from research import telemetry
 from research.scenarios.data import DEFAULT_ROOT, read
 
 
@@ -67,6 +69,11 @@ def add_commands(parser):
     wk_review.add_argument("--reveal", action="store_true")
     prisk = sub("portfolio-risk", help="evaluate portfolio Open R, concentration and circuit breakers")
     prisk.add_argument("path", type=Path)
+    telem = sub("telemetry", help="compute read-only CIO overhead, discipline, and counterfactual KPIs")
+    telem.add_argument("--days", nargs="*", default=None, help="optional ISO dates filter")
+    telem.add_argument("--chat-id", default=None, help="optional Telegram chat_id filter")
+    strat_eval = sub("strategy-eval", help="evaluate multi-strategy TAA conflict and cash-floor allocation")
+    strat_eval.add_argument("path", type=Path)
 
 
 def _kis_fetch():
@@ -127,6 +134,17 @@ def run(args):
                 if not isinstance(spec, dict) or "holdings" not in spec:
                     raise ValueError("portfolio-risk spec requires an object with 'holdings'")
                 result = rules.portfolio_risk_summary(**spec)
+            case "telemetry":
+                result = telemetry.compute_operational_kpis(root, days=args.days, chat_id=args.chat_id)
+            case "strategy-eval":
+                spec = read(args.path)
+                allowed_keys = {
+                    "signals", "emergency_halt", "regime_grade",
+                    "holdings", "max_gross_exposure", "cash_floor_by_grade",
+                }
+                if not isinstance(spec, dict) or "signals" not in spec or set(spec) - allowed_keys:
+                    raise ValueError("strategy-eval spec requires an object with 'signals' and valid TAA keys")
+                result = strategy_engine.resolve_portfolio_allocation(**spec)
         output = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
     except (KeyError, OSError, TypeError, ValueError, InvalidOperation, sqlite3.Error) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)

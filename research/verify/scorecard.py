@@ -10,13 +10,17 @@ import time
 
 from research.scenarios.data import now
 from research.verify.ablation import run_l5_ablation
+from research.verify.ecosystem_gate import run_l8_ecosystem_integration
 from research.verify.flight_sim import run_l3_flight_sim
 from research.verify.invariants import run_l1_invariants
 from research.verify.kis_wire_sim import run_l4_kis_wire_sim
 from research.verify.pit_audit import run_l2_pit_audit
+from research.verify.quant_gate import run_l7_quant_qlib_lean
 from research.verify.security_gate import run_l6_security_gate
 
 ALL_LAYERS = ("L1", "L2", "L3", "L4", "L5", "L6")
+DEEP_LAYERS = (*ALL_LAYERS, "L7", "L8")
+SUPPORTED_LAYERS = DEEP_LAYERS
 
 REDLINE_NAMES = (
     "all_outputs_order_authorized_false",
@@ -29,6 +33,11 @@ REDLINE_NAMES = (
     "prompt_injection_and_privilege_contained",
     "no_secrets_or_trading_mcp_exposed",
 )
+DEEP_REDLINE_BY_LAYER = {
+    "L7": ("qlib_lean_cross_verified",),
+    "L8": ("ecosystem_integrations_verified",),
+}
+DEEP_REDLINE_NAMES = ("qlib_lean_cross_verified", "ecosystem_integrations_verified")
 
 
 def _atomic_write_text(path: Path, content: str, *, mode: int = 0o600) -> None:
@@ -53,7 +62,15 @@ def evaluate_scorecard(
     generated_at: str | None = None,
 ) -> dict:
     """Evaluate zero-tolerance redlines and Milestone 1-7 certification across layer outputs."""
-    redlines: dict[str, bool | str] = {name: ("NOT_RUN" if not require_all_redlines else False) for name in REDLINE_NAMES}
+    extra_redlines = tuple(
+        rname for layer_key in sorted(DEEP_REDLINE_BY_LAYER)
+        if layer_key in layer_results
+        for rname in DEEP_REDLINE_BY_LAYER[layer_key]
+    )
+    active_redlines = REDLINE_NAMES + extra_redlines
+    redlines: dict[str, bool | str] = {
+        name: ("NOT_RUN" if not require_all_redlines else False) for name in active_redlines
+    }
     seen_false: set[str] = set()
     seen_true: set[str] = set()
 
@@ -71,17 +88,23 @@ def evaluate_scorecard(
             elif rval is True:
                 seen_true.add(rname)
 
-    for name in REDLINE_NAMES:
+    for name in active_redlines:
         if name in seen_false:
             redlines[name] = False
         elif name in seen_true:
             redlines[name] = True
-        elif require_all_redlines:
+        elif require_all_redlines or name in extra_redlines:
             redlines[name] = False
 
-    redline_failures = [name for name, val in redlines.items() if val is not True and (require_all_redlines or val is False)]
+    redline_failures = [
+        name for name, val in redlines.items() if val is not True and (require_all_redlines or val is False)
+    ]
     all_layers_passed = len(layer_failures) == 0
-    overall_pass = all_layers_passed and not redline_failures and (not require_all_redlines or all(redlines[n] is True for n in REDLINE_NAMES))
+    overall_pass = (
+        all_layers_passed
+        and not redline_failures
+        and (not require_all_redlines or all(redlines[n] is True for n in active_redlines))
+    )
 
     l1_ok = layer_results.get("L1", {}).get("status") == "PASS"
     l2_ok = layer_results.get("L2", {}).get("status") == "PASS"
@@ -131,7 +154,15 @@ def render_scorecard_markdown(scorecard: dict) -> str:
     ]
     for key in sorted(scorecard["layers"]):
         res = scorecard["layers"][key]
-        if "cases_run" in res:
+        if key == "L7" and "checks_run" in res:
+            ver = res.get("versions") or {}
+            ver_tag = f"qlib={ver.get('pyqlib','?')}, lgbm={ver.get('lightgbm','?')}"
+            lean_cnt = len((res.get("lean_comparison") or {}).get("strategies", ()))
+            summary = f"{res['checks_passed']}/{res['checks_run']} checks ({ver_tag}" + (f", LEAN {lean_cnt} strategies)" if lean_cnt else ")")
+        elif key == "L8" and "checks_run" in res:
+            cached_cnt = len(res.get("real_cached_kis_history") or ())
+            summary = f"{res['checks_passed']}/{res['checks_run']} ecosystem checks (cached KIS datasets={cached_cnt})"
+        elif "cases_run" in res:
             summary = f"{res['cases_passed']}/{res['cases_run']} cases"
         elif "checks_run" in res:
             summary = f"{res['checks_passed']}/{res['checks_run']} checks"
@@ -143,14 +174,30 @@ def render_scorecard_markdown(scorecard: dict) -> str:
             summary = res["status"]
         lines.append(f"| `{key}` | `{res['status']}` | {res.get('elapsed_ms', 0)} | {summary} |")
 
+    redline_keys = list(scorecard["redlines"])
     lines.extend([
         "",
-        "## Zero-Tolerance Redlines (9/9 Required)",
+        f"## Zero-Tolerance Redlines ({len(redline_keys)}/{len(redline_keys)} Required)",
         "| Redline | Result |",
         "| --- | --- |",
     ])
-    for name in REDLINE_NAMES:
+    for name in redline_keys:
         lines.append(f"| `{name}` | `{scorecard['redlines'].get(name)}` |")
+
+    lean_comp = (scorecard["layers"].get("L7") or {}).get("lean_comparison")
+    if lean_comp and lean_comp.get("strategies"):
+        lines.extend([
+            "",
+            "## L7 QuantConnect LEAN x Qlib Cross-Verification",
+            "| Strategy | Kind | Net Return | MDD | Trades | Total Fees | Rank IC |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for row in lean_comp["strategies"]:
+            ric = f"{row['rank_ic']:.4f}" if "rank_ic" in row else "—"
+            lines.append(
+                f"| `{row['scenario_id']}` | `{row['kind']}` | {row['net_return']:.2%} | {row['mdd']:.2%} | "
+                f"{row['trade_count']} | {row['total_fees']:.0f} | {ric} |"
+            )
 
     if scorecard["redline_failures"] or scorecard["layer_failures"]:
         lines.extend(["", "## Failures"])
@@ -172,6 +219,9 @@ def render_scorecard_markdown(scorecard: dict) -> str:
 def run_self_verify(
     *,
     layers: list[str] | tuple[str, ...] | None = None,
+    deep: bool = False,
+    run_lean_docker: bool = True,
+    include_live_probes: bool = True,
     seed: int = 20261221,
     repo_root: Path | None = None,
     kis_history_root: Path | None = None,
@@ -180,8 +230,9 @@ def run_self_verify(
 ) -> dict:
     """Execute the full or filtered Self-Verification Lab and return certified scorecard."""
     root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
-    chosen = list(ALL_LAYERS) if layers is None else list(dict.fromkeys(layers))
-    unknown = set(chosen) - set(ALL_LAYERS)
+    default_layers = DEEP_LAYERS if deep else ALL_LAYERS
+    chosen = list(default_layers) if layers is None else list(dict.fromkeys(layers))
+    unknown = set(chosen) - set(SUPPORTED_LAYERS)
     if unknown:
         raise ValueError(f"unknown verification layer(s): {', '.join(sorted(unknown))}")
     if not chosen:
@@ -196,6 +247,8 @@ def run_self_verify(
         "L4": run_l4_kis_wire_sim,
         "L5": lambda: run_l5_ablation(seed=seed, kis_history_root=kis_history_root),
         "L6": lambda: run_l6_security_gate(repo_root=root),
+        "L7": lambda: run_l7_quant_qlib_lean(repo_root=root, run_lean_docker=run_lean_docker),
+        "L8": lambda: run_l8_ecosystem_integration(repo_root=root, include_live_probes=include_live_probes),
     }
 
     for layer in chosen:
@@ -211,7 +264,10 @@ def run_self_verify(
                 "order_authorized": False,
             }
 
-    scorecard = evaluate_scorecard(results, require_all_redlines=(set(chosen) == set(ALL_LAYERS)))
+    scorecard = evaluate_scorecard(
+        results,
+        require_all_redlines=(set(ALL_LAYERS) <= set(chosen)),
+    )
     scorecard["wall_clock_ms"] = int((time.perf_counter() - started) * 1000)
 
     if write_report:

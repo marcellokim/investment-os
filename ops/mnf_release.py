@@ -15,6 +15,7 @@ FILES = (
     "ops/kis-investment-market.service", "ops/kis-investment-market.socket",
     "research/mnf.py", "research/mnf_operations.py", "research/mnf_decisions.py", "research/mnf_rules.py",
     "research/mnf_screen.py", "research/mnf_structure.py", "research/mnf_prep.py", "research/mnf_review.py",
+    "research/approval_ledger.py", "research/kis_contract.py", "research/strategy_engine.py", "research/telemetry.py",
     "research/swing_replay.py",
     "research/scenarios/__main__.py", "research/scenarios/data.py", "research/scenarios/fills.py",
     "research/scenarios/fixtures.py", "research/scenarios/journal.py", "research/scenarios/order_ledger.py",

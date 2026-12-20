@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sys
 
-from research.verify.scorecard import ALL_LAYERS, render_scorecard_markdown, run_self_verify
+from research.verify.scorecard import SUPPORTED_LAYERS, render_scorecard_markdown, run_self_verify
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,9 +15,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--layers",
         nargs="+",
-        choices=list(ALL_LAYERS),
+        choices=list(SUPPORTED_LAYERS),
         default=None,
-        help="run only selected verification layers (default: L1..L6)",
+        help="run only selected verification layers (default: L1..L6; add L7/L8 or use --deep)",
+    )
+    parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="also run L7 (Qlib + LGBMRanker + LEAN Docker) and L8 (full ecosystem & live daemon probes)",
     )
     parser.add_argument("--seed", type=int, default=20261221, help="deterministic RNG seed")
     parser.add_argument("--json", action="store_true", help="emit full scorecard JSON instead of Markdown summary")
@@ -27,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
 
     scorecard = run_self_verify(
         layers=args.layers,
+        deep=args.deep,
         seed=args.seed,
         write_report=not args.no_write,
         output_dir=args.output_dir,

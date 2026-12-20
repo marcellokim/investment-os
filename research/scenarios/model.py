@@ -106,13 +106,17 @@ def _rows(view, strategy, indices, horizon=None, known_at=None):
 
 
 def fit(view, strategy, evaluation):
+    import numpy as np
     import pandas as pd
     from qlib.contrib.model.linear import LinearModel
     from qlib.data.dataset import DatasetH
     from qlib.data.dataset.handler import DataHandlerLP
 
+    from .runs import rank_ic
+
     days = view.days
     settings = strategy["model"]
+    estimator = settings.get("estimator", "ridge")
     train, valid = settings["train"], settings["valid"]
     horizon = settings["label_sessions"]
     if not days[0] <= train[0] <= train[1] < valid[0] <= valid[1] < days[evaluation[0]]:
@@ -134,17 +138,92 @@ def fit(view, strategy, evaluation):
     centers = training_features.mean()
     scales = training_features.std(ddof=0).replace(0, 1)
     data["feature"] = (data["feature"] - centers) / scales
-    dataset = DatasetH(DataHandlerLP.from_df(data), segments={"train": tuple(train), "valid": tuple(valid)})
-    model = LinearModel(estimator="ridge", alpha=settings["ridge_alpha"], include_valid=False, fit_intercept=True)
-    model.fit(dataset)
-    predictions = model.predict(dataset, segment="valid")
-    stats = {"label_sessions": horizon, "train_rows": len(train_rows), "valid_rows": len(valid_rows),
-             "train_last_label": days[train_indices[-1] + horizon], "valid_first": days[valid_indices[0]],
-             "valid_last_label": days[valid_indices[-1] + horizon], "test_first_signal": days[evaluation[0]],
-             "train_purged_dates": sum(train[0] <= d <= train[1] for d in days) - len(train_indices),
-             "valid_purged_dates": sum(valid[0] <= d <= valid[1] for d in days) - len(valid_indices),
-             "excluded_market_states": train_skips + valid_skips,
-             "validation_mae": float((predictions - data.loc[predictions.index, ("label", "return")]).abs().mean())}
-    coefficients = {name: float(value / scales[name]) for name, value in zip(names, model.coef_, strict=True)}
-    intercept = float(model.intercept_ - sum(centers[name] * value for name, value in coefficients.items()))
-    return coefficients, intercept, stats
+
+    base_stats = {
+        "estimator": estimator,
+        "label_sessions": horizon,
+        "train_rows": len(train_rows),
+        "valid_rows": len(valid_rows),
+        "train_last_label": days[train_indices[-1] + horizon],
+        "valid_first": days[valid_indices[0]],
+        "valid_last_label": days[valid_indices[-1] + horizon],
+        "test_first_signal": days[evaluation[0]],
+        "train_purged_dates": sum(train[0] <= d <= train[1] for d in days) - len(train_indices),
+        "valid_purged_dates": sum(valid[0] <= d <= valid[1] for d in days) - len(valid_indices),
+        "excluded_market_states": train_skips + valid_skips,
+    }
+    if estimator == "ridge":
+        dataset = DatasetH(DataHandlerLP.from_df(data), segments={"train": tuple(train), "valid": tuple(valid)})
+        model = LinearModel(estimator="ridge", alpha=settings["ridge_alpha"], include_valid=False, fit_intercept=True)
+        model.fit(dataset)
+        predictions = model.predict(dataset, segment="valid")
+        coefficients = {name: float(value / scales[name]) for name, value in zip(names, model.coef_, strict=True)}
+        intercept = float(model.intercept_ - sum(centers[name] * value for name, value in coefficients.items()))
+        stats = {
+            **base_stats,
+            "validation_mae": float((predictions - data.loc[predictions.index, ("label", "return")]).abs().mean()),
+        }
+        artifact = {"estimator": "ridge", "coefficients": coefficients, "intercept": intercept}
+        scorer = lambda row: float(intercept + sum(row[k] * w for k, w in coefficients.items()))
+        return scorer, artifact, stats
+
+    import lightgbm
+
+    train_cut = pd.Timestamp(days[train_indices[-1]])
+    valid_start_ts = pd.Timestamp(days[valid_indices[0]])
+    train_df = data.loc[:train_cut]
+    valid_df = data.loc[valid_start_ts:]
+    x_train = train_df["feature"][names].to_numpy(dtype=float)
+    y_train = (train_df[("label", "return")].groupby(level=0).rank(method="dense").astype(int) - 1).to_numpy()
+    group_train = train_df.groupby(level=0, sort=False).size().tolist()
+
+    params = {
+        "objective": "lambdarank",
+        "n_estimators": int(settings.get("n_estimators", 30)),
+        "num_leaves": int(settings.get("num_leaves", 7)),
+        "learning_rate": float(settings.get("learning_rate", 0.05)),
+        "min_child_samples": int(settings.get("min_child_samples", 2)),
+        "random_state": int(settings.get("random_state", 20261221)),
+        "n_jobs": 1,
+        "deterministic": True,
+        "force_col_wise": True,
+        "verbose": -1,
+    }
+    ranker = lightgbm.LGBMRanker(**params)
+    ranker.fit(x_train, y_train, group=group_train)
+
+    x_valid = valid_df["feature"][names].to_numpy(dtype=float)
+    valid_preds = ranker.predict(x_valid)
+    valid_labels = valid_df[("label", "return")].tolist()
+    valid_dates = [idx[0] for idx in valid_df.index]
+    ic_by_day: list[float] = []
+    pos = 0
+    for grp_sz in valid_df.groupby(level=0, sort=False).size().tolist():
+        ic = rank_ic(valid_labels[pos : pos + grp_sz], valid_preds[pos : pos + grp_sz].tolist())
+        if ic is not None:
+            ic_by_day.append(ic)
+        pos += grp_sz
+
+    center_vec = [float(centers[n]) for n in names]
+    scale_vec = [float(scales[n]) for n in names]
+
+    def scorer(row: dict) -> float:
+        vec = np.asarray(
+            [[(float(row[name]) - center_vec[i]) / scale_vec[i] for i, name in enumerate(names)]],
+            dtype=float,
+        )
+        return float(ranker.predict(vec)[0])
+
+    artifact = {
+        "estimator": "lgbm_ranker",
+        "features": names,
+        "feature_importances": {name: int(imp) for name, imp in zip(names, ranker.feature_importances_, strict=True)},
+        "params": params,
+    }
+    stats = {
+        **base_stats,
+        "train_groups": len(group_train),
+        "valid_groups": valid_df.index.get_level_values(0).nunique(),
+        "validation_rank_ic": (sum(ic_by_day) / len(ic_by_day)) if ic_by_day else None,
+    }
+    return scorer, artifact, stats

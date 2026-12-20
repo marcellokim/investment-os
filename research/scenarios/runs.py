@@ -35,7 +35,7 @@ def _engine():
     files.extend(venue / name for name in VENUE_METADATA if (venue / name).exists())
     return {"image": IMAGE, "executor": EXECUTOR_SHA256,
             "files": {path.name: sha256(path.read_bytes()).hexdigest() for path in files},
-            "packages": {name: _version(name) for name in ("pyqlib", "numpy", "pandas", "scikit-learn", "PyYAML")}}
+            "packages": {name: _version(name) for name in ("pyqlib", "lightgbm", "numpy", "pandas", "scikit-learn", "PyYAML")}}
 
 
 def _interval(days, config):
@@ -58,9 +58,8 @@ def _root_run(workspace):
     return json.loads(completed.stdout)
 
 
-def _evaluated_days(view, strategy, start, end, model):
+def _evaluated_days(view, strategy, start, end, scorer):
     signals, scores, issues, states = {}, {}, [], []
-    coefficients, intercept = model if model else ({}, 0)
     for i in range(start - 1, end):
         day, next_day = view.days[i:i + 2]
         if next_day > strategy["expires"]:
@@ -81,8 +80,8 @@ def _evaluated_days(view, strategy, start, end, model):
             except Ineligible as exc:
                 states.append([day, code, str(exc)])
                 continue
-            if model:
-                row["score"] = intercept + sum(row[key] * weight for key, weight in coefficients.items())
+            if scorer is not None:
+                row["score"] = float(scorer(row))
             passed, rank = signal_scores(strategy, row)
             scores.setdefault(day, {})[code] = rank
             if passed:
@@ -208,16 +207,15 @@ def _one(root, identity, src, contract, view, config, start, end, runner):
         write(revision, expected)
         if strategy["expires"] < config["from"]:
             raise MissingInput("scenario expired before the test period")
-        model, exposure = None, view
+        scorer, exposure = None, view
         if strategy["kind"] == "qlib":
             with redirect_stdout(sys.stderr):
                 from .model import fit, materialize
                 target, values = materialize(root, contract["dataset"], view.snapshots)
                 exposure = FeatureView(view.snapshots, config, values=values)
-                coefficients, intercept, stats = fit(exposure, strategy, list(range(start - 1, end)))
-            result["model"] = {**stats, "coefficients": coefficients, "intercept": intercept, "bin_id": target.name}
-            model = coefficients, intercept
-        signals, scores, issues, states = _evaluated_days(exposure, strategy, start, end, model)
+                scorer, artifact, stats = fit(exposure, strategy, list(range(start - 1, end)))
+            result["model"] = {**stats, **artifact, "bin_id": target.name}
+        signals, scores, issues, states = _evaluated_days(exposure, strategy, start, end, scorer)
         result.update(scores=scores, signals=signals, missing=issues, market_exclusions=states)
         if issues:
             raise MissingInput("required features are missing or unavailable at the decision cutoff")

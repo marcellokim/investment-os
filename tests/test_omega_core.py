@@ -8,10 +8,11 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from ops.mnf_delivery import DeliveryQueue
-from research import approval_ledger, kis_contract, strategy_engine, telemetry
-from research import mnf_operations as mnf
+from research import approval_ledger, kis_contract, mnf, strategy_engine, telemetry
+from research import mnf_operations as mnf_ops
 from research.scenarios import journal
 from research.scenarios.data import write
 
@@ -215,12 +216,11 @@ class TelemetryTests(unittest.TestCase):
             root = Path(tmp)
             day = "2026-11-02"
             now_ts = "2026-11-02T20:00:00+09:00"
-            from unittest.mock import patch
-            with patch.object(journal, "now", return_value="2026-10-30T17:00:00+09:00"), patch.object(mnf, "now", return_value=now_ts):
+            with patch.object(journal, "now", return_value="2026-10-30T17:00:00+09:00"), patch.object(mnf_ops, "now", return_value=now_ts):
                 doc = root / "d.md"
                 doc.write_text("# cand-v1\n\ntest manual_required\n", encoding="utf-8")
                 ref = journal.freeze(root, "cand", 1, doc, "2026-11-10T15:30:00+09:00")
-                mnf.freeze(root, {
+                mnf_ops.freeze(root, {
                     "mode": "synthetic",
                     "session": {
                         "date": day,
@@ -242,15 +242,15 @@ class TelemetryTests(unittest.TestCase):
                     "entry": None,
                     "no_entry_reason": "관찰",
                 })
-                mnf.record(root, day, "post_close", {
-                    **{k: "ok" for k in mnf.POST_CLOSE},
+                mnf_ops.record(root, day, "post_close", {
+                    **{k: "ok" for k in mnf_ops.POST_CLOSE},
                     "evidence": {"source": "cio", "at": "2026-11-02T16:00:00+09:00", "available_at": "2026-11-02T16:00:00+09:00", "finality": "final"},
                     "checks": {},
                     "held_decisions": {},
                     "actions": [{"symbol": "005930", "reported_action": "현금", "reason": "규율 위반 예시", "adherence": "deviation", "error_codes": ["R1"]}],
                     "metrics": {"minutes": 45, "missed_checks": 0, "intraday_interventions": 1, "plan_deviations": 1},
                 })
-                mnf.record(root, day, "outcome", {
+                mnf_ops.record(root, day, "outcome", {
                     "evidence": {"source": "cio", "at": "2026-11-02T17:00:00+09:00", "available_at": "2026-11-02T17:00:00+09:00", "finality": "final"},
                     "summary": "outcome",
                     "blocked_candidates": [
@@ -268,6 +268,32 @@ class TelemetryTests(unittest.TestCase):
             self.assertIn("survival_violations_present", kpis["overhead_alarms"])
             self.assertIn("review_minutes_exceeded", kpis["overhead_alarms"])
             self.assertFalse(kpis["order_authorized"])
+
+    def test_cli_telemetry_and_strategy_eval_read_only(self) -> None:
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import json
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = root / "taa.json"
+            write(spec, {
+                "regime_grade": "B",
+                "signals": [
+                    {"symbol": "005930", "kind": "new_entry", "weight": "0.50"},
+                    {"symbol": "000660", "kind": "new_entry", "weight": "0.50"},
+                ],
+            })
+            with redirect_stdout(StringIO()) as out_t:
+                self.assertEqual(mnf.main(["--store", str(root), "telemetry"]), 0)
+            res_t = json.loads(out_t.getvalue())
+            self.assertEqual(res_t["sessions_total"], 0)
+            self.assertFalse(res_t["order_authorized"])
+
+            with redirect_stdout(StringIO()) as out_s:
+                self.assertEqual(mnf.main(["--store", str(root), "strategy-eval", str(spec)]), 0)
+            res_s = json.loads(out_s.getvalue())
+            self.assertEqual(res_s["target_cash_weight"], "0.3000")
+            self.assertFalse(res_s["order_authorized"])
 
 
 if __name__ == "__main__":

@@ -122,7 +122,31 @@ def scenario(value):
     fraction(value["risk"]["max_weight"], one=True)
     if value["kind"] == "qlib":
         model = value.get("model")
-        keys(model, {"train", "valid", "label_sessions", "ridge_alpha"})
+        if not isinstance(model, dict):
+            raise ValueError("qlib scenario requires model object")
+        estimator = model.get("estimator", "ridge")
+        if estimator not in {"ridge", "lgbm_ranker"}:
+            raise ValueError(f"unsupported qlib estimator: {estimator}")
+        if estimator == "ridge":
+            keys(model, {"train", "valid", "label_sessions", "ridge_alpha"}, {"estimator"})
+            if not numeric(model["ridge_alpha"]) or model["ridge_alpha"] <= 0:
+                raise ValueError("ridge_alpha must be positive")
+        else:
+            keys(
+                model,
+                {"train", "valid", "label_sessions", "estimator"},
+                {"n_estimators", "num_leaves", "learning_rate", "min_child_samples", "random_state"},
+            )
+            if "n_estimators" in model:
+                integer(model["n_estimators"], 5, 500)
+            if "num_leaves" in model:
+                integer(model["num_leaves"], 2, 63)
+            if "learning_rate" in model and (not numeric(model["learning_rate"]) or not 0 < model["learning_rate"] <= 1):
+                raise ValueError("learning_rate must lie in (0, 1]")
+            if "min_child_samples" in model:
+                integer(model["min_child_samples"], 1, 100)
+            if "random_state" in model:
+                integer(model["random_state"], 0, 2**31 - 1)
         for period in ("train", "valid"):
             if not isinstance(model[period], list) or len(model[period]) != 2:
                 raise ValueError(f"{period} requires two dates")
@@ -130,8 +154,6 @@ def scenario(value):
             if start > end:
                 raise ValueError(f"invalid {period} range")
         integer(model["label_sessions"], 1, 252)
-        if not numeric(model["ridge_alpha"]) or model["ridge_alpha"] <= 0:
-            raise ValueError("ridge_alpha must be positive")
     elif "model" in value:
         raise ValueError("model requires kind qlib")
     return value

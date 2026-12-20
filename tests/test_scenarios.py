@@ -80,6 +80,32 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(new_values[(b, "000270")]["close"] - old_values[(b, "000270")]["close"], 2)
         self.assertEqual(old_values[(a, "000270")], new_values[(a, "000270")])
 
+    @unittest.skipUnless(find_spec("qlib") and find_spec("lightgbm"), "Qlib/LightGBM optional in baseline venv")
+    def test_qlib_lgbm_ranker_purged_fit_and_compare(self):
+        identity = publish(self.root, fixtures.snapshots(), coverage=fixtures.EXAMPLE_COVERAGE)
+
+        def fast_runner(workspace):
+            from research.scenarios.data import read
+            plan = read(workspace / "input.json")
+            return {"fills": [], "equity": [[d, plan["initial_cash"]] for d in plan["days"]]}
+
+        report = runs.compare(
+            self.root,
+            identity,
+            EXAMPLES / "batch.yaml",
+            [EXAMPLES / "trend-v1.yaml", EXAMPLES / "ridge-v1.yaml", EXAMPLES / "lgbm-ranker-v1.yaml"],
+            runner=fast_runner,
+        )
+        self.assertEqual([r["status"] for r in report["results"]], ["ok", "ok", "ok"])
+        lgbm_summary = report["results"][2]
+        self.assertEqual(lgbm_summary["scenario_id"], "lgbm_ranker")
+        self.assertEqual(lgbm_summary["rank_ic"]["status"], "evaluated")
+        detail = runs.lookup(self.root, lgbm_summary["run_id"])
+        self.assertEqual(detail["model"]["estimator"], "lgbm_ranker")
+        self.assertGreater(detail["model"]["train_purged_dates"], 0)
+        self.assertGreater(len(detail["model"]["feature_importances"]), 0)
+        self.assertEqual(detail["live_orders"], 0)
+
     def test_provider_rows_preserve_missing_and_no_trade(self):
         sample = {"BAS_DD": "20250310", "ISU_CD": "005930", "MKT_NM": "KOSPI",
                   "TDD_OPNPRC": "100", "TDD_HGPRC": "108", "TDD_LWPRC": "99", "TDD_CLSPRC": "106",

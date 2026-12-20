@@ -21,6 +21,8 @@ from research.verify import (
     run_l4_kis_wire_sim,
     run_l5_ablation,
     run_l6_security_gate,
+    run_l7_quant_qlib_lean,
+    run_l8_ecosystem_integration,
     run_self_verify,
 )
 from research.verify.__main__ import main as cli_main
@@ -128,6 +130,48 @@ class SelfVerifyLabTests(unittest.TestCase):
         )
         self.assertEqual(clean, with_future)
         self.assertEqual(clean["candidates"][0]["bars"], 25)
+
+    def test_l7_quant_gate_no_docker_and_deep_redline(self) -> None:
+        l7 = run_l7_quant_qlib_lean(run_lean_docker=False)
+        self.assertEqual(l7["status"], "PASS", l7.get("failures"))
+        self.assertFalse(l7["order_authorized"])
+        self.assertTrue(l7["redlines"]["zero_lookahead_leakage"])
+        self.assertTrue(l7["redlines"]["qlib_lean_cross_verified"])
+        self.assertEqual(l7["versions"]["pyqlib"], "0.9.7")
+        self.assertEqual(l7["versions"]["lightgbm"], "4.7.0")
+
+        all_true = {name: True for name in REDLINE_NAMES}
+        poisoned_deep = {
+            "L1": {"status": "PASS", "order_authorized": False, "redlines": all_true},
+            "L7": {
+                "status": "PASS",
+                "order_authorized": False,
+                "redlines": {"qlib_lean_cross_verified": False},
+            },
+        }
+        sc = evaluate_scorecard(poisoned_deep, require_all_redlines=True)
+        self.assertEqual(sc["overall_status"], "FAIL")
+        self.assertIn("qlib_lean_cross_verified", sc["redline_failures"])
+
+    def test_l8_ecosystem_gate_and_deep_redline(self) -> None:
+        l8 = run_l8_ecosystem_integration(include_live_probes=False)
+        self.assertEqual(l8["status"], "PASS", l8.get("failures"))
+        self.assertGreaterEqual(l8["checks_run"], 6)
+        self.assertFalse(l8["order_authorized"])
+        self.assertTrue(l8["redlines"]["ecosystem_integrations_verified"])
+
+        all_true = {name: True for name in REDLINE_NAMES}
+        poisoned_l8 = {
+            "L1": {"status": "PASS", "order_authorized": False, "redlines": all_true},
+            "L8": {
+                "status": "PASS",
+                "order_authorized": False,
+                "redlines": {"ecosystem_integrations_verified": False},
+            },
+        }
+        sc = evaluate_scorecard(poisoned_l8, require_all_redlines=True)
+        self.assertEqual(sc["overall_status"], "FAIL")
+        self.assertIn("ecosystem_integrations_verified", sc["redline_failures"])
 
 
 if __name__ == "__main__":
