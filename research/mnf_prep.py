@@ -506,15 +506,18 @@ def screen_symbols(
             kospi_csv = kospi_raw.encode("ascii")
             stock_days = validate_daily_csv(stock_csv)
             kospi_days = validate_daily_csv(kospi_csv)
-            if stock_days != kospi_days or through_key not in stock_days:
+            if through_key not in stock_days or through_key not in kospi_days:
                 raise ValueError("session_unavailable")
             end = stock_days.index(through_key)
+            if stock_days[: end + 1] != kospi_days[: end + 1]:
+                raise ValueError("session_unavailable")
             if end < LOOKBACK:
                 raise ValueError("insufficient_history")
+            kospi_pit = b"\n".join(kospi_csv.splitlines()[: end + 1])
             if reference_kospi is None:
-                reference_kospi = kospi_csv
-                market_summary = market_metrics(kospi_csv, end)
-            elif kospi_csv != reference_kospi:
+                reference_kospi = kospi_pit
+                market_summary = market_metrics(kospi_pit, end)
+            elif kospi_pit != reference_kospi:
                 raise ValueError("benchmark_conflict")
             metrics = candidate_metrics(
                 stock_csv,
@@ -530,7 +533,7 @@ def screen_symbols(
                 "symbol": code,
                 "source": history.get("source", "KIS live REST"),
                 "stock_price_type": history.get("stock_price_type", "adjusted"),
-                "bars": len(stock_days),
+                "bars": end + 1,
                 "window_start": date.fromisoformat(stock_days[end - LOOKBACK]).isoformat(),
                 "fetched_at_utc": history.get("fetched_at_utc"),
                 **metrics,

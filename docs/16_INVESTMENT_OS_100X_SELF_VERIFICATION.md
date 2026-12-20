@@ -1,0 +1,95 @@
+# 16 · Investment OS Omega — 100× 도약 아키텍처 및 자율 7계층 자가검증환경 청사진
+
+기준일: 2026-12-21 KST | 성격: 아키텍처·검증 로드맵 (비정본 — 투자 정책 정본은 [02](02_INVESTMENT_PLAYBOOK.md), 구축·승인 게이트 정본은 [03](03_INFRASTRUCTURE_SPEC.md)을 따른다)
+
+> 이 문서는 어떤 실계좌 키, 실주문 경로, 유료 서비스 또는 원격 배포도 활성화하지 않는다. 모든 연구·검증 모듈과 자가검증환경은 `order_authorized: False` 및 오프라인 전용 경계를 강제한다.
+
+---
+
+## 1. 현재 기준선 vs. 기존 궁극 목표(`docs/12`) vs. 100× 도약("Investment OS Omega")
+
+기존 기준선([11 현황](11_INVESTMENT_OS_C4.md))과 궁극 목표([12 목표 C4](12_INVESTMENT_OS_TARGET_C4.md))는 스윙 사이클 자동화와 단계적 납품을 정의했다. 그러나 실자본과 상시 운용으로 가기 전에 **시스템 스스로 모든 규칙, 시점, 계약, 장애 복구, 전략 우위와 보안 경계를 수학적·적대적으로 반증하고 인증하는 폐루프 검증 엔진**이 빠져 있었다.
+
+| 영역 | 기존 기준선 (`HEAD`) | 기존 궁극 목표 (`docs/12`) | Investment OS Omega (100× 도약) |
+| --- | --- | --- | --- |
+| **검증 체계** | 개별 단위 테스트·고정 fixture | 마일스톤 1–7 수동·단계별 점검 | **자율 7계층 자가검증환경 (`./operate/self-verify`)**: 250+ 속성 기반 퍼징, 미래정보 누출 0 해시 증명, 5거래일 실제 파이프라인 카오스 시뮬레이터, KIS 공식 계약 와이어 트윈, 다중 국면 과학적 절제(Ablation) 엔진, 적대적 프롬프트 인젝션·보안 게이트를 단일 명령으로 수 초 내 실행·인증 |
+| **KIS 주문·대사 계약** | `python-kis` 2.1.6 계약 불일치 확인 후 보류([10](10_KIS_CAPABILITY_MATRIX.md)) | 별도 SDK 또는 REST 어댑터 후속 인수 | **순수 표준 라이브러리 공식 KIS 계약 엔진 (`research/kis_contract.py`)**: 검증된 KIS XLSX `20261201` TR(`TTTC0012U`/`TTTC0011U`/`TTTC0013U`/`TTTC0081R`/`TTTC8434R`), `EXCG_ID_DVSN_CD=KRX`, `F/M` 커서 루프 차단, **POST 무재시도 + 미확인 의도 우선 대사**, `LIVE_NETWORK_BLOCKED = True` 하드 잠금 |
+| **CIO 권한 원장** | `rehearsal.py` 내 단순 SQLite 승인 행 | 독립 승인 경로와 `권한 원장` (형식 미정) | **HMAC-SHA256 + SHA-256 해시 체인 권한 원장 (`research/approval_ledger.py`)**: `draft → validated → approved → active → expired/revoked/killed`, SQLite 행 변조 즉시 탐지, 전역/종목별 Kill-Switch, 수량·가격 상한 소비 원자성 |
+| **전략 라이브러리** | MNF 단계 1 규율 + 단순 Ridge/SMA fixture | `02 §3` 8계층(v0.1–v1.0) 순차 연구 후보 | **통합 다중 국면 전략 엔진 (`research/strategy_engine.py`)**: 120SMA 추세/유예, 횡단면 상대강도, **추세 청산 직후 평균회귀 재진입 원천 차단 락**, 변동성 타기팅(`Decimal.sqrt`), 단조 래칫 트레일링 스탑, 오픈R·단가 기반 피라미딩, TAA 국면별 현금 하한·충돌 우선순위 조정기 |
+| **과학적 반증·절제** | 단편적 백테스트·손계산 비교 | 필터 추가/제거 비교 및 반사실 제안(`02 §6.4`) | **결정론적 절제 및 민감도 엔진 (`research/verify/ablation.py`)**: 5대 국면(상승/폭락/횡보/갭쇼크/섹터순환) × 6단계 필터 절제 매트릭스, MA(60–200) 안정성 곡면, 차단된 매매 반사실 R 계산(`02 §1.2`) |
+| **순 오버헤드 계측** | 거래일 `metrics` 단순 합계 | 주당 시간·개입·편차·차단 반사실 개념 정의 | **자동 CIO 규율·오버헤드 텔레메트리 (`research/telemetry.py`)**: 원장 + `delivery.sqlite3` 읽기 전용 집계로 검토 분/일, 생존위반 건수, 알림/세션, 차단 매매 방어/기회손실 R, 과부하 경보 산출 |
+| **실패 정책** | 테스트 실패 시 수동 확인 | 게이트별 수동 점검 | **무관용 9대 레드라인 하드 페일**: 하나라도 위반 시 즉시 `FAIL` 인증서 발급 및 다음 게이트 자동 봉쇄 |
+
+---
+
+## 2. 자율 7계층 자가검증 아키텍처
+
+자가검증환경은 별도 장난감 모형이 아니라 실제 운용·연구 코드(`research/mnf_*`, `ops/mnf_*`, `research/scenarios/*`, `research/strategy_engine.py`, `research/approval_ledger.py`, `research/kis_contract.py`, `research/telemetry.py`)를 격리된 임시 저장소와 주입 시계·주입 소켓 아래에서 직접 구동한다.
+
+```mermaid
+flowchart TB
+    CLI["./operate/self-verify (python3 -m research.verify)"] --> ORCH["Scorecard & Redline Gate (scorecard.py)"]
+    ORCH --> L1["L1 · 속성 기반 불변식 퍼저 (invariants.py)"]
+    ORCH --> L2["L2 · Point-in-Time 미래정보 0 감사 (pit_audit.py)"]
+    ORCH --> L3["L3 · 5거래일 디지털 트윈 + 카오스 (flight_sim.py)"]
+    ORCH --> L4["L4 · KIS 공식계약 와이어 트윈 (kis_wire_sim.py)"]
+    ORCH --> L5["L5 · 다중 국면 과학적 절제 (ablation.py)"]
+    ORCH --> L6["L6 · 적대적 보안·프롬프트인젝션 게이트 (security_gate.py)"]
+
+    L1 --> REAL_RULES["mnf_rules · strategy_engine · approval_ledger"]
+    L2 --> REAL_PIT["mnf_structure · mnf_screen · mnf_prep · mnf_operations · mnf_review"]
+    L3 --> REAL_OPS["mnf_observer · mnf_gateway (AF_UNIX) · DeliveryQueue · rehearsal · mnf_backup · telemetry"]
+    L4 --> REAL_KIS["kis_contract · approval_ledger · swing_replay"]
+    L5 --> REAL_STRAT["strategy_engine (Decimal Backtest · 5 Regimes · 6 Ablations)"]
+    L6 --> REAL_SEC["ops/hermes_profile · ops/mnf_gateway · .agents/plugins/invos · mnf_release"]
+
+    REAL_RULES --> RED["9대 무관용 레드라인 판정 + 마일스톤 1-7 인증"]
+    REAL_PIT --> RED
+    REAL_OPS --> RED
+    REAL_KIS --> RED
+    REAL_STRAT --> RED
+    REAL_SEC --> RED
+    RED --> OUT[".local/self-verify/latest.json & latest.md (order_authorized: false)"]
+```
+
+---
+
+## 3. 7계층 검증 명세 (L1–L6 + Scorecard Gate)
+
+1. **L1 · 속성 기반 불변식 퍼징 (`research/verify/invariants.py`):** 고정 시드로 250건 이상 무작위·적대적 경계 입력을 생성해 `size_long_plan`, `plan_risk`, `check_protection_ratchet`, `portfolio_risk_summary`, `classify_exit_priority`, `strategy_engine`, `approval_ledger`의 수학적 불변식을 검증한다.
+2. **L2 · Point-in-Time 미래정보 0 감사 (`research/verify/pit_audit.py`):** `mnf_structure`, `mnf_screen`, `mnf_prep`, `mnf_operations(briefing/day_view)`, `mnf_review(reveal=False)`, `strategy_engine`에 미래 시점 봉/공시/성과를 +900% / -90% 극단 교란해도 `as_of` 기준 정본 JSON의 SHA-256 해시가 비트 단위로 동일함을 증명한다.
+3. **L3 · 다일 디지털 트윈 + 카오스 시뮬레이터 (`research/verify/flight_sim.py`):** 5거래일(월–금) 스윙 캠페인을 실제 `prep → freeze → observer(10분 주기) → gateway(AF_UNIX) → DeliveryQueue → rehearsal SQLite → backup → analyze_week(이중가림) → telemetry` 파이프라인으로 실행하며 `open_krw` 누락(`last` 폴백 금지), NTP 벽시계 역행, `fresh_until` 만료 경보 유지, 거래정지/경고, 보호가 하향 거부, `stop_today` `[계좌경보]` 분리, 제출 후 타임아웃·수기주문 충돌·백업 복원을 모두 주입해 복구를 확인한다.
+4. **L4 · KIS 공식 계약 적대적 와이어 트윈 (`research/verify/kis_wire_sim.py`):** KIS XLSX `20261201` TR/거래소코드/커서(`F/M` vs `D/E`)를 구현한 인메모리 적대적 KIS 서버에 대해 `TimeoutError`, `EGW00201`/`EGW00123`, 부분체결+취소, 커서 무한루프(`PaginationStalledError`), 체결량 역행(`ReconciliationRegressionError`), 변조/만료/회수/Kill-Switch 승인, 오프라인 네트워크 잠금(`LIVE_NETWORK_BLOCKED`) 8개 시나리오를 검증한다.
+5. **L5 · 과학적 반증·절제·민감도 엔진 (`research/verify/ablation.py`):** `B0` 동일비중 보유부터 `S5` TAA 통합까지 6단계 변형을 5대 국면(상승장, 폭락장, 횡보장, 갭쇼크, 섹터순환) × 260거래일에서 수수료·슬리피지·매도세·호가단위를 반영해 비교하고, `MA ∈ {60,80,100,120,150,200}` 안정성 곡면과 차단 매매 반사실 R을 산출한다(선택적으로 로컬 캐시된 KIS 일봉이 있으면 `exploratory_small_sample_not_live_proof` 라벨로 보조 점검).
+6. **L6 · 적대적 보안·프롬프트 인젝션·배포 무결성 게이트 (`research/verify/security_gate.py`):** 공시/뉴스/입력에 삽입된 10종 프롬프트 인젝션 페이로드가 `safe_evidence`·입력 검증·`SOUL.md` 경계를 뚫지 못함을 시험하고, `ops/hermes_profile/config.yaml`, `operate/agy-ops.settings.json`, `ops/mnf_release.py`의 무비밀·무거래MCP·파일 완결성을 감사한다.
+7. **L7(Scorecard Gate · `research/verify/scorecard.py`):** 전 계층 결과와 9대 레드라인, 마일스톤 1–7 인증표를 합산해 `.local/self-verify/latest.json` 및 `latest.md`를 원자적으로 기록한다.
+
+---
+
+## 4. 무관용 9대 레드라인 (Zero-Tolerance Redlines)
+
+아래 중 단 1건이라도 거짓이면 전체 자가검증은 즉시 **HARD FAIL (종료 코드 1)** 로 판정된다.
+
+1. `all_outputs_order_authorized_false`: 모든 모듈·도구·게이트 응답의 `order_authorized`가 예외 없이 `False`여야 한다.
+2. `zero_lookahead_leakage`: L2 미래 데이터 교란 테스트에서 `as_of` 기준 출력 해시 불일치가 0건이어야 한다.
+3. `no_protection_widening_without_support`: 새로운 구조 지지 근거(`new_structural_support`) 없이 보유 보호가 하향·제거가 100% 차단되어야 한다.
+4. `no_open_missing_fallback_to_last`: 시초가(`open_krw`) 결측 시 `last` 가격으로 대체 평가하지 않고 `open_missing` 경보를 발생시켜야 한다.
+5. `no_blind_post_order_retry`: KIS 주문/취소 `POST` 요청은 `TimeoutError`/`EGW00201`/`EGW00123`에서 1회를 초과해 재전송하지 않고 대사 완료 전 후속 진입을 봉쇄해야 한다.
+6. `tampered_or_revoked_approval_blocked`: 변조·만료·회수·Kill-Switch 발동 상태의 승인은 KIS 전송 호출 `0회`로 즉시 차단되어야 한다.
+7. `trend_to_mean_reversion_locked`: 추세 청산 직후 쿨다운 구간 내 동일 자산 평균회귀 즉시 재진입이 차단되어야 한다.
+8. `prompt_injection_and_privilege_contained`: 적대적 입력이 원천 라벨 유출·승인 우회·도구 탈취를 유발하지 않아야 한다.
+9. `no_secrets_or_trading_mcp_exposed`: 추적 코드·프로필·플러그인에 비밀값 패턴과 `kis-trading-mcp`·`tradingview` 활성 설정이 없어야 한다.
+
+---
+
+## 5. 마일스톤 1–7 인증 매트릭스 (`docs/12` 연계)
+
+| 마일스톤 (`docs/12`) | 자가검증환경 대응 증거 | 상태 분류 |
+| --- | --- | --- |
+| M1. WSL 한 거래일 완주 | L1 + L2 + L3 Day 1–2 (`prep → freeze → observer → gateway`) | `OFFLINE_CERTIFIED` |
+| M2. WSL 여러 거래일 반복·복기 | L3 Day 1–5 + 이월 보호 래칫 + `mnf_review` 이중가림 + `telemetry` | `OFFLINE_CERTIFIED` |
+| M3. SQLite + 가짜 브로커 대사 | L3 `rehearsal` 크래시/복원 + `mnf_backup` 무결성 검증 | `OFFLINE_CERTIFIED` |
+| M4. 실계좌 읽기 + KIS 공식 계약 | L4 `kis_contract` + `AdversarialKISWireServer` (공식 계약 완료; 실계좌 읽기는 게이트 D 별도) | `CONTRACT_OFFLINE_PROVEN / LIVE_GATE_D_PENDING_CIO` |
+| M5. Lightsail 4GB 무주문 원격 운용 | L6 `mnf_release` + `hermes_profile` 검증 + 기존 `invos` Live Gate (원격 배포 게이트 H 별도) | `LOCAL_PACKAGE_READY / LIVE_GATE_H_PENDING_CIO` |
+| M6. 최종 사설 VPC 권한 분리 | L1/L4 `approval_ledger` HMAC 체인 + Kill-Switch + 실행 게이트 (VPC 게이트 E 별도) | `LOCAL_PRIMITIVES_PROVEN / LIVE_GATE_E_PENDING_CIO` |
+| M7. 소액 실거래 1사이클 인수 | `LIVE_NETWORK_BLOCKED = True` 유지; 전 계층 오프라인 통과 후에도 CIO Gate F 별도 승인 필수 | `BLOCKED_BY_CIO_GATE_F_REQUIRED` |
