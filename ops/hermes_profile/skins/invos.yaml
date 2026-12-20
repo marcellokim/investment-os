@@ -1,0 +1,64 @@
+name: invos
+description: "Investment OS Stage-1 MNF Operations Desk"
+
+colors:
+  banner_border: "#2E6F5E"
+  banner_title: "#E6F4EF"
+  banner_accent: "#4ECDC4"
+  banner_dim: "#6B8A82"
+  banner_text: "#DCEAE5"
+  ui_accent: "#4ECDC4"
+  ui_label: "#94B8AD"
+  ui_ok: "#34D399"
+  ui_warn: "#F59E0B"
+  ui_error: "#EF4444"
+  prompt: "#E6F4EF"
+  input_rule: "#2E6F5E"
+  response_border: "#3B8C75"
+  session_label: "#94B8AD"
+  session_border: "#4A665E"
+  status_bar_bg: "#0F1D1B"
+  status_bar_text: "#C8DDD6"
+  status_bar_strong: "#4ECDC4"
+  status_bar_dim: "#6B8A82"
+  status_bar_good: "#34D399"
+  status_bar_warn: "#F59E0B"
+  status_bar_bad: "#F97316"
+  status_bar_critical: "#EF4444"
+  selection_bg: "#1E3A34"
+  completion_menu_bg: "#0F1D1B"
+  completion_menu_current_bg: "#1E3A34"
+  completion_menu_meta_bg: "#0F1D1B"
+  completion_menu_meta_current_bg: "#1E3A34"
+  shell_dollar: "#4ECDC4"
+  voice_status_bg: "#0F1D1B"
+
+branding:
+  agent_name: "Investment OS · Hermes"
+  welcome: "Investment OS Stage-1 운용 데스크 (order_authorized: false · KST)"
+  goodbye: "세션 종료 · 정본은 Git/SQLite 유지"
+  response_label: " ◈ InvOS "
+  prompt_symbol: "❯"
+  help_header: "Investment OS 명령"
+
+spinner:
+  thinking_verbs:
+    - "시장 점검"
+    - "구조 대조"
+    - "위험 검산"
+    - "원장 확인"
+  wings:
+    - ["⟨◈", "◈⟩"]
+    - ["⟨▲", "▲⟩"]
+
+tool_prefix: "│"
+tool_emojis:
+  survey_krx_market: "🌐"
+  screen_krx_symbols: "🔎"
+  inspect_krx_orderbook: "📊"
+  size_mnf_plan: "📐"
+  check_portfolio_risk: "🛡️"
+  draft_mnf_plan: "📝"
+  analyze_mnf_week_review: "📓"
+  read_krx_quote: "💹"
+  market_status: "🏛️"

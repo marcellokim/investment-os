@@ -1,0 +1,18 @@
+name: invos
+version: 1.0.0
+description: "Investment OS Stage-1 MNF swing operations agent (read-only/draft; no broker orders)"
+hermes_requires: ">=1.0.0"
+
+distribution_owned:
+  - config.yaml
+  - skills
+  - distribution.yaml
+
+env_requires:
+  - name: GOOGLE_API_KEY
+    description: "Google AI Studio Gemini API key for native Gemini endpoint (optional if using google-ai-ultra login)"
+    required: true
+  - name: TELEGRAM_BOT_TOKEN
+    description: "Optional Telegram bot token; enable only after explicit CIO channel approval"
+    required: false
+    default: ""

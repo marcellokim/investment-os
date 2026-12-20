@@ -18,6 +18,7 @@ if not __package__:
 
 from ops.kis_lean_history import DATASET_NAME, INDEX_CSV, STOCK_CSV, SYMBOL, _open_private, _read_private, load_dataset
 from research.mnf_prep import (
+    ALL_DEFAULT_SECTORS,
     DEFAULT_SECTORS,
     draft_plan_from_spec as run_draft_plan,
     market_survey as run_market_survey,
@@ -278,14 +279,30 @@ def _kis_socket_fetch():
     return _call
 
 
-def market_survey_tool(through_date: str, sectors: list[str] | None = None, include_intraday: bool = True, *,
-                       fetch=None) -> dict:
+def market_survey_tool(
+    through_date: str,
+    sectors: list[str] | None = None,
+    include_intraday: bool = True,
+    all_sectors: bool = False,
+    prep_pass: str = 'confirmed',
+    *,
+    fetch=None,
+) -> dict:
     """Read-only MNF-F01 market and sector survey via the local KIS socket."""
     try:
+        if type(all_sectors) is not bool:
+            raise ValueError('all_sectors must be a boolean')
+        if prep_pass not in ('confirmed', 'evening_provisional'):
+            raise ValueError("prep_pass must be 'confirmed' or 'evening_provisional'")
         reader = _kis_socket_fetch() if fetch is None else fetch
-        chosen = DEFAULT_SECTORS if sectors is None else sectors
-        return run_market_survey(reader, through_date=through_date, sectors=chosen,
-                                 include_intraday=include_intraday)
+        chosen = (ALL_DEFAULT_SECTORS if all_sectors else DEFAULT_SECTORS) if sectors is None else sectors
+        return run_market_survey(
+            reader,
+            through_date=through_date,
+            sectors=chosen,
+            include_intraday=include_intraday,
+            prep_pass=prep_pass,
+        )
     except (OSError, ValueError, TypeError) as exc:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
@@ -295,11 +312,15 @@ def screen_symbols_tool(
     through_date: str,
     min_avg_turnover_krw: str | None = None,
     include_intraday: bool = False,
+    include_orderbook: bool = False,
+    prep_pass: str = 'confirmed',
     *,
     fetch=None,
 ) -> dict:
     """Read-only MNF-F02 candidate compression on 1..12 KRX symbols via the local KIS socket."""
     try:
+        if prep_pass not in ('confirmed', 'evening_provisional'):
+            raise ValueError("prep_pass must be 'confirmed' or 'evening_provisional'")
         reader = _kis_socket_fetch() if fetch is None else fetch
         return run_screen_symbols(
             reader,
@@ -307,6 +328,8 @@ def screen_symbols_tool(
             through_date=through_date,
             min_avg_turnover_krw=min_avg_turnover_krw,
             include_intraday=include_intraday,
+            include_orderbook=include_orderbook,
+            prep_pass=prep_pass,
         )
     except (OSError, ValueError, TypeError, InvalidOperation) as exc:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
@@ -397,10 +420,21 @@ def main() -> None:
         return scenario_seed(drafts, draft_id, symbol)
 
     @mcp.tool()
-    def survey_krx_market(through_date: str, sectors: list[str] | None = None,
-                          include_intraday: bool = True) -> dict:
+    def survey_krx_market(
+        through_date: str,
+        sectors: list[str] | None = None,
+        include_intraday: bool = True,
+        all_sectors: bool = False,
+        prep_pass: str = 'confirmed',
+    ) -> dict:
         """Read-only MNF-F01 KRX market, VKOSPI and sector relative-strength survey via local KIS socket."""
-        return market_survey_tool(through_date, sectors=sectors, include_intraday=include_intraday)
+        return market_survey_tool(
+            through_date,
+            sectors=sectors,
+            include_intraday=include_intraday,
+            all_sectors=all_sectors,
+            prep_pass=prep_pass,
+        )
 
     @mcp.tool()
     def screen_krx_symbols(
@@ -408,6 +442,8 @@ def main() -> None:
         through_date: str,
         min_avg_turnover_krw: str | None = None,
         include_intraday: bool = False,
+        include_orderbook: bool = False,
+        prep_pass: str = 'confirmed',
     ) -> dict:
         """Read-only MNF-F02 candidate screen on 1–12 KRX symbols via local KIS socket."""
         return screen_symbols_tool(
@@ -415,6 +451,8 @@ def main() -> None:
             through_date,
             min_avg_turnover_krw=min_avg_turnover_krw,
             include_intraday=include_intraday,
+            include_orderbook=include_orderbook,
+            prep_pass=prep_pass,
         )
 
     @mcp.tool()
@@ -430,15 +468,39 @@ def main() -> None:
         max_total_exposure: str,
         existing_exposure: str = '0',
         tranche_count: int = 1,
+        max_portfolio_open_risk: str | None = None,
+        existing_open_risk: str = '0',
+        max_group_exposure: str | None = None,
+        existing_group_exposure: str = '0',
+        avg_daily_turnover_krw: str | None = None,
+        max_adv_participation_pct: str | None = None,
+        structural_risk_multiplier: str | None = None,
     ) -> dict:
         """Calculate exact MNF long quantity, tranches and R-multiple from price and risk limits."""
-        return size_plan_tool({
+        spec = {
             'trigger': trigger, 'cap': cap, 'protect': protect, 'target': target,
             'stress_exit': stress_exit, 'cost_per_unit': cost_per_unit,
             'risk_budget': risk_budget, 'max_position_value': max_position_value,
             'max_total_exposure': max_total_exposure, 'existing_exposure': existing_exposure,
             'tranche_count': tranche_count,
-        })
+        }
+        if max_portfolio_open_risk is not None:
+            spec['max_portfolio_open_risk'] = max_portfolio_open_risk
+            spec['existing_open_risk'] = existing_open_risk
+        elif existing_open_risk != '0':
+            spec['existing_open_risk'] = existing_open_risk
+        if max_group_exposure is not None:
+            spec['max_group_exposure'] = max_group_exposure
+            spec['existing_group_exposure'] = existing_group_exposure
+        elif existing_group_exposure != '0':
+            spec['existing_group_exposure'] = existing_group_exposure
+        if avg_daily_turnover_krw is not None:
+            spec['avg_daily_turnover_krw'] = avg_daily_turnover_krw
+        if max_adv_participation_pct is not None:
+            spec['max_adv_participation_pct'] = max_adv_participation_pct
+        if structural_risk_multiplier is not None:
+            spec['structural_risk_multiplier'] = structural_risk_multiplier
+        return size_plan_tool(spec)
 
     @mcp.tool()
     def draft_mnf_plan(

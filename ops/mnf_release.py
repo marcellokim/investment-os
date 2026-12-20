@@ -20,7 +20,7 @@ FILES = (
     "research/scenarios/fixtures.py", "research/scenarios/journal.py", "research/scenarios/order_ledger.py",
     "research/scenarios/rehearsal.py", "research/scenarios/rules.py",
 )
-HERMES_REVISION = "a428f5344f777ccafe389c79d5b09384abef1437"
+HERMES_REVISION = "a6a705983d77be85fa50121eb5f7768f4f6c321d"
 
 
 def package(root: Path, commit_ref: str, output: Path) -> dict:

@@ -1,0 +1,228 @@
+plugins:
+  clone_timeout_seconds: 300
+  auto_apply: false
+  enabled:
+    - google
+  disabled:
+    - qqbot
+    - weixin
+    - hermes-mobile-app-connector
+
+model:
+  provider: gemini
+  default: gemini-4-hydrogen
+  base_url: https://generativelanguage.googleapis.com/v1beta
+
+providers:
+  gemini:
+    gemini_api: auto
+
+agent:
+  reasoning_effort: high
+  max_turns: 40
+  tool_use_enforcement: true
+  execution_guidance: true
+  intent_ack_continuation: true
+
+display:
+  skin: invos
+  streaming: true
+  compact: false
+  background_process_notifications: concise
+
+memory:
+  memory_enabled: true
+  user_profile_enabled: true
+  write_approval: true
+
+skills:
+  write_approval: true
+  creation_nudge_interval: 15
+
+approvals:
+  mode: smart
+  cron_mode: deny
+  single_query_mode: deny
+  unattended_mode: deny
+
+security:
+  redact_secrets: true
+
+tool_loop_guardrails:
+  warnings_enabled: true
+  hard_stop_enabled: true
+  non_interactive_hard_stop_enabled: true
+
+webapp:
+  enabled: false
+  host: 127.0.0.1
+  port: 9120
+
+gateway:
+  allow_all_users: false
+
+cron:
+  catch_up_missed: false
+
+mcp_servers:
+  mnf-observation:
+    enabled: true
+    command: /usr/bin/unshare
+    args:
+      - -Urn
+      - /usr/bin/env
+      - -i
+      - "HOME=${userHome}"
+      - PATH=/usr/bin:/bin
+      - LANG=C.UTF-8
+      - PYTHON_DOTENV_DISABLED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - "${userHome}/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python"
+      - -I
+      - -B
+      - "${repoRoot}/ops/mnf_mcp.py"
+    tools:
+      include:
+        - get_mnf_replay
+        - observe_mnf_history
+        - get_monitor_health
+        - create_mnf_screen_draft
+        - get_mnf_screen_draft
+        - get_mnf_scenario_seed
+        - survey_krx_market
+        - screen_krx_symbols
+        - size_mnf_plan
+        - draft_mnf_plan
+        - analyze_mnf_week_review
+        - check_portfolio_risk
+        - inspect_krx_orderbook
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
+
+  kis-market:
+    enabled: true
+    command: /usr/bin/unshare
+    args:
+      - -Urn
+      - /usr/bin/env
+      - -i
+      - "HOME=${userHome}"
+      - PATH=/usr/bin:/bin
+      - LANG=C.UTF-8
+      - PYTHON_DOTENV_DISABLED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - "${userHome}/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python"
+      - -I
+      - -B
+      - "${repoRoot}/ops/kis_market_mcp.py"
+    tools:
+      include:
+        - market_status
+        - read_krx_quote
+        - read_krx_index_snapshot
+        - read_krx_index_daily
+        - read_krx_calendar_day
+        - save_krx_history_sample
+        - save_recent_krx_history
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
+
+  kis-strategy:
+    enabled: true
+    command: /usr/bin/unshare
+    args:
+      - -Urn
+      - /usr/bin/env
+      - -i
+      - "HOME=${userHome}/.local/share/investment-os/kis-research-mcp-f098dc7/runtime-home"
+      - PATH=/usr/bin:/bin
+      - LANG=C.UTF-8
+      - PYTHON_DOTENV_DISABLED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - "${userHome}/.local/share/investment-os/kis-research-apps-f098dc7/backtester/.venv/bin/python"
+      - -I
+      - -B
+      - "${repoRoot}/ops/kis_strategy_mcp.py"
+      - "${userHome}/.local/share/investment-os/kis-research-apps-f098dc7/backtester"
+      - "${userHome}/.local/share/investment-os/kis-research-mcp-f098dc7/runtime-home"
+    tools:
+      include:
+        - list_presets
+        - get_preset_yaml
+        - list_indicators
+        - validate_yaml
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
+
+  kis-research:
+    enabled: true
+    command: /usr/bin/unshare
+    args:
+      - -Urn
+      - /usr/bin/env
+      - -i
+      - "HOME=${userHome}"
+      - PATH=/usr/bin:/bin
+      - LANG=C.UTF-8
+      - PYTHON_DOTENV_DISABLED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - "${userHome}/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python"
+      - -I
+      - -B
+      - "${repoRoot}/ops/kis_research_mcp.py"
+    tools:
+      include:
+        - run_history_sample
+        - get_research_run
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
+
+  kis-code:
+    enabled: true
+    command: /usr/bin/env
+    args:
+      - -i
+      - "HOME=${userHome}"
+      - PATH=/usr/bin:/bin
+      - LANG=C.UTF-8
+      - PYTHON_DOTENV_DISABLED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - "${userHome}/.local/share/investment-os/kis-code-assistant-0.1.1/.venv/bin/python"
+      - -I
+      - -B
+      - "${repoRoot}/ops/kis_code_mcp.py"
+      - "${userHome}/.local/share/investment-os/kis-code-assistant-0.1.1"
+    tools:
+      include:
+        - search_etfetn_api
+        - search_domestic_stock_api
+        - search_overseas_stock_api
+        - search_auth_api
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
+
+  tradingview:
+    enabled: false
+    url: https://mcp.tradingview.com/mcp
+    auth: oauth
+    tools:
+      include:
+        - search_symbols
+        - get_ohlcv
+        - get_symbol_data
+        - get_symbol_data_batch
+        - get_technicals_rating
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
