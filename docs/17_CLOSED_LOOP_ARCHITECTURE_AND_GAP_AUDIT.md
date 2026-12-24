@@ -5,6 +5,47 @@
 
 ---
 
+## 0. 핵심 설계 철학: 과잉 보수주의 탈피와 단일 혁신 구조 (`Executable Scenario IR`)
+
+이 프로젝트의 목표는 "실패하지 않는 빈 껍데기"가 아니라 **기존 레거시 퀀트·자동매매 구조를 뒤집는 과감한 혁신 구조("바다를 끓이는" 설계)**다. 단, 대담한 혁신은 **파산만 물리적으로 막는 3개의 얇은 기계적 생존 안전핀** 위에서 최대 속도로 실행한다.
+
+### 0.1 3대 기계적 생존 안전핀 vs 과감한 혁신 영역
+
+| 구분 | 포함 항목 | 설계 원칙 |
+| --- | --- | --- |
+| **절대 풀지 않는 3대 생존 안전핀**<br/>(파산 방지용 최소 물리 핀) | ① 자본·손실 상한(`1R`·일일/총노출 한도) + 독립 Kill-Switch<br/>② POST 1회 제한·대사 우선(중복/반대 포지션 버그 차단)<br/>③ 자격증명 격리·CIO 승인 게이트([03 §8](03_INFRASTRUCTURE_SPEC.md)) | 이 3개 물리 핀만 지키면 계좌가 한 번에 파산할 수 없다. |
+| **과감하게 감수·돌파할 혁신 영역**<br/>(3대 안전핀 안쪽의 최대 속도 혁신) | ① 매매 아이디어→백테스트→실시간 감지→실행 자동화 마찰 제거<br/>② 전 시장 2초 자동 스캔·선제 제안형 **Co-CIO Hermes** 오케스트레이션<br/>③ 탐색적 소액 리스크 감수(`0.25R` 탐색·선제 실행) 및 **전략·예산 단위 위임(`Strategy-Scoped Mandate`, 향후 [02](02_INVESTMENT_PLAYBOOK.md)·[03](03_INFRASTRUCTURE_SPEC.md) 정본 개정·CIO 승인 검토 대상)** | 3대 안전핀 안쪽에서는 "모호하면 전부 `block`" 같은 관료적 소극성을 걷어낸다. |
+
+### 0.2 모든 레거시를 뒤집는 단일 혁신 구조: `Executable Scenario IR`
+
+현재 하나의 매매 아이디어는 **6개 포맷**(`MNF Draft JSON` · `Qlib/LEAN YAML` · [strategy_engine.py](../research/strategy_engine.py) · [mnf_observer.py](../ops/mnf_observer.py) · [kis_contract.py](../research/kis_contract.py) · [mnf_review.py](../research/mnf_review.py))으로 분절돼 있어 수동 번역 비용, 백테스트↔실전 괴리(Parity 오류), 보수적 작동 마비를 낳는다. 이를 **`Executable Scenario IR` (단일 실행 중간표현 컴파일러)** 하나로 통합한다 (`One IR -> 4 Targets`).
+
+```mermaid
+flowchart TB
+    IR["Executable Scenario IR (단일 진실 원천: 가설·셋업·트리거·무효·위험·만료)"] --> T1["1. Quant Compiler (Qlib + LEAN + 시작일 민감도 + Ablation)"]
+    IR --> T2["2. Live Detector (47필드 KIS WS + 주·일·분봉 MTF + 33기법 실시간 판독)"]
+    IR --> T3["3. Execution State Machine (HMAC Ledger + kis_contract + Narrow MCP 무개입 이행)"]
+    IR --> T4["4. Attribution and Evolution (조항별 결과 귀속 + Lessons Learned + agy 패치 백로그)"]
+```
+
+| 타깃 | 컴파일 대상 및 제거되는 레거시 병목 |
+| --- | --- |
+| **1. `IR -> Quant Compiler`** | 단일 IR에서 `Qlib` 피처·`LGBMRanker`/`Ridge`·`LEAN` 백테스트·시작일 롤링 민감도·Ablation을 즉시 생성·실행한다(별도 YAML 재작성 제거). |
+| **2. `IR -> Live Detector`** | 백테스트와 완전히 같은 코드·피처 정의로 `KIS WS`(47필드)·주/일/분봉 MTF·33개 매매기법 셋업을 실시간 감시해 **백테스트↔실전 Parity 100%**를 보장한다. |
+| **3. `IR -> Execution State Machine`** | CIO가 IR(및 `approval_ledger` HMAC 예산)을 승인하면 진입·분할·단조 트레일링·청산·대사를 추가 개입 없이 끝까지 집행한다. |
+| **4. `IR -> Attribution & Evolution`** | 거래 종료 후 손익·이탈을 IR의 개별 조항(가설/필터/트리거/사이징/집행)에 1:1 귀속시켜 `Lessons Learned`와 **Hermes→`agy` 실행 가능 백로그·코드 패치 초안**을 자동 생성한다. |
+
+### 0.3 과잉 보수주의 탈피 4대 전환
+
+| 기존 보수적 병목 | 과감한 혁신 전환 | 적용 조건 / 거버넌스 |
+| --- | --- | --- |
+| 모호하면 무조건 차단 / `entry: null` 강제 | 정량 가능 조건만 분리해 즉시 백테스트·감시, 불확실성은 **탐색적 소액 한도(예: `0.25R`)** 옵션으로 제시 | CIO 승인 하에 탐색 vs 보수 모드 선택(정책 변경 시 정본 [02](02_INVESTMENT_PLAYBOOK.md) 개정 절차 선행) |
+| 사람이 1–12종목 수동 입력 후 `screen` | KRX 전종목 2초 압축 + MTF·33기법 자동 스캐너가 매일 선제 후보·반례 브리핑 생성 | `order_authorized: False` 유지 상태에서 선제 발굴 자동화 |
+| 질문해야만 답하는 수동 챗봇 Hermes | 장전·장중·장후 능동 오케스트레이터 + 시나리오 백로그 발의형 **Co-CIO** | 자가 코드 수정 금지(`agy` 경유 백로그만 발행) |
+| 6개 분절 포맷 수작업 동기화 | **`Executable Scenario IR`** 단일 진실 원천에서 백테스트·실전감지·실행·복기 동시 컴파일 | 전 타깃 `L1–L8` Parity 자가검증 통과 필수 |
+
+---
+
 ## 1. 이중 루프 폐루프 시나리오 아키텍처 (Dual-Loop Closed-Loop Scenario Architecture)
 
 CIO의 투자 의사결정과 시스템 유지보수를 **운용 루프(Stage 1–4, Hermes 주도)**와 **엔지니어링 루프(Stage 5, Antigravity CLI `agy` 주도)**로 분리한다. 운용 에이전트(Hermes)는 장중·장후 자가 코드 수정을 하지 않고, 구조화된 **Lessons Learned**와 **개발 백로그 티켓**만 발행해 인간 CIO와 `agy`의 검증을 거쳐 승격한다.
@@ -166,7 +207,7 @@ CIO 지침에 따라 위 세 구성요소를 **영구 폐기하지 않고**, 검
 
 ## 6. 통합 3축 실행 로드맵 & `2026-12-24` 실전 KRX 기준선
 
-지금까지의 진단을 바탕으로 **새 도구를 난립시키지 않고** 아래 3축 순서로 고도화한다.
+지금까지의 진단을 바탕으로 **새 도구를 난립시키지 않고**, 아래 3축이 모두 **`Executable Scenario IR`** 단일 통합 척추(Section 0.2) 위로 수렴하도록 순서대로 구축한다.
 
 1. **축 1 · 데이터·도구 혈관 100% 연결:** `KRX_API_KEY`·`OPENDART_API_KEY` 안전 저장 연결 → 전종목 2초 업종·대장주 압축 실가동 + KIS 소켓 주봉·분봉(`FHKST03010200`/`0230`)·수급 추가 + `FDR`/`pykrx`/KRX 장기(1–3년) 데이터셋 구축 + `KIS WS` `wss://` TLS 실증.
 2. **축 2 · AlgoLab 8대 맹점 봉합 + 실행/MCP 계약 고도화:** 호가단위 검증, VI/±30% 가격제한, 5호가 깊이 슬리피지 게이트, `kis_contract.py` SQLite 영속·재기동 대사 락, `ablation.py` 시작일 민감도·극단거래 제외·증분↔배치 Parity 테스트(`L1–L8` 확장), `python-kis` 재감사 및 오프라인 `ops/kis_exec_mcp.py` 구축·검증.
