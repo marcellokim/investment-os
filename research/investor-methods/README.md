@@ -2,6 +2,8 @@
 
 2026-12-01 KST · 전략을 함께 검토하기 위한 **첫 근거집**, 02 정본의 개정이나 실거래 규칙이 아니다. 저자가 자신에 대해 쓴 내용은 그 사람의 주장·경험이며 독립 성과 검증이 아니다. ‘목록 수집’, ‘본문 텍스트 확보 및 주제 선별’, ‘이 문서에 근거로 채택’을 구분한다.
 
+별도 MNF 전수 정본 (`6,744 / 6,744`편, `2026-12-26 KST`): [AI 최적화 통합 개발 명세서](mnf-ai-spec.md) · [통합 기계 판독 규칙 JSON](mnf-ai-rules.json) · [6,744편 전수 커버리지 리포트](mnf-corpus-coverage-2026-12-24.json) · [Aside v1.0.0 정본 패키지 (`MNF_methodology.md` / `MNF_rules.json` / `MNF_sources.jsonl`)](mnf-spec-v1/MNF_methodology.md).
+
 별도 MNF 연구: [단계 1 방법론 정제 및 격차 설계](mnf-stage1-system-synthesis.md) · [스윙 적용 판정과 네 역할](mnf-swing-system-assessment.md) · [83편 글별 요지와 원문](mnf-swing-reading-index.md) · [시스템매매에서 가져올 원칙](mnf-system-trading-assessment.md) · [추가로 확인할 실전 지식](mnf-practice-research-gaps.md) · [전체 범위와 비판 검토 기준](mnf-corpus-study.md).
 
 ## 조사 범위

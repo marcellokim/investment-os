@@ -1,0 +1,1232 @@
+{
+  "spec_version": "1.0.0",
+  "scope": "직장인 국내 현물 롱 스윙, 판단 지원 전용",
+  "origin": "implementation_proposal_from_MNF",
+  "outputs_are_orders": false,
+  "truth_values": [
+    true,
+    false,
+    null
+  ],
+  "evaluation": {
+    "gate_order": "first_terminal_in_route",
+    "require_all": "false 우선, 다음으로 null 또는 누락, 모두 true면 계속",
+    "trigger": "true면 지정 결과, false면 계속, null/누락은 지정 보류",
+    "invalid_boolean": "reject_input",
+    "unknown_policy": "신규·추가 노출 금지. 기존 포지션은 보호계획 유지 및 수동 점검. UNKNOWN으로 보호주문 취소 금지.",
+    "confirmation": "REVIEW_ 계열을 포함한 모든 출력은 검토용. 실제 주문을 생성하지 않음."
+  },
+  "record_contract": {
+    "common": "symbol, as_of, rule_version, profile_id, source_ids, evidence, has_position",
+    "time_fields": "ISO-8601 with offset; observed_at <= known_at <= as_of; 시간봉 종료 후 확정 및 공개된 자료만 confirmed",
+    "evidence_fields": [
+      "field",
+      "value",
+      "observed_at",
+      "known_at",
+      "timeframe",
+      "source_ids",
+      "reason"
+    ],
+    "orders_units": "KRW per share unless otherwise specified; sizing inputs and outputs use safe integers with conservative cost rounding; quantity is shares",
+    "calendar": "KRX 또는 거래 대상 거래소 세션 캘린더"
+  },
+  "routes": {
+    "new_risk": [
+      {
+        "id": "G00",
+        "name": "중단 조건 우선",
+        "kind": "trigger",
+        "field": "stop_new_risk",
+        "on_true": "BLOCK_NEW",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224305010985"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "G01",
+        "name": "신규 위험 허가",
+        "kind": "require_all",
+        "required": [
+          "market_ok",
+          "strategy_ok",
+          "schedule_ok"
+        ],
+        "on_false": "BLOCK_NEW",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224421055353",
+          "224307039290"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "G02",
+        "name": "후보 결격 검사",
+        "kind": "require_all",
+        "required": [
+          "sector_ok",
+          "liquidity_ok",
+          "invalidation_clear"
+        ],
+        "on_false": "EXCLUDE",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224421058604",
+          "224303395455"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "G03",
+        "name": "일봉 우선",
+        "kind": "require_all",
+        "required": [
+          "daily_structure_ok"
+        ],
+        "on_false": "WATCH",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224279925951",
+          "224330755280"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "G04",
+        "kind": "pattern_require_all",
+        "on_disabled": "WATCH",
+        "on_false": "WAIT",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224303883486",
+          "224303933946"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "G05",
+        "name": "계획과 취소 조건",
+        "kind": "require_all",
+        "required": [
+          "entry_in_range",
+          "cancel_clear",
+          "exit_defined",
+          "gap_plan_defined"
+        ],
+        "on_false": "REPLAN",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224421061952",
+          "224304450002"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "G06",
+        "kind": "position_size",
+        "floor": true,
+        "term": "min(floor(risk_budget / (entry - invalidation + estimated_cost + modeled_slippage)), exposure_cap_qty, liquidity_cap_qty)",
+        "on_missing": "UNKNOWN",
+        "on_invalid": "INVALID_RISK",
+        "on_zero": "NO_SIZE",
+        "on_positive": "REVIEW_NEW_RISK",
+        "source_ids": [
+          "224421061952",
+          "224340086296"
+        ],
+        "origin": "implementation_proposal"
+      }
+    ],
+    "existing_position": [
+      {
+        "id": "H01",
+        "name": "종료 우선",
+        "kind": "trigger",
+        "field": "hard_exit_triggered",
+        "on_true": "EXIT_REVIEW",
+        "on_unknown": "MANUAL_RISK_REVIEW",
+        "source_ids": [
+          "224421066679",
+          "224304445857"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "H02",
+        "name": "가격·구조·시간·상황 무효화",
+        "kind": "trigger",
+        "field": "thesis_invalidated",
+        "on_true": "EXIT_REVIEW",
+        "on_unknown": "MANUAL_RISK_REVIEW",
+        "source_ids": [
+          "224421064472",
+          "224304446949"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "H03",
+        "name": "위험 경계",
+        "kind": "trigger",
+        "field": "risk_escalated",
+        "on_true": "REDUCE_REVIEW",
+        "on_unknown": "MANUAL_RISK_REVIEW",
+        "source_ids": [
+          "224421064472"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "H04",
+        "name": "사전 계획에 따른 기회 회수",
+        "kind": "trigger",
+        "field": "profit_action_triggered",
+        "on_true": "TAKE_PROFIT_REVIEW",
+        "on_unknown": "MANUAL_RISK_REVIEW",
+        "source_ids": [
+          "224421066679"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "H05",
+        "name": "유지 근거",
+        "kind": "require_all",
+        "required": [
+          "thesis_intact",
+          "residual_risk_acceptable"
+        ],
+        "on_false": "HOLD_REVIEW_REQUIRED",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224421064472"
+        ],
+        "origin": "implementation_proposal"
+      }
+    ],
+    "add_risk": [
+      {
+        "id": "A01",
+        "name": "기존 근거 유지 및 새 증거",
+        "kind": "require_all",
+        "required": [
+          "thesis_intact",
+          "new_confirming_evidence",
+          "combined_risk_acceptable",
+          "protection_not_weakened"
+        ],
+        "on_false": "NO_ADD",
+        "on_unknown": "UNKNOWN",
+        "source_ids": [
+          "224421064472"
+        ],
+        "origin": "implementation_proposal"
+      },
+      {
+        "id": "A02",
+        "kind": "delegate",
+        "route": "new_risk",
+        "source_ids": [
+          "224421064472",
+          "224421061952"
+        ],
+        "origin": "implementation_proposal"
+      }
+    ]
+  },
+  "defaults": {
+    "existing_position": "KEEP_REVIEW",
+    "use_completed_primary_bar": true,
+    "missing_or_stale_decision": "UNKNOWN",
+    "missing_or_stale_holding": "MANUAL_RISK_REVIEW",
+    "protective_route_independent": true,
+    "signal_bar_close_same_bar_fill": false
+  },
+  "patterns": [
+    {
+      "id": "P01",
+      "name": "20일선 눌림 후 재상승",
+      "required": [
+        "prior_uptrend",
+        "pullback_orderly",
+        "near_ma20",
+        "support_confirmed",
+        "rebound_confirmed"
+      ],
+      "invalidation": "20일선 부근 핵심 지지가 정한 기준으로 깨지고 회복 실패",
+      "source_ids": [
+        "224303883486"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": true,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P02",
+      "name": "박스 돌파 후 재안착",
+      "required": [
+        "box_defined",
+        "upside_breakout",
+        "retest_hold",
+        "rebound_confirmed"
+      ],
+      "invalidation": "박스 안 복귀와 상단 회복 실패",
+      "source_ids": [
+        "224303890885"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P03",
+      "name": "거래량 감소 눌림 후 재확산",
+      "required": [
+        "prior_uptrend",
+        "pullback_orderly",
+        "contracted_volume",
+        "support_confirmed",
+        "renewed_activity",
+        "rebound_confirmed"
+      ],
+      "invalidation": "거래 증가가 가격 회복에 실패하거나 핵심 지지 훼손",
+      "source_ids": [
+        "224303900439"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P04",
+      "name": "전고점 앞 압축 돌파",
+      "required": [
+        "resistance_defined",
+        "compression",
+        "higher_or_stable_lows",
+        "upside_breakout",
+        "follow_through"
+      ],
+      "invalidation": "압축 하단 이탈 또는 돌파 후 재이탈",
+      "source_ids": [
+        "224303906289"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P05",
+      "name": "실적 이후 첫 조정",
+      "required": [
+        "event_verified",
+        "prior_positive_response",
+        "first_orderly_pullback",
+        "support_confirmed",
+        "renewed_activity"
+      ],
+      "invalidation": "발표 영향 소멸·업종 약화 또는 정해 둔 가격 구조 훼손",
+      "source_ids": [
+        "224303912428",
+        "224306434863"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P06",
+      "name": "업종 순환 속 후발 강세",
+      "required": [
+        "leader_persists",
+        "broadening_sector",
+        "own_relative_strength",
+        "entry_not_extended"
+      ],
+      "invalidation": "선두·업종 동행 소멸 또는 개별 종목의 상대강도와 구조 훼손",
+      "source_ids": [
+        "224303917489"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P07",
+      "name": "하락 추세 종료 후 첫 전환",
+      "required": [
+        "downtrend_stalled",
+        "higher_low",
+        "breakout_or_reclaim",
+        "renewed_activity"
+      ],
+      "invalidation": "전환을 만든 저점 이탈 또는 회복 실패",
+      "source_ids": [
+        "224303922866"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    },
+    {
+      "id": "P08",
+      "name": "장기 박스권 이탈 후 안착",
+      "required": [
+        "long_box_defined",
+        "upside_breakout",
+        "renewed_activity",
+        "retest_hold"
+      ],
+      "invalidation": "박스 상단을 반납하고 회복 실패",
+      "source_ids": [
+        "224303925819"
+      ],
+      "thresholds": "profile_defined",
+      "default_enabled": false,
+      "origin": "rule_formalization_from_MNF"
+    }
+  ],
+  "profile_required": [
+    "enabled_patterns",
+    "market_regime_policy",
+    "max_data_age_by_timeframe",
+    "trading_calendar",
+    "pattern_thresholds",
+    "session_and_schedule",
+    "risk_budget",
+    "account_exposure_limit",
+    "sector_exposure_limit",
+    "liquidity_policy",
+    "price_and_tick_policy",
+    "stop_mode",
+    "portfolio_pause_policy",
+    "fee_tax_and_slippage_model",
+    "validation_accept_reject_criteria"
+  ],
+  "research": {
+    "stages": [
+      "DEFINED",
+      "HISTORICAL_REVIEW",
+      "OUT_OF_SAMPLE",
+      "PAPER",
+      "HUMAN_APPROVAL"
+    ],
+    "required": [
+      "as_of_universe",
+      "cost_and_slippage",
+      "next_executable_bar",
+      "sample_size_and_regimes",
+      "fixed_reference_baseline",
+      "out_of_sample_metrics",
+      "max_drawdown",
+      "loss_streaks",
+      "change_one_parameter_set",
+      "versioned_result"
+    ],
+    "source_ids": [
+      "224362282378",
+      "224362300921",
+      "224421071521"
+    ]
+  },
+  "legacy_alignment": {
+    "source": "previous/rules.json + previous/review.mjs",
+    "retained_gate_ids": [
+      "G01",
+      "G02",
+      "G03",
+      "G04",
+      "G05"
+    ],
+    "legacy_pattern": "P01",
+    "preservation": "기존 0.1은 참고 구현이다. 1.0은 G00, 갭 계획, 보호 경로, 비용·슬리피지 분리를 추가하며, 동일 런타임 결과를 보장하지 않는다."
+  },
+  "test_vectors": {
+    "fixtures": {
+      "new_risk": {
+        "fresh": true,
+        "stop_new_risk": false,
+        "pattern_id": "P01",
+        "enabled": true,
+        "market_ok": true,
+        "strategy_ok": true,
+        "schedule_ok": true,
+        "sector_ok": true,
+        "liquidity_ok": true,
+        "invalidation_clear": true,
+        "daily_structure_ok": true,
+        "entry_in_range": true,
+        "cancel_clear": true,
+        "exit_defined": true,
+        "gap_plan_defined": true,
+        "prior_uptrend": true,
+        "pullback_orderly": true,
+        "near_ma20": true,
+        "support_confirmed": true,
+        "rebound_confirmed": true,
+        "thesis_intact": true,
+        "new_confirming_evidence": true,
+        "combined_risk_acceptable": true,
+        "protection_not_weakened": true,
+        "entry": 50000,
+        "invalidation": 48500,
+        "estimated_cost": 25,
+        "modeled_slippage": 75,
+        "risk_budget": 160000,
+        "exposure_cap_qty": 120,
+        "liquidity_cap_qty": 90
+      },
+      "existing_position": {
+        "fresh": true,
+        "hard_exit_triggered": false,
+        "thesis_invalidated": false,
+        "risk_escalated": false,
+        "profit_action_triggered": false,
+        "thesis_intact": true,
+        "residual_risk_acceptable": true
+      },
+      "add_risk": {
+        "fresh": true,
+        "stop_new_risk": false,
+        "pattern_id": "P01",
+        "enabled": true,
+        "market_ok": true,
+        "strategy_ok": true,
+        "schedule_ok": true,
+        "sector_ok": true,
+        "liquidity_ok": true,
+        "invalidation_clear": true,
+        "daily_structure_ok": true,
+        "entry_in_range": true,
+        "cancel_clear": true,
+        "exit_defined": true,
+        "gap_plan_defined": true,
+        "prior_uptrend": true,
+        "pullback_orderly": true,
+        "near_ma20": true,
+        "support_confirmed": true,
+        "rebound_confirmed": true,
+        "thesis_intact": true,
+        "new_confirming_evidence": true,
+        "combined_risk_acceptable": true,
+        "protection_not_weakened": true,
+        "entry": 50000,
+        "invalidation": 48500,
+        "estimated_cost": 25,
+        "modeled_slippage": 75,
+        "risk_budget": 160000,
+        "exposure_cap_qty": 120,
+        "liquidity_cap_qty": 90
+      }
+    },
+    "cases": [
+      {
+        "route": "new_risk",
+        "patch": {},
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "stop_new_risk": true
+        },
+        "expected": "BLOCK_NEW"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "market_ok": false,
+          "schedule_ok": null
+        },
+        "expected": "BLOCK_NEW"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "liquidity_ok": false
+        },
+        "expected": "EXCLUDE"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "daily_structure_ok": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "rebound_confirmed": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "rebound_confirmed": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "entry_in_range": false
+        },
+        "expected": "REPLAN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "gap_plan_defined": false
+        },
+        "expected": "REPLAN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "invalidation": 50000
+        },
+        "expected": "INVALID_RISK"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "risk_budget": 1599
+        },
+        "expected": "NO_SIZE"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "risk_budget": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "liquidity_cap_qty": 1
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          1
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "fresh": false
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "market_ok": false
+        },
+        "expected": "KEEP_REVIEW"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "hard_exit_triggered": true,
+          "profit_action_triggered": true
+        },
+        "expected": "EXIT_REVIEW"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "thesis_invalidated": true
+        },
+        "expected": "EXIT_REVIEW"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "risk_escalated": true
+        },
+        "expected": "REDUCE_REVIEW"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "profit_action_triggered": true
+        },
+        "expected": "TAKE_PROFIT_REVIEW"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "thesis_invalidated": null
+        },
+        "expected": "MANUAL_RISK_REVIEW"
+      },
+      {
+        "route": "existing_position",
+        "patch": {
+          "fresh": false
+        },
+        "expected": "MANUAL_RISK_REVIEW"
+      },
+      {
+        "route": "add_risk",
+        "patch": {
+          "combined_risk_acceptable": false
+        },
+        "expected": "NO_ADD"
+      },
+      {
+        "route": "add_risk",
+        "patch": {
+          "stop_new_risk": true
+        },
+        "expected": "BLOCK_NEW"
+      },
+      {
+        "route": "add_risk",
+        "patch": {},
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P01",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "near_ma20": true,
+          "support_confirmed": true,
+          "rebound_confirmed": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P01",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "near_ma20": true,
+          "support_confirmed": true,
+          "rebound_confirmed": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P01",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "near_ma20": true,
+          "support_confirmed": true,
+          "rebound_confirmed": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P01",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "near_ma20": true,
+          "support_confirmed": true,
+          "rebound_confirmed": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P02",
+          "box_defined": true,
+          "upside_breakout": true,
+          "retest_hold": true,
+          "rebound_confirmed": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P02",
+          "box_defined": true,
+          "upside_breakout": true,
+          "retest_hold": true,
+          "rebound_confirmed": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P02",
+          "box_defined": true,
+          "upside_breakout": true,
+          "retest_hold": true,
+          "rebound_confirmed": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P02",
+          "box_defined": true,
+          "upside_breakout": true,
+          "retest_hold": true,
+          "rebound_confirmed": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P03",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "contracted_volume": true,
+          "support_confirmed": true,
+          "renewed_activity": true,
+          "rebound_confirmed": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P03",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "contracted_volume": true,
+          "support_confirmed": true,
+          "renewed_activity": true,
+          "rebound_confirmed": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P03",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "contracted_volume": true,
+          "support_confirmed": true,
+          "renewed_activity": true,
+          "rebound_confirmed": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P03",
+          "prior_uptrend": true,
+          "pullback_orderly": true,
+          "contracted_volume": true,
+          "support_confirmed": true,
+          "renewed_activity": true,
+          "rebound_confirmed": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P04",
+          "resistance_defined": true,
+          "compression": true,
+          "higher_or_stable_lows": true,
+          "upside_breakout": true,
+          "follow_through": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P04",
+          "resistance_defined": true,
+          "compression": true,
+          "higher_or_stable_lows": true,
+          "upside_breakout": true,
+          "follow_through": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P04",
+          "resistance_defined": true,
+          "compression": true,
+          "higher_or_stable_lows": true,
+          "upside_breakout": true,
+          "follow_through": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P04",
+          "resistance_defined": true,
+          "compression": true,
+          "higher_or_stable_lows": true,
+          "upside_breakout": true,
+          "follow_through": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P05",
+          "event_verified": true,
+          "prior_positive_response": true,
+          "first_orderly_pullback": true,
+          "support_confirmed": true,
+          "renewed_activity": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P05",
+          "event_verified": true,
+          "prior_positive_response": true,
+          "first_orderly_pullback": true,
+          "support_confirmed": true,
+          "renewed_activity": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P05",
+          "event_verified": true,
+          "prior_positive_response": true,
+          "first_orderly_pullback": true,
+          "support_confirmed": true,
+          "renewed_activity": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P05",
+          "event_verified": true,
+          "prior_positive_response": true,
+          "first_orderly_pullback": true,
+          "support_confirmed": true,
+          "renewed_activity": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P06",
+          "leader_persists": true,
+          "broadening_sector": true,
+          "own_relative_strength": true,
+          "entry_not_extended": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P06",
+          "leader_persists": true,
+          "broadening_sector": true,
+          "own_relative_strength": true,
+          "entry_not_extended": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P06",
+          "leader_persists": true,
+          "broadening_sector": true,
+          "own_relative_strength": true,
+          "entry_not_extended": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P06",
+          "leader_persists": true,
+          "broadening_sector": true,
+          "own_relative_strength": true,
+          "entry_not_extended": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P07",
+          "downtrend_stalled": true,
+          "higher_low": true,
+          "breakout_or_reclaim": true,
+          "renewed_activity": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P07",
+          "downtrend_stalled": true,
+          "higher_low": true,
+          "breakout_or_reclaim": true,
+          "renewed_activity": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P07",
+          "downtrend_stalled": true,
+          "higher_low": true,
+          "breakout_or_reclaim": true,
+          "renewed_activity": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P07",
+          "downtrend_stalled": true,
+          "higher_low": true,
+          "breakout_or_reclaim": true,
+          "renewed_activity": null
+        },
+        "expected": "UNKNOWN"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P08",
+          "long_box_defined": true,
+          "upside_breakout": true,
+          "renewed_activity": true,
+          "retest_hold": true
+        },
+        "expected": [
+          "REVIEW_NEW_RISK",
+          90
+        ]
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P08",
+          "long_box_defined": true,
+          "upside_breakout": true,
+          "renewed_activity": true,
+          "retest_hold": true,
+          "enabled": false
+        },
+        "expected": "WATCH"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P08",
+          "long_box_defined": true,
+          "upside_breakout": true,
+          "renewed_activity": true,
+          "retest_hold": false
+        },
+        "expected": "WAIT"
+      },
+      {
+        "route": "new_risk",
+        "patch": {
+          "pattern_id": "P08",
+          "long_box_defined": true,
+          "upside_breakout": true,
+          "renewed_activity": true,
+          "retest_hold": null
+        },
+        "expected": "UNKNOWN"
+      }
+    ]
+  },
+  "route_selection": {
+    "new_risk": "has_position=false and action=OPEN",
+    "existing_position": "has_position=true, evaluate independently before contemplating any increase",
+    "add_risk": "has_position=true and action=ADD; evaluate only after existing_position returns KEEP_REVIEW",
+    "route_mismatch": "reject_input"
+  },
+  "states": {
+    "BLOCK_NEW": "신규·추가 위험 중단",
+    "EXCLUDE": "후보 탈락",
+    "WATCH": "관찰만",
+    "WAIT": "패턴 확인 대기",
+    "REPLAN": "주문 조건 재계획",
+    "INVALID_RISK": "위험·수량 입력 오류",
+    "NO_SIZE": "배정 가능 수량 없음",
+    "REVIEW_NEW_RISK": "수량 상한과 함께 사람 검토",
+    "KEEP_REVIEW": "현재 계획 유지 검토",
+    "MANUAL_RISK_REVIEW": "보호 계획 유지 및 수동 위험 확인",
+    "HOLD_REVIEW_REQUIRED": "근거·잔여 위험 재평가",
+    "REDUCE_REVIEW": "축소 검토",
+    "EXIT_REVIEW": "종료 검토",
+    "TAKE_PROFIT_REVIEW": "사전 계획 수익 회수 검토",
+    "NO_ADD": "추가 금지",
+    "UNKNOWN": "신규 위험 보류"
+  },
+  "profile_overrides": {
+    "profile_missing": "do_not_enable_new_risk",
+    "stop_mode": [
+      "INTRADAY",
+      "CLOSE_CONFIRMED"
+    ],
+    "actual_protective_stop_separate": true,
+    "defaults_do_not_set_numeric_thresholds": true
+  },
+  "required_input_validation": {
+    "positive_tick_rounded": [
+      "entry",
+      "invalidation"
+    ],
+    "nonnegative_safe_integer": [
+      "risk_budget",
+      "estimated_cost",
+      "modeled_slippage",
+      "exposure_cap_qty",
+      "liquidity_cap_qty"
+    ],
+    "fresh": "boolean produced by time/data contract; false or missing never approves a new risk",
+    "has_position": "boolean required for route selection"
+  },
+  "test_validation": "57 vectors passed via temporary evaluator for gate dispatch, eight pattern predicates and sizing; external integrations and profitability are not covered",
+  "field_guide": {
+    "market_ok": "현재 시장과 업종 위험 수준이 프로필의 신규 노출 허용 범위인지",
+    "strategy_ok": "선택 패턴의 정책과 현재 장세가 맞고 그 전략을 운용할 수 있는지",
+    "schedule_ok": "다음 확인 시간까지 진입 후 발생할 위험을 관리할 수 있는지",
+    "stop_new_risk": "손실·환경·행동에 따른 신규 위험 금지 정책 중 하나라도 발동했는지",
+    "sector_ok": "시장과 업종의 흐름 및 관련 노출 한도를 고려해 후보로 다룰 수 있는지",
+    "liquidity_ok": "예상 스프레드와 체결 가능성, 현재 유동성이 후보 최저 조건을 만족하는지",
+    "invalidation_clear": "무효화 가격과 논리, 종료 시점이 구체적으로 기록됐는지",
+    "daily_structure_ok": "확정 일봉이 거래 가설을 지지하고 큰 시간축과 충돌하지 않는지",
+    "pattern_id": "프로필에서 선택한 패턴의 ID. 누락 시 미확인",
+    "enabled": "해당 패턴이 프로필과 검증 기준을 통과하여 활성화됐는지",
+    "entry_in_range": "실제 주문 검토 가격이 미리 정한 범위 안에 있는지",
+    "cancel_clear": "취소 조건이 명확하게 기록됐고 현재 취소 사유가 발동하지 않았는지",
+    "exit_defined": "가격·구조·시간·필요한 경우 이벤트 기준과 수량 계획이 정의됐는지",
+    "gap_plan_defined": "갭과 유동성 저하에 대한 다음 실행 시점·대응이 정의됐는지",
+    "hard_exit_triggered": "가격 등 확정된 종료·보호 이벤트가 현재 관측으로 확인됐는지",
+    "thesis_invalidated": "구조·시간·이벤트 중 사전에 정의한 무효화 사유가 발생했는지",
+    "risk_escalated": "아직 종료 조건은 아니나 포지션 위험이 사전 경계 기준을 넘었는지",
+    "profit_action_triggered": "목표 도달 또는 추세 상태 조건이 계획된 수익 회수를 요구하는지",
+    "thesis_intact": "현재까지 원래 매수 근거가 유지되는지",
+    "residual_risk_acceptable": "남은 포지션과 전체 계좌가 위험 한도 이내인지",
+    "new_confirming_evidence": "추가 수량을 검토할 수 있는 새로운 확인 근거가 생겼는지",
+    "combined_risk_acceptable": "추가 체결 가정 후 기존·신규 합산 노출과 가격 위험이 한도 이내인지",
+    "protection_not_weakened": "기존 보호 가격과 종료 기준을 늦추거나 완화하지 않았는지"
+  },
+  "verification": {
+    "legacy_tests_passed": 12,
+    "rule_dispatch_vectors_passed": 57,
+    "sizing_grid_checks_passed": 12400,
+    "excluded": [
+      "실거래",
+      "브로커 통합",
+      "수익성 검증",
+      "패턴 임계값 자동 산정",
+      "외부 데이터 신선도 계산"
+    ]
+  },
+  "pattern_fields": {
+    "prior_uptrend": "프로필에서 정의한 확정 주기 고점·저점 또는 추세 조건 충족",
+    "pullback_orderly": "조정 깊이·기간·거래 변화가 프로필에서 사전 정의한 정상 범위",
+    "near_ma20": "해당 거래일 확정 데이터의 20거래일 평균선 부근이며 허용폭은 프로필에서 설정",
+    "support_confirmed": "사전에 정의한 지지 구간에서 가격 행동이 확인됨",
+    "rebound_confirmed": "확정 봉 또는 지정된 실행 시간대에서 반등 트리거 충족",
+    "box_defined": "시점상 알 수 있었던 상한·하한과 형성 기간을 확정",
+    "long_box_defined": "box_defined보다 긴 승인 기간을 대입한 별도 조건",
+    "upside_breakout": "확정된 저항·상한 통과의 가격 및 시점 조건 충족",
+    "retest_hold": "돌파한 구간이 재시험을 통과하며 계획된 무효화 기준은 미발동",
+    "contracted_volume": "조정 구간의 거래량이 프로필 비교 구간 대비 감소",
+    "renewed_activity": "반등·돌파 구간에서 비교 구간 대비 거래 회복 확인",
+    "resistance_defined": "트리거 전에 관측 가능한 저항 지정",
+    "compression": "기간과 폭의 축소를 프로필의 변동 폭 기준으로 확인",
+    "higher_or_stable_lows": "압축 내부 저점이 높아지거나 허용폭에서 유지",
+    "follow_through": "돌파 뒤 확정 시간창에서 계획 범위 유지·후속 반응 확인",
+    "event_verified": "공시 등 원출처와 이벤트 공개 시각 확인",
+    "prior_positive_response": "발표 뒤 사전 정의한 긍정 반응 확인",
+    "first_orderly_pullback": "최초 반응 이후 첫 조정을 시점 기준으로 지정하고 정상 범위 확인",
+    "leader_persists": "업종 선두 흐름의 강세가 지정 기간에서 유지",
+    "broadening_sector": "같은 업종의 강세 확산을 동행 종목과 대금으로 확인",
+    "own_relative_strength": "해당 종목 자체의 시장·업종 대비 반복 강도 확인",
+    "entry_not_extended": "계획 가격 구역과 위험 대비 기회 기준을 모두 준수",
+    "downtrend_stalled": "새 저점 형성의 둔화·중단을 확정 시간축에서 확인",
+    "higher_low": "재시험의 저점이 기존 저점보다 높은 것을 확인",
+    "breakout_or_reclaim": "정한 저항 돌파 또는 잃었던 가격대를 재회복"
+  },
+  "pattern_fields_policy": {
+    "absent_threshold": "affected predicate is null; never infer an unconfigured number",
+    "future_pivot": "pivot is available only once confirmation bars are known",
+    "volume_price_conflict": "requires separate recorded price reaction evidence; volume alone is never sufficient"
+  }
+}

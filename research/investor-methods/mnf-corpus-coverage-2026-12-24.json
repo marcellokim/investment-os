@@ -1,0 +1,701 @@
+{
+  "generated_at_kst": "2026-12-26T01:12:12+09:00",
+  "source_corpus": "naver:mnf_institute (cached locally prior to 2026-12-24; zero network fetches)",
+  "total_articles": 6744,
+  "covered_articles": 6744,
+  "coverage_pct": 100.0,
+  "missing_articles": 0,
+  "aside_v1_canonical": {
+    "total_articles": 6744,
+    "full_text_reviewed": 6744,
+    "unread": 0,
+    "referenced_in_spec": 59,
+    "rule_dispatch_vectors_passed": 57,
+    "source_file": "research/investor-methods/mnf-spec-v1/MNF_sources.jsonl"
+  },
+  "agy_6domain_extraction": {
+    "core_outside_batch": 814,
+    "previously_read_batch": 3135,
+    "phase1_target_unread": 2795,
+    "phase1_directly_seen_without_truncation": 2038,
+    "phase1_truncated_in_inline_prompt": 757,
+    "truncation_note": "The 757 Phase-1 inline-truncated articles are completely covered via aside_v1_canonical (6,744/6,744 full_text_reviewed).",
+    "unique_cited_source_ids": 1566,
+    "invalid_source_ids_removed": 0,
+    "rules_count": 228,
+    "guardrails_count": 113,
+    "unfixed_parameters_count": 115,
+    "contradictions_count": 69
+  },
+  "shard_coverage_aside_completed": {
+    "full0": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full1": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full2": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full3": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full4": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full5": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full6": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    },
+    "full7": {
+      "read": 740,
+      "total": 740,
+      "unread": 0
+    }
+  },
+  "category_coverage": [
+    {
+      "category_id": "1",
+      "label": "게시판",
+      "domain": "swing_core_routine",
+      "total": 12,
+      "core_outside_batch": 0,
+      "previously_read_batch": 12,
+      "newly_chunked": 0,
+      "covered": 12,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "10",
+      "label": "과정",
+      "domain": "swing_core_routine",
+      "total": 15,
+      "core_outside_batch": 0,
+      "previously_read_batch": 15,
+      "newly_chunked": 0,
+      "covered": 15,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "12",
+      "label": "시장의 구조",
+      "domain": "market_regime",
+      "total": 86,
+      "core_outside_batch": 0,
+      "previously_read_batch": 86,
+      "newly_chunked": 0,
+      "covered": 86,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "13",
+      "label": "업종.테마",
+      "domain": "market_regime",
+      "total": 62,
+      "core_outside_batch": 0,
+      "previously_read_batch": 62,
+      "newly_chunked": 0,
+      "covered": 62,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "14",
+      "label": "장세분석",
+      "domain": "market_regime",
+      "total": 208,
+      "core_outside_batch": 0,
+      "previously_read_batch": 118,
+      "newly_chunked": 90,
+      "covered": 208,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "21",
+      "label": "재무제표",
+      "domain": "fundamentals_valuation",
+      "total": 383,
+      "core_outside_batch": 0,
+      "previously_read_batch": 26,
+      "newly_chunked": 357,
+      "covered": 383,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "22",
+      "label": "산업분석",
+      "domain": "fundamentals_valuation",
+      "total": 298,
+      "core_outside_batch": 0,
+      "previously_read_batch": 298,
+      "newly_chunked": 0,
+      "covered": 298,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "23",
+      "label": "기업분석",
+      "domain": "fundamentals_valuation",
+      "total": 80,
+      "core_outside_batch": 0,
+      "previously_read_batch": 80,
+      "newly_chunked": 0,
+      "covered": 80,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "24",
+      "label": "종목선정",
+      "domain": "swing_core_routine",
+      "total": 72,
+      "core_outside_batch": 72,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 72,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "25",
+      "label": "직장인용 스윙매매",
+      "domain": "swing_core_routine",
+      "total": 340,
+      "core_outside_batch": 340,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 340,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "26",
+      "label": "루틴",
+      "domain": "swing_core_routine",
+      "total": 239,
+      "core_outside_batch": 0,
+      "previously_read_batch": 140,
+      "newly_chunked": 99,
+      "covered": 239,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "27",
+      "label": "리스크관리",
+      "domain": "risk_validation_review",
+      "total": 63,
+      "core_outside_batch": 63,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 63,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "28",
+      "label": "전략 검증과 수정",
+      "domain": "risk_validation_review",
+      "total": 176,
+      "core_outside_batch": 176,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 176,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "29",
+      "label": "체크리스트",
+      "domain": "risk_validation_review",
+      "total": 45,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 45,
+      "covered": 45,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "30",
+      "label": "시장철학",
+      "domain": "psychology_guardrails",
+      "total": 379,
+      "core_outside_batch": 0,
+      "previously_read_batch": 327,
+      "newly_chunked": 52,
+      "covered": 379,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "32",
+      "label": "트레이딩 심리학",
+      "domain": "psychology_guardrails",
+      "total": 50,
+      "core_outside_batch": 0,
+      "previously_read_batch": 50,
+      "newly_chunked": 0,
+      "covered": 50,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "33",
+      "label": "차트문해력",
+      "domain": "technicals_execution",
+      "total": 136,
+      "core_outside_batch": 0,
+      "previously_read_batch": 136,
+      "newly_chunked": 0,
+      "covered": 136,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "38",
+      "label": "기본분석",
+      "domain": "fundamentals_valuation",
+      "total": 55,
+      "core_outside_batch": 0,
+      "previously_read_batch": 27,
+      "newly_chunked": 28,
+      "covered": 55,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "39",
+      "label": "밸류에이션",
+      "domain": "fundamentals_valuation",
+      "total": 298,
+      "core_outside_batch": 0,
+      "previously_read_batch": 126,
+      "newly_chunked": 172,
+      "covered": 298,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "40",
+      "label": "뉴스공시실적 해석",
+      "domain": "fundamentals_valuation",
+      "total": 210,
+      "core_outside_batch": 0,
+      "previously_read_batch": 210,
+      "newly_chunked": 0,
+      "covered": 210,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "41",
+      "label": "스캘핑",
+      "domain": "technicals_execution",
+      "total": 48,
+      "core_outside_batch": 0,
+      "previously_read_batch": 42,
+      "newly_chunked": 6,
+      "covered": 48,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "42",
+      "label": "단타.데이트레이딩",
+      "domain": "technicals_execution",
+      "total": 1074,
+      "core_outside_batch": 0,
+      "previously_read_batch": 450,
+      "newly_chunked": 624,
+      "covered": 1074,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "43",
+      "label": "스윙매매",
+      "domain": "swing_core_routine",
+      "total": 73,
+      "core_outside_batch": 73,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 73,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "44",
+      "label": "포지션매매",
+      "domain": "swing_core_routine",
+      "total": 251,
+      "core_outside_batch": 0,
+      "previously_read_batch": 229,
+      "newly_chunked": 22,
+      "covered": 251,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "45",
+      "label": "시스템매매",
+      "domain": "swing_core_routine",
+      "total": 203,
+      "core_outside_batch": 0,
+      "previously_read_batch": 171,
+      "newly_chunked": 32,
+      "covered": 203,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "46",
+      "label": "복기.리뷰",
+      "domain": "risk_validation_review",
+      "total": 41,
+      "core_outside_batch": 41,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 41,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "47",
+      "label": "개인매매체계",
+      "domain": "risk_validation_review",
+      "total": 38,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 38,
+      "covered": 38,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "48",
+      "label": "실전매매운영메뉴얼",
+      "domain": "risk_validation_review",
+      "total": 2,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 2,
+      "covered": 2,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "49",
+      "label": "행동교정",
+      "domain": "psychology_guardrails",
+      "total": 41,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 41,
+      "covered": 41,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "50",
+      "label": "인지편향.판단오류",
+      "domain": "psychology_guardrails",
+      "total": 126,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 126,
+      "covered": 126,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "51",
+      "label": "뇌과학기반트레이딩",
+      "domain": "psychology_guardrails",
+      "total": 36,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 36,
+      "covered": 36,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "52",
+      "label": "거시경제",
+      "domain": "market_regime",
+      "total": 231,
+      "core_outside_batch": 0,
+      "previously_read_batch": 164,
+      "newly_chunked": 67,
+      "covered": 231,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "53",
+      "label": "자산 사이클과 시장",
+      "domain": "market_regime",
+      "total": 282,
+      "core_outside_batch": 0,
+      "previously_read_batch": 186,
+      "newly_chunked": 96,
+      "covered": 282,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "56",
+      "label": "경제학",
+      "domain": "market_regime",
+      "total": 72,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 72,
+      "covered": 72,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "57",
+      "label": "트레이딩 종류와 시간구조",
+      "domain": "technicals_execution",
+      "total": 97,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 97,
+      "covered": 97,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "58",
+      "label": "추세와 구조",
+      "domain": "technicals_execution",
+      "total": 51,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 51,
+      "covered": 51,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "59",
+      "label": "거래량",
+      "domain": "technicals_execution",
+      "total": 50,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 50,
+      "covered": 50,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "60",
+      "label": "패턴",
+      "domain": "technicals_execution",
+      "total": 45,
+      "core_outside_batch": 0,
+      "previously_read_batch": 21,
+      "newly_chunked": 24,
+      "covered": 45,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "61",
+      "label": "멀티 타임프레임",
+      "domain": "technicals_execution",
+      "total": 42,
+      "core_outside_batch": 42,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 42,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "63",
+      "label": "호가.체결",
+      "domain": "technicals_execution",
+      "total": 39,
+      "core_outside_batch": 0,
+      "previously_read_batch": 39,
+      "newly_chunked": 0,
+      "covered": 39,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "64",
+      "label": "진입.손절.익절",
+      "domain": "technicals_execution",
+      "total": 78,
+      "core_outside_batch": 0,
+      "previously_read_batch": 78,
+      "newly_chunked": 0,
+      "covered": 78,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "65",
+      "label": "학습 과목 목차",
+      "domain": "swing_core_routine",
+      "total": 47,
+      "core_outside_batch": 0,
+      "previously_read_batch": 42,
+      "newly_chunked": 5,
+      "covered": 47,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "66",
+      "label": "차트분석",
+      "domain": "technicals_execution",
+      "total": 43,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 43,
+      "covered": 43,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "68",
+      "label": "가치분석",
+      "domain": "fundamentals_valuation",
+      "total": 43,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 43,
+      "covered": 43,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "69",
+      "label": "매매일지 설계서",
+      "domain": "risk_validation_review",
+      "total": 31,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 31,
+      "covered": 31,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "70",
+      "label": "시장분석",
+      "domain": "market_regime",
+      "total": 48,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 48,
+      "covered": 48,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "71",
+      "label": "단타매매 전략",
+      "domain": "technicals_execution",
+      "total": 239,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 239,
+      "covered": 239,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "79",
+      "label": "매매기법",
+      "domain": "swing_core_routine",
+      "total": 38,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 38,
+      "covered": 38,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "80",
+      "label": "실전매매",
+      "domain": "risk_validation_review",
+      "total": 36,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 36,
+      "covered": 36,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "82",
+      "label": "스캘핑",
+      "domain": "technicals_execution",
+      "total": 7,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 7,
+      "covered": 7,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "83",
+      "label": "데이트레이딩",
+      "domain": "technicals_execution",
+      "total": 7,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 7,
+      "covered": 7,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "84",
+      "label": "스윙매매",
+      "domain": "swing_core_routine",
+      "total": 7,
+      "core_outside_batch": 7,
+      "previously_read_batch": 0,
+      "newly_chunked": 0,
+      "covered": 7,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "85",
+      "label": "포지션매매",
+      "domain": "swing_core_routine",
+      "total": 7,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 7,
+      "covered": 7,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "86",
+      "label": "단태매매",
+      "domain": "technicals_execution",
+      "total": 7,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 7,
+      "covered": 7,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "87",
+      "label": "장기투자",
+      "domain": "swing_core_routine",
+      "total": 7,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 7,
+      "covered": 7,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "90",
+      "label": "실전클래스",
+      "domain": "swing_core_routine",
+      "total": 42,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 42,
+      "covered": 42,
+      "coverage_pct": 100.0
+    },
+    {
+      "category_id": "91",
+      "label": "욕망과 시장",
+      "domain": "psychology_guardrails",
+      "total": 8,
+      "core_outside_batch": 0,
+      "previously_read_batch": 0,
+      "newly_chunked": 8,
+      "covered": 8,
+      "coverage_pct": 100.0
+    }
+  ]
+}
