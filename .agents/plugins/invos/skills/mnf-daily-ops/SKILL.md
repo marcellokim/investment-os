@@ -28,8 +28,8 @@ Run from repository root (default store: `.local/mnf-forward-pilot/forward`; pas
 
 ## Read-Only & Draft MCP Tools (`mnf-obs`)
 
-All 13 `mnf-obs` tools enforce `order_authorized: false`:
-`survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `get_monitor_health`.
+All 18 `mnf-obs` tools enforce `order_authorized: false`:
+`survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `get_monitor_health`, `record_lesson_learned`, `propose_dev_backlog`, `list_dev_backlog`, `evaluate_event_gap_options`, `compile_scenario_ir`.
 
 ## Stage-1 Operational Semantics & Guardrails
 

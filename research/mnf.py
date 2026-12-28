@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from research import lessons_backlog
 from research import mnf_gate_engine
 from research import mnf_operations as operations
 from research import mnf_patterns
@@ -86,6 +87,22 @@ def add_commands(parser):
     ev_pat.add_argument("path", type=Path)
     ev_gap = sub("event-gap-options", help="build 2 CIO options for an earnings/disclosure event gap")
     ev_gap.add_argument("path", type=Path)
+    l_rec = sub("lesson-record", help="record a 4-filter lesson into the append-only Lessons Ledger")
+    l_rec.add_argument("path", type=Path)
+    l_rec.add_argument("--backlog-root", type=Path, default=lessons_backlog.DEFAULT_BACKLOG_ROOT)
+    b_prop = sub("backlog-propose", help="propose a dev backlog item backed by verified lesson IDs")
+    b_prop.add_argument("path", type=Path)
+    b_prop.add_argument("--backlog-root", type=Path, default=lessons_backlog.DEFAULT_BACKLOG_ROOT)
+    b_list = sub("backlog-list", help="list dev backlog items and status counts")
+    b_list.add_argument("--status", choices=sorted(lessons_backlog.BACKLOG_STATUSES), default=None)
+    b_list.add_argument("--backlog-root", type=Path, default=lessons_backlog.DEFAULT_BACKLOG_ROOT)
+    b_tr = sub("backlog-transition", help="advance a backlog item status (accepted/implemented/rejected)")
+    b_tr.add_argument("backlog_id")
+    b_tr.add_argument("new_status", choices=sorted(lessons_backlog.BACKLOG_STATUSES))
+    b_tr.add_argument("--actor", default="cio")
+    b_tr.add_argument("--reason", default="")
+    b_tr.add_argument("--commit", dest="implemented_commit", default=None)
+    b_tr.add_argument("--backlog-root", type=Path, default=lessons_backlog.DEFAULT_BACKLOG_ROOT)
 
 
 def _kis_fetch():
@@ -187,6 +204,21 @@ def run(args):
                     spec["event_info"],
                     equity_krw=spec["equity_krw"],
                     risk_per_trade_pct=spec.get("risk_per_trade_pct", "1.50"),
+                )
+            case "lesson-record":
+                result = lessons_backlog.record_lesson(args.backlog_root.resolve(), read(args.path))
+            case "backlog-propose":
+                result = lessons_backlog.propose_backlog_item(args.backlog_root.resolve(), read(args.path))
+            case "backlog-list":
+                result = lessons_backlog.list_backlog_items(args.backlog_root.resolve(), status=args.status)
+            case "backlog-transition":
+                result = lessons_backlog.transition_backlog_item(
+                    args.backlog_root.resolve(),
+                    args.backlog_id,
+                    args.new_status,
+                    actor=args.actor,
+                    reason=args.reason,
+                    implemented_commit=args.implemented_commit,
                 )
         output = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
     except (KeyError, OSError, TypeError, ValueError, InvalidOperation, sqlite3.Error) as exc:

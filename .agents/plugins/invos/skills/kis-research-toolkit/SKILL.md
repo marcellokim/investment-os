@@ -15,9 +15,9 @@ Reference `docs/09_KIS_LOCAL_SETUP.md` and `docs/10_KIS_CAPABILITY_MATRIX.md` fo
 
 - **`kis-code`** (4 approved offline catalog tools only): `search_auth_api`, `search_domestic_stock_api`, `search_overseas_stock_api`, `search_etfetn_api`.
 - **`kis-strategy`** (4 offline tools only): `list_presets`, `list_indicators`, `get_preset_yaml`, `validate_yaml` (inline YAML only, no file paths).
-- **`kis-market`** (local `kis-investment-market.socket` reader): `market_status`, `read_krx_quote`, `read_krx_index_snapshot`, `read_krx_index_daily`, `read_krx_calendar_day`, `save_krx_history_sample`, `save_recent_krx_history`.
+- **`kis-market`** (local `kis-investment-market.socket` reader): `market_status`, `read_krx_quote`, `read_krx_index_snapshot`, `read_krx_index_daily`, `read_krx_calendar_day`, `read_krx_weekly_history`, `read_krx_minute_history`, `read_krx_investor_flow`, `save_krx_history_sample`, `save_recent_krx_history`.
 - **`kis-research`** (isolated rootless Lean): `run_history_sample`, `get_research_run`.
-- **`mnf-obs`** (local no-order MNF research): `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `survey_krx_market`, `screen_krx_symbols`, `size_mnf_plan`, `draft_mnf_plan`, `get_monitor_health`.
+- **`mnf-obs`** (local no-order MNF research): `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_monitor_health`, `record_lesson_learned`, `propose_dev_backlog`, `list_dev_backlog`, `evaluate_event_gap_options`, `compile_scenario_ir`.
 
 ## Prohibited Actions
 

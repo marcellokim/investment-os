@@ -17,6 +17,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ops.kis_lean_history import DATASET_NAME, INDEX_CSV, STOCK_CSV, SYMBOL, _open_private, _read_private, load_dataset
+from research import lessons_backlog, mnf_patterns, scenario_ir
 from research.mnf_prep import (
     ALL_DEFAULT_SECTORS,
     DEFAULT_SECTORS,
@@ -456,9 +457,80 @@ def orderbook_tool(symbol: str, *, fetch=None) -> dict:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
-def monitor_health() -> dict:
+def monitor_health(snapshot_path: Path | None = None) -> dict:
+    target = snapshot_path if snapshot_path is not None else Path('/run/kis-market-ws/snapshot.json')
+    try:
+        if target.is_file():
+            data = json.loads(target.read_text(encoding='utf-8'))
+            if (isinstance(data, dict)
+                    and data.get('transport') == 'ws_plaintext_public_quote_only'
+                    and data.get('order_authorized') is False):
+                return data
+    except (OSError, ValueError, TypeError):
+        pass
     return {'state': 'blocked', 'scope': 'KRX public KIS WebSocket', 'stream_active': False,
             'reason': 'verified secure live transport not configured', 'last_event_at': None}
+
+
+def record_lesson_tool(spec: dict, *, backlog_root: Path | None = None) -> dict:
+    """Append a 4-filter lesson to the Lessons Ledger; never edits code or authorizes orders."""
+    try:
+        root = backlog_root.resolve() if backlog_root is not None else lessons_backlog.DEFAULT_BACKLOG_ROOT.resolve()
+        return lessons_backlog.record_lesson(root, spec)
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def propose_backlog_tool(spec: dict, *, backlog_root: Path | None = None) -> dict:
+    """Propose a Hermes->agy backlog item backed by verified lesson IDs; propose-only."""
+    try:
+        root = backlog_root.resolve() if backlog_root is not None else lessons_backlog.DEFAULT_BACKLOG_ROOT.resolve()
+        return lessons_backlog.propose_backlog_item(root, spec)
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None) -> dict:
+    """List Hermes->agy development backlog items and counts; read-only."""
+    try:
+        root = backlog_root.resolve() if backlog_root is not None else lessons_backlog.DEFAULT_BACKLOG_ROOT.resolve()
+        return lessons_backlog.list_backlog_items(root, status=status)
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def event_gap_options_tool(
+    position: dict,
+    event_info: dict,
+    equity_krw: int,
+    risk_per_trade_pct: str = '1.50',
+) -> dict:
+    """Build 2 CIO event-gap options without forced auto-liquidation; never authorizes orders."""
+    try:
+        return mnf_patterns.build_event_gap_options(
+            position,
+            event_info,
+            equity_krw=equity_krw,
+            risk_per_trade_pct=risk_per_trade_pct,
+        )
+    except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def compile_scenario_ir_tool(ir_doc: dict) -> dict:
+    """Validate an Executable Scenario IR and compile its quant target config; no orders."""
+    try:
+        validated = scenario_ir.validate_ir(ir_doc)
+        quant_cfg = scenario_ir.compile_to_quant(validated)
+        return {
+            'status': 'ok',
+            'scenario_id': validated['scenario_id'],
+            'ir_sha256': validated['ir_sha256'],
+            'quant_config': quant_cfg,
+            'order_authorized': False,
+        }
+    except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
 def main() -> None:
@@ -641,6 +713,36 @@ def main() -> None:
     def inspect_krx_orderbook(symbol: str) -> dict:
         """Read live KRX 5-level orderbook spread and liquidity via local KIS socket."""
         return orderbook_tool(symbol)
+
+    @mcp.tool()
+    def record_lesson_learned(spec: dict) -> dict:
+        """Append a 4-filter lesson record to the Stage-4 Lessons Ledger; never edits code."""
+        return record_lesson_tool(spec)
+
+    @mcp.tool()
+    def propose_dev_backlog(spec: dict) -> dict:
+        """Propose a development backlog item backed by verified lesson IDs for agy review."""
+        return propose_backlog_tool(spec)
+
+    @mcp.tool()
+    def list_dev_backlog(status: str | None = None) -> dict:
+        """List Stage-4 Hermes->agy development backlog items and status counts."""
+        return list_backlog_tool(status=status)
+
+    @mcp.tool()
+    def evaluate_event_gap_options(
+        position: dict,
+        event_info: dict,
+        equity_krw: int,
+        risk_per_trade_pct: str = '1.50',
+    ) -> dict:
+        """Generate 2 CIO options for an event/disclosure gap without forced auto-liquidation."""
+        return event_gap_options_tool(position, event_info, equity_krw, risk_per_trade_pct=risk_per_trade_pct)
+
+    @mcp.tool()
+    def compile_scenario_ir(ir_doc: dict) -> dict:
+        """Validate an Executable Scenario IR and emit its quant compiler config."""
+        return compile_scenario_ir_tool(ir_doc)
 
     mcp.run(transport='stdio')
 

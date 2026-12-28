@@ -186,6 +186,79 @@ class NarrowExecMcpAndServiceTest(unittest.TestCase):
                     "quantity": 1, "price_krw": 9500, "instrument_type": "etf", "cio_confirmation_token": tok,
                 })
 
+            # Explicit lock op on a fresh service
+            svc_lock = kis_exec_service.ExecService(
+                "key", "sec", "12345678", "01", Path(tmp) / "lock",
+                mode="dev-micro-live", transport=fake_http, cio_confirmation_token_hash=tok_hash,
+            )
+            self.assertFalse(svc_lock.is_dev_live_locked())
+            res_lock = svc_lock.dispatch({"op": "engage_lock", "reason": "cio_halt"})
+            self.assertTrue(res_lock["dev_live_locked"])
+            self.assertTrue(svc_lock.is_dev_live_locked())
+            self.assertFalse(res_lock["order_authorized"])
+
+    def test_live_http_transport_framing_token_cache_and_single_post(self) -> None:
+        import json
+
+        class _FakeResp:
+            def __init__(self, status: int, body: dict) -> None:
+                self.status = status
+                self._raw = json.dumps(body).encode("utf-8")
+
+            def read(self, limit: int) -> bytes:
+                return self._raw[:limit]
+
+        class _FakeConn:
+            def __init__(self, host, port, *, context=None, timeout=None, log=None, replies=None):
+                self.host, self.port = host, port
+                self.log = log
+                self.replies = replies
+                self.closed = False
+
+            def request(self, method, path, body=None, headers=None):
+                self.log.append((method, path, body, headers))
+
+            def getresponse(self):
+                return self.replies.pop(0)
+
+            def close(self):
+                self.closed = True
+
+        with TemporaryDirectory() as tmp:
+            log = []
+            replies = [
+                _FakeResp(200, {"access_token": "tok-abc", "expires_in": 86400}),
+                _FakeResp(200, {"rt_cd": "0", "output1": []}),
+                _FakeResp(200, {"HASH": "hk-999"}),
+                _FakeResp(500, {"error": "super-secret-leak"}),
+            ]
+
+            def factory(host, port, *, context=None, timeout=None):
+                return _FakeConn(host, port, context=context, timeout=timeout, log=log, replies=replies)
+
+            tr = kis_exec_service._LiveKISHTTPTransport(
+                "app-k", "app-s", Path(tmp), clock=lambda: 1700000000.0, connection_factory=factory
+            )
+            # First balance call issues token + GET balance
+            bal = tr({"method": "GET", "path": "/uapi/domestic-stock/v1/trading/inquire-balance", "params": {"CANO": "12345678"}})
+            self.assertEqual(bal["rt_cd"], "0")
+            # Hashkey POST
+            hk = tr({"method": "POST", "path": kis_exec_service.HASHKEY_PATH, "body": {"PDNO": "005930"}})
+            self.assertEqual(hk["HASH"], "hk-999")
+            # Single non-retried POST on HTTP 500 — no secret leak
+            with self.assertRaises(kis_exec_service.ExecServiceError) as ctx:
+                tr({"method": "POST", "path": "/uapi/domestic-stock/v1/trading/order-cash", "body": {"PDNO": "005930"}})
+            self.assertIn("HTTP 500", str(ctx.exception))
+            self.assertNotIn("super-secret-leak", str(ctx.exception))
+            self.assertNotIn("app-s", str(ctx.exception))
+            # Total HTTP calls = 4 (1 token + 1 balance + 1 hashkey + 1 non-retried order POST)
+            self.assertEqual(len(log), 4)
+            self.assertEqual(log[0][1], "/oauth2/tokenP")
+            self.assertIn("CANO=12345678", log[1][1])
+            self.assertEqual(log[1][3]["authorization"], "Bearer tok-abc")
+            # Token cached encrypted on disk
+            self.assertNotIn(b"tok-abc", (Path(tmp) / "token.enc").read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

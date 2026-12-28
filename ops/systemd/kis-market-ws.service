@@ -1,0 +1,33 @@
+[Unit]
+Description=Investment OS isolated public-quote-only KIS WebSocket daemon (H0STCNT0/H0STASP0)
+After=network-online.target kis-investment-market.socket
+Wants=kis-investment-market.socket
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=kis-market-ws
+RuntimeDirectoryMode=0755
+UMask=0077
+ExecStart=/usr/bin/python3.12 -I -B /opt/investment-os/current/ops/kis_ws_daemon.py --symbols 005930 000660 --snapshot /run/kis-market-ws/snapshot.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=96M
+TasksMax=8
+
+[Install]
+WantedBy=multi-user.target

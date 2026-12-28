@@ -10,7 +10,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kis_market_service import ADDRESS, request  # noqa: E402
-from kis_quote_check import HISTORY_END, HISTORY_START, INDEX_CODE, SYMBOL, ProbeError, recent_window, session_date  # noqa: E402
+from kis_quote_check import HHMMSS, HISTORY_END, HISTORY_START, INDEX_CODE, SYMBOL, ProbeError, recent_window, session_date  # noqa: E402
 from kis_lean_input import MAX_DAILY_BYTES, validated_dates  # noqa: E402
 
 mcp = import_module('mcp.server.fastmcp').FastMCP('kis-market')
@@ -74,6 +74,43 @@ def read_krx_calendar_day(date: str) -> dict:
     except ProbeError as exc:
         return {'status': 'error', 'error': str(exc)}
     return call('calendar_day', date=date)
+
+
+@mcp.tool()
+def read_krx_weekly_history(symbol: str, weeks: int = 60) -> dict:
+    """Read adjusted weekly KRX OHLCV bars for a six-digit stock code (10..156 weeks)."""
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        return {'status': 'error', 'error': 'expected an exact six-digit KRX code'}
+    if type(weeks) is not int or not 10 <= weeks <= 156:
+        return {'status': 'error', 'error': 'weeks must be an integer between 10 and 156'}
+    return call('weekly_history', symbol=symbol, weeks=weeks)
+
+
+@mcp.tool()
+def read_krx_minute_history(symbol: str, hour: str = '153000', date: str | None = None) -> dict:
+    """Read today or dated KRX minute bars via the local KIS market reader."""
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        return {'status': 'error', 'error': 'expected an exact six-digit KRX code'}
+    if not isinstance(hour, str) or not HHMMSS.fullmatch(hour):
+        return {'status': 'error', 'error': 'hour must be HHMMSS'}
+    fields: dict = {'symbol': symbol, 'hour': hour}
+    if date is not None:
+        try:
+            session_date(date)
+        except ProbeError as exc:
+            return {'status': 'error', 'error': str(exc)}
+        fields['date'] = date
+    return call('minute_history', **fields)
+
+
+@mcp.tool()
+def read_krx_investor_flow(symbol: str, limit: int = 30) -> dict:
+    """Read post-close foreign/institution/retail daily net flows for a six-digit KRX stock."""
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        return {'status': 'error', 'error': 'expected an exact six-digit KRX code'}
+    if type(limit) is not int or not 1 <= limit <= 60:
+        return {'status': 'error', 'error': 'limit must be an integer between 1 and 60'}
+    return call('investor_flow', symbol=symbol, limit=limit)
 
 
 @mcp.tool()

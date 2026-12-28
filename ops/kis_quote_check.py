@@ -18,11 +18,18 @@ from zoneinfo import ZoneInfo
 HOST = 'openapi.koreainvestment.com'
 PORT = 9443
 TOKEN_PATH = '/oauth2/tokenP'
+APPROVAL_PATH = '/oauth2/Approval'
 QUOTE_PATH = '/uapi/domestic-stock/v1/quotations/inquire-price'
 ASKING_PRICE_PATH = '/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn'
 TR_ID = 'FHKST01010100'
 ASKING_TR_ID = 'FHKST01010200'
 DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice'
+MINUTE_TODAY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-time-itemchartprice'
+MINUTE_TODAY_TR_ID = 'FHKST03010200'
+MINUTE_DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice'
+MINUTE_DAILY_TR_ID = 'FHKST03010230'
+INVESTOR_PATH = '/uapi/domestic-stock/v1/quotations/inquire-investor'
+INVESTOR_TR_ID = 'FHKST01010900'
 INDEX_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice'
 INDEX_SNAPSHOT_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-price'
 INDEX_DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price'
@@ -33,6 +40,8 @@ PRICE = re.compile(r'[0-9]{1,13}(?:\.[0-9]{1,6})?')
 MAX_BODY = 128 * 1024
 SYMBOL = re.compile(r'[0-9]{6}')
 INDEX_CODE = re.compile(r'[0-9]{4}')
+HHMMSS = re.compile(r'(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]')
+APPROVAL_KEY = re.compile(r'[0-9a-zA-Z._-]{1,286}')
 VOLATILITY_INDEX_CODES = frozenset({'0503'})
 SEOUL = ZoneInfo('Asia/Seoul')
 HEADER_VALUE = re.compile(r'[\x21-\x7e]{1,8192}')
@@ -143,7 +152,13 @@ def _quote_with_headers(symbol, headers):
         if cleaned and len(cleaned) <= 64 and all(ch.isprintable() for ch in cleaned):
             result['sector_name'] = cleaned
     status_keys = {'temp_stop_yn', 'iscd_stat_cls_code', 'sltr_yn', 'mang_issu_cls_code',
-                   'short_over_yn', 'invt_caful_yn', 'mrkt_warn_cls_code', 'acml_vol'}
+                   'short_over_yn', 'invt_caful_yn', 'mrkt_warn_cls_code', 'acml_vol', 'vi_cls_code'}
+    vi_raw = output.get('vi_cls_code')
+    vi_active = False
+    if isinstance(vi_raw, str) and re.fullmatch(r'[A-Za-z0-9]{1,8}', vi_raw):
+        result['vi_cls_code'] = vi_raw
+        vi_active = vi_raw not in ('', '0', 'N')
+        result['vi_active'] = vi_active
     if status_keys & output.keys():
         stat_code = output.get('iscd_stat_cls_code')
         stat_code = stat_code if isinstance(stat_code, str) else ''
@@ -158,6 +173,8 @@ def _quote_with_headers(symbol, headers):
 
         if halted:
             add_flag('trading_halt')
+        if vi_active:
+            add_flag('vi_active')
         if output.get('sltr_yn') == 'Y':
             add_flag('clearance_trade')
         if output.get('mang_issu_cls_code') == 'Y':
@@ -253,6 +270,7 @@ def _asking_price(symbol, headers):
         vi = output2.get('vi_cls_code')
         if isinstance(vi, str) and re.fullmatch(r'[A-Za-z0-9]{1,8}', vi):
             result['vi_cls_code'] = vi
+            result['vi_active'] = vi not in ('', '0', 'N')
     return result
 
 
@@ -455,6 +473,233 @@ def _history_with_headers(symbol, headers, *, start=HISTORY_START, end=HISTORY_E
     if days != index_days:
         raise ProbeError('daily history: stock and index trading dates differ')
     return days, stock, index
+
+
+def _issue_ws_approval_key(app_key, app_secret):
+    if not all(isinstance(value, str) and HEADER_VALUE.fullmatch(value) for value in (app_key, app_secret)):
+        raise ProbeError('missing or invalid credentials; nothing sent')
+    common = {'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json'}
+    # KIS /oauth2/Approval requires `secretkey` (not `appsecret`).
+    reply = _request_json('ws approval', 'POST', APPROVAL_PATH, headers=common, body=json.dumps({
+        'grant_type': 'client_credentials', 'appkey': app_key, 'secretkey': app_secret,
+    }).encode())
+    key = reply.get('approval_key')
+    if not isinstance(key, str) or not APPROVAL_KEY.fullmatch(key):
+        raise ProbeError('ws approval: no valid approval key returned')
+    return key
+
+
+def _weekly_history(symbol, headers, *, start, end):
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    if not (isinstance(start, date) and isinstance(end, date) and start <= end):
+        raise ProbeError('weekly history: invalid date range')
+    params = {
+        'FID_COND_MRKT_DIV_CODE': 'J',
+        'FID_INPUT_ISCD': symbol,
+        'FID_INPUT_DATE_1': start.strftime('%Y%m%d'),
+        'FID_INPUT_DATE_2': end.strftime('%Y%m%d'),
+        'FID_PERIOD_DIV_CODE': 'W',
+        'FID_ORG_ADJ_PRC': '0',
+    }
+    data = {}
+    cursor = end
+    for _ in range(3):
+        params['FID_INPUT_DATE_2'] = cursor.strftime('%Y%m%d')
+        reply = _request_json('weekly history', 'GET', DAILY_PATH + '?' + urlencode(params),
+                              headers={**headers, 'tr_id': 'FHKST03010100'})
+        if reply.get('rt_cd') != '0':
+            raise ProbeError('weekly history: KIS rejected')
+        info = reply.get('output1')
+        if not isinstance(info, dict) or info.get('stck_shrn_iscd') != symbol:
+            raise ProbeError('weekly history: response identity mismatch')
+        output = reply.get('output2')
+        if not isinstance(output, list) or not 1 <= len(output) <= 100:
+            raise ProbeError('weekly history: incomplete or invalid weekly response')
+        oldest = cursor
+        for row in output:
+            try:
+                day_raw = row['stck_bsop_date']
+                if not isinstance(day_raw, str) or not re.fullmatch(r'[0-9]{8}', day_raw):
+                    raise ValueError
+                dt = datetime.strptime(day_raw, '%Y%m%d').date()
+                if not start <= dt <= cursor:
+                    continue
+                vals = [row[k] for k in ('stck_oprc', 'stck_hgpr', 'stck_lwpr', 'stck_clpr', 'acml_vol')]
+                if not all(isinstance(s, str) and PRICE.fullmatch(s) for s in vals[:4]):
+                    raise ValueError
+                if not (isinstance(vals[4], str) and UNSIGNED_INT.fullmatch(vals[4])):
+                    raise ValueError
+                o, h, low, c = map(Decimal, vals[:4])
+                if not (0 < low <= min(o, c) <= max(o, c) <= h):
+                    raise ValueError
+                bar = {
+                    'date': dt.isoformat(),
+                    'open_krw': int(o),
+                    'high_krw': int(h),
+                    'low_krw': int(low),
+                    'close_krw': int(c),
+                    'volume': int(vals[4]),
+                }
+                raw_turn = row.get('acml_tr_pbmn')
+                if isinstance(raw_turn, str) and UNSIGNED_INT.fullmatch(raw_turn):
+                    bar['turnover_krw'] = int(raw_turn)
+                if day_raw in data:
+                    continue
+                data[day_raw] = bar
+                oldest = min(oldest, dt)
+            except (KeyError, TypeError, ValueError):
+                raise ProbeError('weekly history: invalid weekly row') from None
+        if oldest <= start + timedelta(days=7) or oldest == cursor:
+            break
+        cursor = oldest - timedelta(days=1)
+    if not data:
+        raise ProbeError('weekly history: no bars returned')
+    return {
+        'status': 'ok',
+        'source': 'KIS live REST',
+        'symbol': symbol,
+        'period': 'W',
+        'from': start.isoformat(),
+        'to': end.isoformat(),
+        'bars': [data[k] for k in sorted(data)],
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+        'order_authorized': False,
+    }
+
+
+def _minute_history(symbol, headers, *, hour='153000', day=None, include_past=True):
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    if not isinstance(hour, str) or not HHMMSS.fullmatch(hour):
+        raise ProbeError('minute history: expected HHMMSS hour')
+    if day is None:
+        endpoint, tr_id = MINUTE_TODAY_PATH, MINUTE_TODAY_TR_ID
+        params = {
+            'FID_COND_MRKT_DIV_CODE': 'J',
+            'FID_INPUT_ISCD': symbol,
+            'FID_INPUT_HOUR_1': hour,
+            'FID_PW_DATA_INCU_YN': 'Y' if include_past else 'N',
+            'FID_ETC_CLS_CODE': '',
+        }
+    elif isinstance(day, date):
+        endpoint, tr_id = MINUTE_DAILY_PATH, MINUTE_DAILY_TR_ID
+        params = {
+            'FID_COND_MRKT_DIV_CODE': 'J',
+            'FID_INPUT_ISCD': symbol,
+            'FID_INPUT_HOUR_1': hour,
+            'FID_INPUT_DATE_1': day.strftime('%Y%m%d'),
+            'FID_PW_DATA_INCU_YN': 'Y' if include_past else 'N',
+            'FID_FAKE_TICK_INCU_YN': '',
+        }
+    else:
+        raise ProbeError('minute history: invalid date')
+    reply = _request_json('minute history', 'GET', endpoint + '?' + urlencode(params),
+                          headers={**headers, 'tr_id': tr_id})
+    if reply.get('rt_cd') != '0':
+        raise ProbeError('minute history: KIS rejected')
+    rows = reply.get('output2')
+    if not isinstance(rows, list):
+        raise ProbeError('minute history: invalid response shape')
+    parsed = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ProbeError('minute history: invalid row')
+        try:
+            d_raw = row['stck_bsop_date']
+            t_raw = row['stck_cntg_hour']
+            if not (isinstance(d_raw, str) and re.fullmatch(r'[0-9]{8}', d_raw)
+                    and isinstance(t_raw, str) and HHMMSS.fullmatch(t_raw)):
+                raise ValueError
+            vals = [row[k] for k in ('stck_oprc', 'stck_hgpr', 'stck_lwpr', 'stck_prpr', 'cntg_vol')]
+            if not all(isinstance(s, str) and PRICE.fullmatch(s) for s in vals[:4]):
+                raise ValueError
+            if not (isinstance(vals[4], str) and UNSIGNED_INT.fullmatch(vals[4])):
+                raise ValueError
+            o, h, low, c = map(Decimal, vals[:4])
+            if not (0 < low <= min(o, c) <= max(o, c) <= h):
+                raise ValueError
+            dt_iso = datetime.strptime(d_raw, '%Y%m%d').date().isoformat()
+            tm_iso = f'{t_raw[:2]}:{t_raw[2:4]}:{t_raw[4:6]}'
+            bar = {
+                'date': dt_iso,
+                'time': tm_iso,
+                'open_krw': int(o),
+                'high_krw': int(h),
+                'low_krw': int(low),
+                'close_krw': int(c),
+                'volume': int(vals[4]),
+            }
+            raw_turn = row.get('acml_tr_pbmn')
+            if isinstance(raw_turn, str) and UNSIGNED_INT.fullmatch(raw_turn):
+                bar['turnover_krw'] = int(raw_turn)
+            parsed.setdefault((d_raw, t_raw), bar)
+        except (KeyError, TypeError, ValueError):
+            raise ProbeError('minute history: invalid minute bar row') from None
+    return {
+        'status': 'ok',
+        'source': 'KIS live REST',
+        'symbol': symbol,
+        'requested_hour': hour,
+        'requested_date': day.isoformat() if day else None,
+        'first_bar_volume_caveat': day is None,
+        'bars': [parsed[k] for k in sorted(parsed)],
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+        'order_authorized': False,
+    }
+
+
+def _investor_flow(symbol, headers, *, limit=30):
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    if type(limit) is not int or not 1 <= limit <= 60:
+        raise ProbeError('investor flow: limit must be 1..60')
+    params = {'FID_COND_MRKT_DIV_CODE': 'J', 'FID_INPUT_ISCD': symbol}
+    reply = _request_json('investor flow', 'GET', INVESTOR_PATH + '?' + urlencode(params),
+                          headers={**headers, 'tr_id': INVESTOR_TR_ID})
+    if reply.get('rt_cd') != '0':
+        raise ProbeError('investor flow: KIS rejected')
+    output = reply.get('output')
+    if not isinstance(output, list):
+        raise ProbeError('investor flow: invalid response shape')
+    rows_by_day = {}
+    signed_fields = (
+        ('prsn_ntby_qty', 'retail_net_qty'),
+        ('frgn_ntby_qty', 'foreign_net_qty'),
+        ('orgn_ntby_qty', 'institution_net_qty'),
+        ('prsn_ntby_tr_pbmn', 'retail_net_value_krw'),
+        ('frgn_ntby_tr_pbmn', 'foreign_net_value_krw'),
+        ('orgn_ntby_tr_pbmn', 'institution_net_value_krw'),
+    )
+    for row in output:
+        if not isinstance(row, dict):
+            raise ProbeError('investor flow: invalid row')
+        try:
+            d_raw = row['stck_bsop_date']
+            if not isinstance(d_raw, str) or not re.fullmatch(r'[0-9]{8}', d_raw):
+                raise ValueError
+            dt_iso = datetime.strptime(d_raw, '%Y%m%d').date().isoformat()
+        except (KeyError, TypeError, ValueError):
+            raise ProbeError('investor flow: invalid date') from None
+        item = {'date': dt_iso}
+        clpr = row.get('stck_clpr')
+        if isinstance(clpr, str) and UNSIGNED_INT.fullmatch(clpr):
+            item['close_krw'] = int(clpr)
+        for src, dst in signed_fields:
+            raw = row.get(src)
+            if isinstance(raw, str) and SIGNED_INT.fullmatch(raw):
+                item[dst] = int(raw)
+        rows_by_day.setdefault(d_raw, item)
+    days_sorted = sorted(rows_by_day)[-limit:]
+    return {
+        'status': 'ok',
+        'source': 'KIS live REST',
+        'symbol': symbol,
+        'finality': 'post_close_reported',
+        'rows': [rows_by_day[d] for d in days_sorted],
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+        'order_authorized': False,
+    }
 
 
 def main(argv=None):

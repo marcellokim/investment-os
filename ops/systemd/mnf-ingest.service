@@ -9,6 +9,7 @@ UMask=0077
 StateDirectory=investment-os
 StateDirectoryMode=0700
 WorkingDirectory=/opt/investment-os/current
+# Local WSL operator runs use ~/.config/investment-os/ingest.env (chmod 600).
 EnvironmentFile=-/etc/investment-os/ingest.env
 ExecStart=/usr/bin/python3 -B -m ops.mnf_ingest --store /var/lib/investment-os --calendar /etc/investment-os/calendar.json
 ProtectHome=yes

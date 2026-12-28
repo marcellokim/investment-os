@@ -34,11 +34,58 @@ MAX_REPLY = 131072
 TOKEN_COOLDOWN = 65
 INDEX_CACHE_TTL = 300
 INDEX_CACHE_MAX = 8
+RESPONSE_CACHE_MAX = 64
+MINUTE_CACHE_TTL = 15
+WEEKLY_CACHE_TTL = 300
+FLOW_CACHE_TTL = 300
 SEOUL = ZoneInfo('Asia/Seoul')
 
 
+class TokenBucket:
+    """Rate limiter for KIS REST endpoints (AlgoLab #8)."""
+
+    def __init__(self, rate_per_sec: float = 15.0, capacity: float = 15.0,
+                 monotonic=time.monotonic, sleeper=time.sleep):
+        if rate_per_sec <= 0 or capacity < 1:
+            raise ValueError('invalid token bucket parameters')
+        self.rate = float(rate_per_sec)
+        self.capacity = float(capacity)
+        self.tokens = float(capacity)
+        self._monotonic = monotonic
+        self._sleep = sleeper
+        self._last = monotonic()
+        self._cooldown_until = 0.0
+
+    def _refill(self, now: float) -> None:
+        elapsed = max(0.0, now - self._last)
+        self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
+        self._last = now
+
+    def acquire(self, cost: float = 1.0) -> float:
+        slept = 0.0
+        now = self._monotonic()
+        if now < self._cooldown_until:
+            wait = self._cooldown_until - now
+            self._sleep(wait)
+            slept += wait
+            now = self._monotonic()
+        self._refill(now)
+        if self.tokens < cost:
+            wait = (cost - self.tokens) / self.rate
+            self._sleep(wait)
+            slept += wait
+            now = self._monotonic()
+            self._refill(now)
+        self.tokens = max(0.0, self.tokens - cost)
+        return slept
+
+    def backoff(self, seconds: float = 1.0) -> None:
+        self.tokens = 0.0
+        self._cooldown_until = max(self._cooldown_until, self._monotonic() + max(0.0, seconds))
+
+
 class MarketService:
-    def __init__(self, app_key, app_secret, state, clock=time.time):
+    def __init__(self, app_key, app_secret, state, clock=time.time, rate_limiter=None):
         if not all(isinstance(v, str) and kis.HEADER_VALUE.fullmatch(v) for v in (app_key, app_secret)):
             raise kis.ProbeError('invalid credential format')
         self.app_key, self.app_secret = app_key, app_secret
@@ -51,7 +98,9 @@ class MarketService:
         self.issued_at = 0
         self.token = None
         self.last_request = float('-inf')
+        self.rate_limiter = rate_limiter if rate_limiter is not None else TokenBucket()
         self._index_cache = {}
+        self._response_cache = {}
         try:
             cached = json.loads(self.cipher.decrypt(self.cache.read_bytes()))
             self.token = cached['token']
@@ -59,6 +108,18 @@ class MarketService:
             self.issued_at = float(cached['issued_at'])
         except (OSError, InvalidToken, TypeError, ValueError, KeyError):
             self.token, self.deadline, self.issued_at = None, 0, 0
+
+    def _cached_call(self, key, ttl, fn):
+        now_ts = self.clock()
+        hit = self._response_cache.get(key)
+        if hit is not None and now_ts - hit[0] < ttl:
+            return hit[1]
+        value = fn()
+        if len(self._response_cache) >= RESPONSE_CACHE_MAX:
+            oldest = next(iter(self._response_cache))
+            del self._response_cache[oldest]
+        self._response_cache[key] = (now_ts, value)
+        return value
 
     def headers(self, *, through=0):
         now = self.clock()
@@ -147,17 +208,69 @@ class MarketService:
             if allow_today and local_dt.time() < wall_time(15, 30):
                 raise kis.ProbeError('same-day bars unavailable before 15:30 KST')
             start, end = kis.recent_window(payload['through'], today=local_today, allow_today=allow_today)
+        elif (op == 'weekly_history' and {'op', 'symbol'} <= keys <= {'op', 'symbol', 'weeks'}
+              and isinstance(symbol, str) and kis.SYMBOL.fullmatch(symbol)):
+            weeks = payload.get('weeks', 60)
+            if type(weeks) is not int or not 10 <= weeks <= 156:
+                raise kis.ProbeError('weekly history: weeks must be 10..156')
+            end = local_today
+            start = end - timedelta(weeks=weeks)
+        elif (op == 'minute_history' and {'op', 'symbol'} <= keys <= {'op', 'symbol', 'hour', 'date'}
+              and isinstance(symbol, str) and kis.SYMBOL.fullmatch(symbol)):
+            minute_hour = payload.get('hour', '153000')
+            if not isinstance(minute_hour, str) or not kis.HHMMSS.fullmatch(minute_hour):
+                raise kis.ProbeError('minute history: expected HHMMSS hour')
+            minute_day = None
+            if payload.get('date') is not None:
+                minute_day = kis.session_date(payload['date'])
+                if minute_day > local_today or (local_today - minute_day).days > 365:
+                    raise kis.ProbeError('minute history: date must be within past 365 days')
+        elif (op == 'investor_flow' and {'op', 'symbol'} <= keys <= {'op', 'symbol', 'limit'}
+              and isinstance(symbol, str) and kis.SYMBOL.fullmatch(symbol)):
+            flow_limit = payload.get('limit', 30)
+            if type(flow_limit) is not int or not 1 <= flow_limit <= 60:
+                raise kis.ProbeError('investor flow: limit must be 1..60')
+        elif op == 'ws_approval_key' and keys == {'op'}:
+            self.rate_limiter.acquire()
+            try:
+                key = kis._issue_ws_approval_key(self.app_key, self.app_secret)
+                return {
+                    'status': 'ok',
+                    'approval_key': key,
+                    'scope': 'public_quote_ws_only',
+                    'fetched_at_utc': datetime.now(UTC).isoformat(),
+                    'order_authorized': False,
+                }
+            finally:
+                self.last_request = time.monotonic()
         else:
             raise kis.ProbeError('invalid market request')
-        now = time.monotonic()
-        if now - self.last_request < 1:
-            time.sleep(1 - (now - self.last_request))
+        self.rate_limiter.acquire()
         try:
             headers = self.headers()
             if op == 'quote':
                 return kis._quote_with_headers(symbol, headers)
             if op == 'asking_price':
                 return kis._asking_price(symbol, headers)
+            if op == 'weekly_history':
+                return self._cached_call(
+                    ('weekly_history', symbol, start.isoformat(), end.isoformat()),
+                    WEEKLY_CACHE_TTL,
+                    lambda: kis._weekly_history(symbol, headers, start=start, end=end),
+                )
+            if op == 'minute_history':
+                ttl = MINUTE_CACHE_TTL if minute_day is None else WEEKLY_CACHE_TTL
+                return self._cached_call(
+                    ('minute_history', symbol, minute_hour, minute_day.isoformat() if minute_day else 'today'),
+                    ttl,
+                    lambda: kis._minute_history(symbol, headers, hour=minute_hour, day=minute_day),
+                )
+            if op == 'investor_flow':
+                return self._cached_call(
+                    ('investor_flow', symbol, flow_limit),
+                    FLOW_CACHE_TTL,
+                    lambda: kis._investor_flow(symbol, headers, limit=flow_limit),
+                )
             if op == 'index_snapshot':
                 return kis._index_snapshot(code, headers)
             if op == 'index_daily':

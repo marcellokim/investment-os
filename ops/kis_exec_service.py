@@ -15,18 +15,28 @@ Security model mirrors `ops/kis_market_service.py`:
 from __future__ import annotations
 
 import argparse
+from base64 import urlsafe_b64encode
+from datetime import datetime
 from getpass import GetPassWarning, getpass
+from hashlib import sha256
 import hmac
+from http.client import HTTPException, HTTPSConnection
 import json
 import os
 from pathlib import Path
+import re
 import resource
+import secrets
 import socket
+import ssl
 import struct
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.parse import urlencode
 import warnings
+from zoneinfo import ZoneInfo
 
 if __package__:
     from research import kis_contract, krx_market_rules
@@ -40,6 +50,14 @@ SEALED_PATH = Path("/etc/kis-investment-exec/exec.cred")
 MAX_REQ = 1024
 MAX_REPLY = 131072
 
+KIS_LIVE_HOST = "openapi.koreainvestment.com"
+KIS_LIVE_PORT = 9443
+TOKEN_PATH = "/oauth2/tokenP"
+TOKEN_COOLDOWN = 65
+CA_FILE = "/etc/ssl/certs/ca-certificates.crt"
+SEOUL = ZoneInfo("Asia/Seoul")
+HEADER_VALUE = re.compile(r"[\x21-\x7e]{1,8192}")
+
 HASHKEY_PATH = "/uapi/hashkey"
 ALLOWED_MODES = frozenset({"account-read-only", "dev-micro-live"})
 DEV_MAX_ORDER_KRW = 10_000
@@ -49,6 +67,159 @@ DEV_ALLOWED_ORDER_TYPE = "00"
 
 class ExecServiceError(ValueError):
     """Bounded safe error message (never leaks credentials or raw broker payloads)."""
+
+
+class _LiveKISHTTPTransport:
+    """Direct TLS KIS transport wired only inside root-owned `serve()`."""
+
+    def __init__(
+        self,
+        app_key: str,
+        app_secret: str,
+        state_dir: Path,
+        *,
+        clock=time.time,
+        connection_factory=HTTPSConnection,
+    ) -> None:
+        from cryptography.fernet import Fernet, InvalidToken
+
+        if not all(isinstance(v, str) and HEADER_VALUE.fullmatch(v) for v in (app_key, app_secret)):
+            raise ExecServiceError("invalid credential format")
+        self.app_key = app_key
+        self.app_secret = app_secret
+        self.state_dir = Path(state_dir)
+        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.stamp = self.state_dir / "last-token-attempt"
+        self.cache = self.state_dir / "token.enc"
+        key = sha256(f"investment-os-kis-exec-token-v1\0{app_key}\0{app_secret}".encode()).digest()
+        self._cipher = Fernet(urlsafe_b64encode(key))
+        self._invalid_token = InvalidToken
+        self._clock = clock
+        self._connection_factory = connection_factory
+        self._token: str | None = None
+        self._deadline: float = 0.0
+        try:
+            cached = json.loads(self._cipher.decrypt(self.cache.read_bytes()))
+            self._token = cached["token"]
+            self._deadline = float(cached["deadline"])
+        except (OSError, InvalidToken, TypeError, ValueError, KeyError):
+            self._token, self._deadline = None, 0.0
+
+    def _request_json(
+        self,
+        stage: str,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str],
+        body: bytes | None = None,
+    ) -> dict:
+        # Single direct TLS attempt — NEVER retry POST or print raw broker bodies/exceptions.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        try:
+            context.load_verify_locations(cafile=CA_FILE)
+            conn = self._connection_factory(KIS_LIVE_HOST, KIS_LIVE_PORT, context=context, timeout=12)
+            try:
+                conn.request(method, path, body=body, headers=headers)
+                reply = conn.getresponse()
+                if reply.status != 200:
+                    raise ExecServiceError(f"{stage}: HTTP {reply.status}")
+                data = reply.read(MAX_REPLY + 1)
+            finally:
+                conn.close()
+        except ExecServiceError:
+            raise
+        except (OSError, HTTPException):
+            raise ExecServiceError(f"{stage}: transport or TLS failure") from None
+        if len(data) > MAX_REPLY:
+            raise ExecServiceError(f"{stage}: response too large")
+        try:
+            decoded = json.loads(data)
+        except (ValueError, RecursionError):
+            raise ExecServiceError(f"{stage}: invalid JSON") from None
+        if not isinstance(decoded, dict):
+            raise ExecServiceError(f"{stage}: unexpected response shape")
+        return decoded
+
+    def _ensure_token(self) -> str:
+        now = self._clock()
+        if self._token is not None and now < self._deadline:
+            return self._token
+        try:
+            last = float(self.stamp.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            last = float("-inf")
+        if now - last < TOKEN_COOLDOWN:
+            raise ExecServiceError("KIS token issuance cooldown; retry later")
+        tmp = self.stamp.with_suffix(".tmp")
+        tmp.write_text(str(now), encoding="utf-8")
+        tmp.replace(self.stamp)
+        common = {"Content-Type": "application/json; charset=utf-8", "Accept": "application/json"}
+        payload = json.dumps({
+            "grant_type": "client_credentials",
+            "appkey": self.app_key,
+            "appsecret": self.app_secret,
+        }).encode("utf-8")
+        reply = self._request_json("token", "POST", TOKEN_PATH, headers=common, body=payload)
+        token = reply.get("access_token")
+        if not isinstance(token, str) or not HEADER_VALUE.fullmatch(token):
+            raise ExecServiceError("token: no valid access token returned")
+        ttl = reply.get("expires_in", 86400)
+        if isinstance(ttl, str) and ttl.isascii() and ttl.isdigit() and len(ttl) <= 6:
+            ttl = int(ttl)
+        if type(ttl) is not int or not 66 <= ttl <= 7 * 86400:
+            raise ExecServiceError("token: invalid expiry")
+        expiry = now + ttl
+        expires_at = reply.get("access_token_token_expired")
+        if expires_at:
+            try:
+                reported = datetime.strptime(expires_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=SEOUL)
+                expiry = min(expiry, reported.timestamp())
+            except (TypeError, ValueError):
+                raise ExecServiceError("token: invalid expiry timestamp") from None
+        deadline = expiry - min(60, ttl // 10)
+        if deadline <= now:
+            raise ExecServiceError("token: already expired")
+        ctmp = self.cache.with_suffix(".tmp")
+        ctmp.write_bytes(self._cipher.encrypt(json.dumps({"token": token, "deadline": deadline}).encode("utf-8")))
+        ctmp.replace(self.cache)
+        self._token, self._deadline = token, deadline
+        return token
+
+    def __call__(self, req: dict) -> dict:
+        method = req.get("method")
+        path = req.get("path")
+        if method not in {"GET", "POST"} or not isinstance(path, str) or not path.startswith("/"):
+            raise ExecServiceError("invalid broker request descriptor")
+        if path == HASHKEY_PATH:
+            raw_body = json.dumps(req.get("body", {})).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json; charset=utf-8",
+                "Accept": "application/json",
+                "appkey": self.app_key,
+                "appsecret": self.app_secret,
+            }
+            return self._request_json("hashkey", "POST", HASHKEY_PATH, headers=headers, body=raw_body)
+        token = self._ensure_token()
+        headers = {
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "authorization": f"Bearer {token}",
+            "appkey": self.app_key,
+            "appsecret": self.app_secret,
+            "custtype": "P",
+        }
+        extra_headers = req.get("headers")
+        if isinstance(extra_headers, dict):
+            for k, v in extra_headers.items():
+                if isinstance(k, str) and isinstance(v, str):
+                    headers[k] = v
+        if method == "GET":
+            params = req.get("params")
+            full_path = f"{path}?{urlencode(params)}" if isinstance(params, dict) and params else path
+            return self._request_json("exec_get", "GET", full_path, headers=headers)
+        raw_body = json.dumps(req.get("body", {})).encode("utf-8")
+        return self._request_json("exec_post", "POST", path, headers=headers, body=raw_body)
 
 
 class ExecService:
@@ -147,6 +318,13 @@ class ExecService:
                 "dev_live_locked": self.is_dev_live_locked(),
                 "dev_max_order_krw": DEV_MAX_ORDER_KRW,
                 "dev_max_qty": DEV_MAX_QTY,
+                "order_authorized": False,
+            }
+        if op == "engage_lock":
+            self.engage_dev_live_lock(str(payload.get("reason", "manual_lock")))
+            return {
+                "status": "ok",
+                "dev_live_locked": True,
                 "order_authorized": False,
             }
         if op == "balance":
@@ -277,13 +455,16 @@ def serve() -> None:
     credential = Path(os.environ["CREDENTIALS_DIRECTORY"]) / CREDENTIAL
     with credential.open("rb") as fh:
         data = json.loads(fh.read(32768))
+    state_dir = Path(os.environ["STATE_DIRECTORY"])
+    transport = _LiveKISHTTPTransport(data["appkey"], data["appsecret"], state_dir)
     svc = ExecService(
         data["appkey"],
         data["appsecret"],
         data["cano"],
         data["acnt_prdt_cd"],
-        Path(os.environ["STATE_DIRECTORY"]),
+        state_dir,
         mode=data.get("mode", "account-read-only"),
+        transport=transport,
         cio_confirmation_token_hash=data.get("cio_confirmation_token_hash"),
     )
     with socket.socket(fileno=3) as server:
@@ -307,13 +488,18 @@ def enroll(mode: str) -> None:
         cano = getpass("KIS CANO 8-digit (hidden): ")
         acnt_prod = getpass("KIS ACNT_PRDT_CD 2-digit (hidden): ")
     kis_contract._validate_account(cano, acnt_prod)
-    payload = json.dumps({
+    payload_obj: dict = {
         "appkey": app_key,
         "appsecret": app_secret,
         "cano": cano,
         "acnt_prdt_cd": acnt_prod,
         "mode": mode,
-    }).encode()
+    }
+    one_time_token = None
+    if mode == "dev-micro-live":
+        one_time_token = secrets.token_urlsafe(18)
+        payload_obj["cio_confirmation_token_hash"] = sha256(one_time_token.encode("utf-8")).hexdigest()
+    payload = json.dumps(payload_obj).encode()
     with tempfile.TemporaryDirectory(prefix="enroll-", dir=SEALED_PATH.parent) as d:
         target = Path(d) / "exec.cred"
         done = subprocess.run(
@@ -328,22 +514,73 @@ def enroll(mode: str) -> None:
         target.chmod(0o600)
         target.replace(SEALED_PATH)
     print(f"KIS exec credential encrypted (mode={mode}); no live API request made.")
+    if one_time_token is not None:
+        print("ONE-TIME CIO CONFIRMATION TOKEN (save securely; shown ONCE; auto-relocks after 1 cycle):")
+        print(one_time_token)
 
 
 def main() -> int:
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("op", choices=("serve", "enroll", "health"))
+    p.add_argument(
+        "op",
+        choices=("serve", "enroll", "health", "balance", "daily-fills", "dev-order", "dev-cancel", "lock"),
+    )
     p.add_argument("--mode", choices=sorted(ALLOWED_MODES), default="account-read-only")
+    p.add_argument("--start-date", default="")
+    p.add_argument("--end-date", default="")
+    p.add_argument("--side", choices=("buy", "sell"), default="buy")
+    p.add_argument("--symbol", default="")
+    p.add_argument("--qty", type=int, default=1)
+    p.add_argument("--price", type=int, default=0)
+    p.add_argument("--instrument-type", default="stock")
+    p.add_argument("--org-branch", default="")
+    p.add_argument("--org-order-no", default="")
     args = p.parse_args()
     try:
         if args.op == "serve":
             serve()
         elif args.op == "enroll":
             enroll(args.mode)
-        else:
+        elif args.op == "health":
             print(json.dumps(request(ADDRESS, {"op": "health"}), ensure_ascii=False))
+        elif args.op == "balance":
+            print(json.dumps(request(ADDRESS, {"op": "balance"}), ensure_ascii=False))
+        elif args.op == "daily-fills":
+            print(json.dumps(request(ADDRESS, {
+                "op": "daily_fills",
+                "start_date": args.start_date,
+                "end_date": args.end_date,
+            }), ensure_ascii=False))
+        elif args.op == "lock":
+            print(json.dumps(request(ADDRESS, {"op": "engage_lock", "reason": "owner_cli_lock"}), ensure_ascii=False))
+        elif args.op in {"dev-order", "dev-cancel"}:
+            if not all(s.isatty() for s in (sys.stdin, sys.stdout, sys.stderr)):
+                raise ExecServiceError("run dev-order/dev-cancel interactively in your private terminal")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", GetPassWarning)
+                token = getpass("One-time CIO confirmation token (hidden): ")
+            if args.op == "dev-order":
+                req_payload = {
+                    "op": "dev_order_cash",
+                    "side": args.side,
+                    "symbol": args.symbol,
+                    "quantity": args.qty,
+                    "price_krw": args.price,
+                    "order_type": DEV_ALLOWED_ORDER_TYPE,
+                    "instrument_type": args.instrument_type,
+                    "cio_confirmation_token": token,
+                }
+            else:
+                req_payload = {
+                    "op": "dev_cancel_order",
+                    "org_branch": args.org_branch,
+                    "org_order_no": args.org_order_no,
+                    "quantity": args.qty,
+                    "cio_confirmation_token": token,
+                }
+            print(json.dumps(request(ADDRESS, req_payload), ensure_ascii=False))
     except (ExecServiceError, kis_contract.ContractViolationError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -25,6 +25,9 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
    - `./operate/invest review <MONDAY_YYYY-MM-DD> [--at <ISO-KST>] [--reveal]`
    - `./operate/invest portfolio-risk <portfolio_spec_json>`
    - `./operate/invest record <YYYY-MM-DD> decision <json_file>` (only after explicit CIO choice + reason)
+6. **Stage-4 Closed-Loop Learning & Backlog (Propose-Only):**
+   - Use `evaluate_event_gap_options(...)` for 2-option earnings/disclosure gap analysis (no forced auto-liquidation) and `compile_scenario_ir(ir_doc)` to validate and compile Executable Scenario IR configs.
+   - Use `record_lesson_learned(spec)` (4 mandatory filters: `root_cause_tag`, `traceability`, `applicability`, `disposition`), `propose_dev_backlog(spec)`, and `list_dev_backlog(status=...)` to queue structured improvements for `agy`. Hermes has zero code-edit permissions (`code_edit_authorized: false`).
 
 ## Mandatory Guardrails
 

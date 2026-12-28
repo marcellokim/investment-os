@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo
 
 TR_ID = 'H0STCNT0'
 COLUMNS = 47
+ORDERBOOK_TR_ID = 'H0STASP0'
+ORDERBOOK_COLUMNS = 63
 KST = ZoneInfo('Asia/Seoul')
 SYMBOL = re.compile(r'[0-9]{6}')
 UINT = re.compile(r'[0-9]{1,16}')
@@ -40,18 +42,31 @@ class Tick:
 
 
 @dataclass(frozen=True)
+class OrderbookTick:
+    symbol: str
+    hour: str
+    hour_class: str
+    asks: tuple[tuple[int, int], ...]
+    bids: tuple[tuple[int, int], ...]
+    total_ask_qty: int
+    total_bid_qty: int
+    session: str
+
+
+@dataclass(frozen=True)
 class Message:
     kind: str
     ticks: tuple[Tick, ...] = ()
+    orderbooks: tuple[OrderbookTick, ...] = ()
 
 
-def _control(frame: str, symbol: str) -> Message:
+def _control(frame: str, symbol: str, *, expected_tr: str = TR_ID) -> Message:
     try:
         alert = json.loads(frame)
         head = alert['header']
         if head['tr_id'] == 'PINGPONG':
             return Message('ping')
-        if head['tr_id'] != TR_ID or head['tr_key'] != symbol or head.get('encrypt') != 'N':
+        if head['tr_id'] != expected_tr or head['tr_key'] != symbol or head.get('encrypt') != 'N':
             raise ValueError
         body = alert['body']
         if not isinstance(body['rt_cd'], str) or not isinstance(body['msg_cd'], str):
@@ -61,6 +76,57 @@ def _control(frame: str, symbol: str) -> Message:
         return Message('rejected')
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         raise ProtocolError('unrecognized KIS control frame') from None
+
+
+def _orderbook_point(data: list[str], symbol: str) -> OrderbookTick:
+    try:
+        if (data[0] != symbol or not re.fullmatch(r'[0-9]{6}', data[1])
+                or not re.fullmatch(r'[0-9A-Z]', data[2])):
+            raise ValueError
+        ask_prices = [data[i] for i in range(3, 8)]
+        bid_prices = [data[i] for i in range(13, 18)]
+        ask_qtys = [data[i] for i in range(23, 28)]
+        bid_qtys = [data[i] for i in range(33, 38)]
+        total_ask, total_bid = data[43], data[44]
+        if not all(UINT.fullmatch(x) for x in (*ask_prices, *bid_prices, *ask_qtys, *bid_qtys, total_ask, total_bid)):
+            raise ValueError
+        asks = tuple((int(p), int(q)) for p, q in zip(ask_prices, ask_qtys, strict=True))
+        bids = tuple((int(p), int(q)) for p, q in zip(bid_prices, bid_qtys, strict=True))
+        if asks[0][0] <= 0 or bids[0][0] <= 0 or asks[0][0] < bids[0][0]:
+            raise ValueError
+        return OrderbookTick(
+            symbol=symbol,
+            hour=data[1],
+            hour_class=data[2],
+            asks=asks,
+            bids=bids,
+            total_ask_qty=int(total_ask),
+            total_bid_qty=int(total_bid),
+            session=SESSIONS[data[62]],
+        )
+    except (ValueError, KeyError, IndexError):
+        raise ProtocolError('invalid KRX orderbook fields or session') from None
+
+
+def decode_orderbook_frame(frame: str, symbol: str) -> Message:
+    if not SYMBOL.fullmatch(symbol) or not frame or len(frame) > MAX_FRAME:
+        raise ProtocolError('invalid frame length or subscription symbol')
+    if frame.startswith('{'):
+        return _control(frame, symbol, expected_tr=ORDERBOOK_TR_ID)
+    parts = frame.split('|', 3)
+    if len(parts) != 4 or parts[:2] != ['0', ORDERBOOK_TR_ID] or not re.fullmatch(r'[0-9]{3}', parts[2]):
+        raise ProtocolError('only the public unencrypted KRX orderbook feed is understood')
+    size = int(parts[2])
+    fields = parts[3].split('^')
+    if not size or len(fields) != size * ORDERBOOK_COLUMNS:
+        raise ProtocolError('orderbook count or required MARKET_CLS_CODE layout mismatch')
+    return Message(
+        'orderbook',
+        orderbooks=tuple(
+            _orderbook_point(fields[i:i + ORDERBOOK_COLUMNS], symbol)
+            for i in range(0, len(fields), ORDERBOOK_COLUMNS)
+        ),
+    )
 
 
 def _point(data: list[str], symbol: str) -> Tick:
@@ -106,6 +172,9 @@ class KrxSubscription:
         self.generation = 0
         self.phase = 'disconnected'
         self.last_tick: Tick | None = None
+        self.last_orderbook: OrderbookTick | None = None
+        self.last_backfill_at: datetime | None = None
+        self.backfill_count: int = 0
         self.gap = False
 
     def connected(self) -> int:
@@ -152,6 +221,71 @@ class KrxSubscription:
                 last = point
             self.last_tick = last
         return message
+
+    def receive_orderbook(self, generation: int, frame: str, at: datetime) -> Message | None:
+        if generation != self.generation or self.phase in {'disconnected', 'rejected'}:
+            return None
+        if at.utcoffset() is None:
+            raise ValueError('observation time must be timezone aware')
+        try:
+            message = decode_orderbook_frame(frame, self.symbol)
+        except ProtocolError:
+            self.gap = True
+            raise
+        if message.kind == 'orderbook' and self.phase == 'acknowledged' and message.orderbooks:
+            self.last_orderbook = message.orderbooks[-1]
+        return message
+
+    def backfill_gap_via_rest(self, rest_bars: list[dict], *, at: datetime) -> dict:
+        """Reconcile a detected stream gap with ordered REST minute bars before clearing gap."""
+        if at.utcoffset() is None:
+            raise ValueError('reconcile time must be timezone aware')
+        valid = isinstance(rest_bars, list) and len(rest_bars) > 0
+        prev_key = None
+        if valid:
+            for bar in rest_bars:
+                if not isinstance(bar, dict):
+                    valid = False
+                    break
+                d_val, t_val = bar.get('date'), bar.get('time')
+                if not (isinstance(d_val, str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d_val)
+                        and isinstance(t_val, str) and re.fullmatch(r'[0-9]{2}:[0-9]{2}:[0-9]{2}', t_val)):
+                    valid = False
+                    break
+                key = (d_val, t_val)
+                if prev_key is not None and key < prev_key:
+                    valid = False
+                    break
+                prev_key = key
+                o = bar.get('open_krw')
+                h = bar.get('high_krw')
+                low = bar.get('low_krw')
+                c = bar.get('close_krw')
+                vol = bar.get('volume')
+                if not (all(type(v) is int and v > 0 for v in (o, h, low, c))
+                        and low <= min(o, c) <= max(o, c) <= h
+                        and type(vol) is int and vol >= 0):
+                    valid = False
+                    break
+        if not valid:
+            self.gap = True
+            return {
+                'status': 'backfill_failed',
+                'symbol': self.symbol,
+                'gap_unresolved': True,
+                'order_authorized': False,
+            }
+        self.gap = False
+        self.last_backfill_at = at
+        self.backfill_count += 1
+        return {
+            'status': 'backfilled',
+            'symbol': self.symbol,
+            'bars_reconciled': len(rest_bars),
+            'gap_unresolved': False,
+            'last_backfill_at': at.isoformat(),
+            'order_authorized': False,
+        }
 
     def status(self, at: datetime, *, market_open: bool) -> dict:
         if at.utcoffset() is None:

@@ -24,6 +24,11 @@ EXPECTED_MNF_OBS_TOOLS = {
     "analyze_mnf_week_review",
     "check_portfolio_risk",
     "inspect_krx_orderbook",
+    "record_lesson_learned",
+    "propose_dev_backlog",
+    "list_dev_backlog",
+    "evaluate_event_gap_options",
+    "compile_scenario_ir",
 }
 EXPECTED_KIS_CODE_TOOLS = {
     "search_etfetn_api",
@@ -123,7 +128,7 @@ class HermesProfileTests(unittest.TestCase):
         self.assertIs(kis_code["tools"]["prompts"], False)
         self.assertIs(kis_code["sampling"]["enabled"], False)
 
-        self.assertEqual(len(mcp["kis-market"]["tools"]["include"]), 7)
+        self.assertEqual(len(mcp["kis-market"]["tools"]["include"]), 10)
         self.assertEqual(len(mcp["kis-strategy"]["tools"]["include"]), 4)
         self.assertEqual(len(mcp["kis-research"]["tools"]["include"]), 2)
 

@@ -19,6 +19,34 @@ from ops import mnf_inputs
 from research.scenarios.data import locked, now, read, session, write
 
 _SYMBOL = re.compile(r"[0-9]{6}")
+ALLOWED_ENV_KEYS = frozenset({"KRX_API_KEY", "OPENDART_API_KEY"})
+DEFAULT_USER_ENV = Path.home() / ".config" / "investment-os" / "ingest.env"
+
+
+def load_private_env_file(path: Path) -> dict[str, str]:
+    """Load only allowlisted ingest keys from a private (0600, non-symlink) env file."""
+    target = Path(path)
+    if not target.exists() and not target.is_symlink():
+        return {}
+    if target.is_symlink() or not target.is_file():
+        raise ValueError("ingest env file must be a regular non-symlink file")
+    mode = target.stat().st_mode
+    if mode & 0o077:
+        raise ValueError("ingest env file must have 0600 permissions")
+    values: dict[str, str] = {}
+    for raw_line in target.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if key not in ALLOWED_ENV_KEYS:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        values[key] = val
+    return values
 
 
 def _extract_symbol(row: dict) -> str | None:
@@ -286,9 +314,12 @@ def main(argv=None) -> int:
     parser.add_argument("--prior-session", help="latest completed trading date YYYY-MM-DD")
     parser.add_argument("--symbols", nargs="*", default=[], help="six-digit KRX symbols for OpenDART checks")
     parser.add_argument("--fx", nargs="*", default=["USD"], help="ECB currency codes vs EUR")
+    parser.add_argument("--env-file", type=Path, default=DEFAULT_USER_ENV,
+                        help="optional private 0600 env file with KRX_API_KEY / OPENDART_API_KEY")
     args = parser.parse_args(argv)
 
     try:
+        file_env = load_private_env_file(args.env_file) if args.env_file else {}
         resolved = _resolve_session_args(args)
     except ValueError as exc:
         parser.error(str(exc))
@@ -299,7 +330,7 @@ def main(argv=None) -> int:
     fetched = now()
 
     krx_res = None
-    krx_key = os.environ.get("KRX_API_KEY", "")
+    krx_key = os.environ.get("KRX_API_KEY") or file_env.get("KRX_API_KEY", "")
     if krx_key:
         try:
             krx_res = mnf_inputs.krx_verify(prior_date, krx_key)
@@ -307,7 +338,7 @@ def main(argv=None) -> int:
             krx_res = exc.result()
 
     dart_excs: list[dict] = []
-    dart_key = os.environ.get("OPENDART_API_KEY", "")
+    dart_key = os.environ.get("OPENDART_API_KEY") or file_env.get("OPENDART_API_KEY", "")
     if target_symbols and dart_key:
         corp_map = {}
         for sym in target_symbols:
