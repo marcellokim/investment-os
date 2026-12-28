@@ -1,173 +1,23 @@
-"""Verification suite for the imported MNF v1.0.0 developer specification package."""
+"""Verification suite for MNF v1.0.0 spec & production `research.mnf_gate_engine`."""
 
 from __future__ import annotations
 
 import json
 import pathlib
 import unittest
-from typing import Any
+
+from research.mnf_gate_engine import evaluate_route, evaluate_route_detailed, load_canonical_rules
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC_DIR = REPO_ROOT / "research/investor-methods/mnf-spec-v1"
-RULES_PATH = SPEC_DIR / "MNF_rules.json"
 SOURCES_PATH = SPEC_DIR / "MNF_sources.jsonl"
 METHODOLOGY_PATH = SPEC_DIR / "MNF_methodology.md"
-
-
-def _check_bool_field(val: Any) -> str:
-    """Classify a three-valued boolean field according to MNF_rules.json."""
-    if val is None:
-        return "null"
-    if isinstance(val, bool):
-        return "true" if val else "false"
-    return "invalid"
-
-
-def _eval_require_all(gate: dict[str, Any], payload: dict[str, Any]) -> str | None:
-    has_null = False
-    has_false = False
-    for field in gate["required"]:
-        if field not in payload:
-            has_null = True
-            continue
-        cls = _check_bool_field(payload[field])
-        if cls == "invalid":
-            return "REJECT_INPUT"
-        if cls == "false":
-            has_false = True
-        elif cls == "null":
-            has_null = True
-    if has_false:
-        return gate["on_false"]
-    if has_null:
-        return gate["on_unknown"]
-    return None
-
-
-def _eval_pattern_require_all(
-    gate: dict[str, Any], patterns_by_id: dict[str, dict[str, Any]], payload: dict[str, Any]
-) -> str | None:
-    pid = payload.get("pattern_id")
-    if not isinstance(pid, str) or pid not in patterns_by_id:
-        return gate["on_unknown"]
-
-    enabled_cls = _check_bool_field(payload.get("enabled"))
-    if enabled_cls == "invalid":
-        return "REJECT_INPUT"
-    if enabled_cls == "false":
-        return gate["on_disabled"]
-    if enabled_cls == "null":
-        return gate["on_unknown"]
-
-    pattern = patterns_by_id[pid]
-    return _eval_require_all(
-        {
-            "required": pattern["required"],
-            "on_false": gate["on_false"],
-            "on_unknown": gate["on_unknown"],
-        },
-        payload,
-    )
-
-
-def _eval_position_size(gate: dict[str, Any], payload: dict[str, Any]) -> Any:
-    fields = (
-        "entry",
-        "invalidation",
-        "estimated_cost",
-        "modeled_slippage",
-        "risk_budget",
-        "exposure_cap_qty",
-        "liquidity_cap_qty",
-    )
-    vals: dict[str, int] = {}
-    for name in fields:
-        if name not in payload or payload[name] is None:
-            return gate["on_missing"]
-        raw = payload[name]
-        if isinstance(raw, bool) or not isinstance(raw, int):
-            return gate["on_invalid"]
-        vals[name] = raw
-
-    if (
-        vals["entry"] <= vals["invalidation"]
-        or vals["invalidation"] <= 0
-        or vals["estimated_cost"] < 0
-        or vals["modeled_slippage"] < 0
-        or vals["risk_budget"] < 0
-        or vals["exposure_cap_qty"] < 0
-        or vals["liquidity_cap_qty"] < 0
-    ):
-        return gate["on_invalid"]
-
-    unit_risk = (
-        vals["entry"]
-        - vals["invalidation"]
-        + vals["estimated_cost"]
-        + vals["modeled_slippage"]
-    )
-    if unit_risk <= 0:
-        return gate["on_invalid"]
-
-    risk_qty = vals["risk_budget"] // unit_risk
-    qty = min(risk_qty, vals["exposure_cap_qty"], vals["liquidity_cap_qty"])
-    if qty <= 0:
-        return gate["on_zero"]
-    return [gate["on_positive"], qty]
-
-
-def evaluate_route(rules_spec: dict[str, Any], route_name: str, payload: dict[str, Any]) -> Any:
-    """Reference evaluator matching MNF_rules.json contract semantics."""
-    if route_name not in rules_spec["routes"]:
-        return "REJECT_INPUT"
-
-    fresh_cls = _check_bool_field(payload.get("fresh"))
-    if fresh_cls == "invalid":
-        return "REJECT_INPUT"
-    if fresh_cls != "true":
-        return (
-            rules_spec["defaults"]["missing_or_stale_holding"]
-            if route_name == "existing_position"
-            else rules_spec["defaults"]["missing_or_stale_decision"]
-        )
-
-    patterns_by_id = {p["id"]: p for p in rules_spec["patterns"]}
-
-    for gate in rules_spec["routes"][route_name]:
-        kind = gate["kind"]
-        if kind == "trigger":
-            field = gate["field"]
-            cls = _check_bool_field(payload.get(field))
-            if cls == "invalid":
-                return "REJECT_INPUT"
-            if cls == "true":
-                return gate["on_true"]
-            if cls == "null":
-                return gate["on_unknown"]
-        elif kind == "require_all":
-            res = _eval_require_all(gate, payload)
-            if res is not None:
-                return res
-        elif kind == "pattern_require_all":
-            res = _eval_pattern_require_all(gate, patterns_by_id, payload)
-            if res is not None:
-                return res
-        elif kind == "position_size":
-            return _eval_position_size(gate, payload)
-        elif kind == "delegate":
-            return evaluate_route(rules_spec, gate["route"], payload)
-        else:
-            raise AssertionError(f"Unknown gate kind: {kind}")
-
-    if route_name == "existing_position":
-        return rules_spec["defaults"]["existing_position"]
-    raise AssertionError(f"Route {route_name} terminated without result")
 
 
 class MnfSpecV1Test(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.rules_spec = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        cls.rules_spec = load_canonical_rules()
         cls.sources = [
             json.loads(line)
             for line in SOURCES_PATH.read_text(encoding="utf-8").splitlines()
@@ -195,7 +45,7 @@ class MnfSpecV1Test(unittest.TestCase):
         missing = [sid for sid in cited if sid not in self.source_ids]
         self.assertEqual(missing, [])
 
-    def test_all_57_dispatch_and_sizing_vectors(self) -> None:
+    def test_all_57_dispatch_and_sizing_vectors_via_production_engine(self) -> None:
         fixtures = self.rules_spec["test_vectors"]["fixtures"]
         cases = self.rules_spec["test_vectors"]["cases"]
         self.assertEqual(len(cases), 57)
@@ -204,12 +54,53 @@ class MnfSpecV1Test(unittest.TestCase):
             route = case["route"]
             payload = dict(fixtures[route])
             payload.update(case["patch"])
-            got = evaluate_route(self.rules_spec, route, payload)
+            got = evaluate_route(self.rules_spec, route, payload, mode="canonical_v1")
             self.assertEqual(
                 got,
                 case["expected"],
                 msg=f"Vector #{idx} route={route} patch={case['patch']}",
             )
+
+    def test_innovative_v2_exploratory_routing_vs_physical_missing_block(self) -> None:
+        base = dict(self.rules_spec["test_vectors"]["fixtures"]["new_risk"])
+        # Base fixture has unit_risk = 50000 - 48500 + 25 + 75 = 1600, risk_budget = 160000 -> 100 qty, capped by liquidity=90.
+        normal = evaluate_route_detailed(self.rules_spec, "new_risk", base, mode="innovative_v2")
+        self.assertEqual(normal["decision"], "REVIEW_NEW_RISK")
+        self.assertEqual(normal["quantity"], 90)
+        self.assertFalse(normal["exploratory"])
+        self.assertFalse(normal["order_authorized"])
+
+        # Qualitative ambiguity declared -> 0.25R sizing (160000 * 0.25 = 40000 // 1600 = 25).
+        qual = dict(base)
+        qual["market_ok"] = None
+        qual["qualitative_unknown_fields"] = ["market_ok"]
+        exp_res = evaluate_route_detailed(self.rules_spec, "new_risk", qual, mode="innovative_v2")
+        self.assertEqual(exp_res["decision"], "REVIEW_EXPLORATORY_RISK")
+        self.assertEqual(exp_res["quantity"], 25)
+        self.assertTrue(exp_res["exploratory"])
+        self.assertFalse(exp_res["order_authorized"])
+
+        # Canonical v1 MUST still block it as UNKNOWN.
+        self.assertEqual(evaluate_route(self.rules_spec, "new_risk", qual, mode="canonical_v1"), "UNKNOWN")
+
+        # Physical missing (`fresh=False`) MUST hard-block even in innovative_v2!
+        stale = dict(qual)
+        stale["fresh"] = False
+        stale_res = evaluate_route_detailed(self.rules_spec, "new_risk", stale, mode="innovative_v2")
+        self.assertEqual(stale_res["decision"], "UNKNOWN")
+        self.assertIsNone(stale_res["quantity"])
+
+        # Undeclared null field MUST hard-block even in innovative_v2!
+        undeclared = dict(base)
+        undeclared["liquidity_ok"] = None
+        undeclared["qualitative_unknown_fields"] = ["market_ok"]
+        self.assertEqual(evaluate_route(self.rules_spec, "new_risk", undeclared, mode="innovative_v2"), "UNKNOWN")
+
+        # Volatility target cap acts as min() upper bound.
+        vt = dict(base)
+        vt["vol_target_cap_qty"] = 18
+        vt_res = evaluate_route_detailed(self.rules_spec, "new_risk", vt, mode="innovative_v2")
+        self.assertEqual(vt_res["quantity"], 18)
 
 
 if __name__ == "__main__":

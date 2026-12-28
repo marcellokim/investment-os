@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import date, time as clock_time, timedelta
 from decimal import Decimal, InvalidOperation
 
+from research import approval_ledger
 from research import mnf_decisions
 from research.mnf_rules import check_protection_ratchet, plan_risk, price as positive_price
 from research.scenarios import journal, order_ledger
@@ -195,6 +196,8 @@ def freeze(root, value):
             positive_price(holding["initial_r_krw"])
         if "state" in holding and holding["state"] not in HOLDING_STATES:
             raise ValueError("invalid held lifecycle state")
+        if "stop_mode" in holding and holding["stop_mode"] not in {"hybrid_swing", "intraday", "close_confirmed"}:
+            raise ValueError("invalid held stop_mode")
         if holding.get("add_on_requested") is True and holding.get("state") == "watch":
             raise ValueError(f"{holding['symbol']}: cannot add to a holding in watch state")
         if "reaction_deadline" in holding and holding["reaction_deadline"] is not None:
@@ -378,6 +381,8 @@ def record(root, day, phase, value, *, one_cio_reply=False):
     with locked(path):
         book = read(path / "plan.json")
         plan = book["plan"]
+        if phase == "intraday" and plan.get("enforce_intraday_readonly") is True and value.get("strategy_mutation_requested") is True:
+            approval_ledger.assert_strategy_write_allowed(value["evidence"]["at"], market_open_day=True)
         if one_cio_reply:
             if phase != "decision":
                 raise ValueError("one_cio_reply requires a research decision")
@@ -453,7 +458,13 @@ def _protection(plan, event, *, closing=False, at=None):
     eval_ts = timestamp(at) if isinstance(at, str) else (at if at is not None else timestamp(event["evidence"]["at"]))
     reports = []
     for holding in plan["holdings"]:
-        conditions = [rule for rule in holding["conditions"] if closing == (rule["basis"] == "close")]
+        stop_mode = holding.get("stop_mode")
+        if stop_mode == "intraday" and not closing:
+            conditions = list(holding["conditions"])
+        elif stop_mode == "close_confirmed" and not closing:
+            conditions = []
+        else:
+            conditions = [rule for rule in holding["conditions"] if closing == (rule["basis"] == "close")]
         deadline = holding.get("reaction_deadline")
         due = _deadline_reached(deadline, eval_ts) if deadline is not None else False
         if not conditions:

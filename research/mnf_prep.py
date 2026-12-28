@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 
+from research import mnf_patterns, scenario_ir
 from research.mnf_rules import size_long_plan
 from research.mnf_screen import (
     LOOKBACK,
@@ -471,6 +472,9 @@ def screen_symbols(
                     exclusions = [flag.strip() for flag in raw_excl if isinstance(flag, str) and flag.strip()]
                 if quote.get("trading_state") == "halted" and "trading_halt" not in exclusions:
                     exclusions.append("trading_halt")
+                vi_code = quote.get("vi_cls_code")
+                if isinstance(vi_code, str) and vi_code.strip() not in ("", "0", "00") and "vi_active" not in exclusions:
+                    exclusions.append("vi_active")
             else:
                 exclusion_status = "unavailable"
                 errors.append({"symbol": code, "kind": "quote", "error": quote.get("error", "unavailable")})
@@ -485,6 +489,11 @@ def screen_symbols(
                     )
                     if k in ob_reply
                 }
+                ob_vi = ob_reply.get("vi_cls_code")
+                if isinstance(ob_vi, str) and ob_vi.strip() not in ("", "0", "00") and "vi_active" not in exclusions:
+                    exclusions.append("vi_active")
+                    if exclusion_status == "not_requested":
+                        exclusion_status = "checked"
             else:
                 errors.append({"symbol": code, "kind": "asking_price", "error": ob_reply.get("error", "unavailable")})
         if history.get("status") != "ok":
@@ -529,6 +538,25 @@ def screen_symbols(
                 turnover_by_day=history.get("turnover_by_day"),
                 include_structure=include_structure,
             )
+            pattern_summary = None
+            if include_structure:
+                pit_bars = [
+                    {
+                        "date": f"{parts[0][:4]}-{parts[0][4:6]}-{parts[0][6:8]}",
+                        "open": parts[1],
+                        "high": parts[2],
+                        "low": parts[3],
+                        "close": parts[4],
+                        "volume": parts[5],
+                    }
+                    for raw_line in stock_csv.splitlines()[: end + 1]
+                    for parts in (raw_line.decode("ascii").split(","),)
+                ]
+                pat_eval = mnf_patterns.evaluate_all_patterns(pit_bars, end=end)
+                pattern_summary = {
+                    "matched_patterns": pat_eval["matched_patterns"],
+                    "enabled_patterns": pat_eval["enabled_patterns"],
+                }
             candidates.append({
                 "symbol": code,
                 "source": history.get("source", "KIS live REST"),
@@ -537,6 +565,7 @@ def screen_symbols(
                 "window_start": date.fromisoformat(stock_days[end - LOOKBACK]).isoformat(),
                 "fetched_at_utc": history.get("fetched_at_utc"),
                 **metrics,
+                **({"patterns": pattern_summary} if pattern_summary is not None else {}),
                 "forced_exclusions_status": exclusion_status,
                 "intraday_snapshot": intraday_quote,
                 **({"orderbook_liquidity": orderbook_liq} if include_orderbook else {}),
@@ -1072,3 +1101,8 @@ def save_prep_artifact(root, day, kind, payload):
         target = prep_dir / f"{kind}.json"
         write(target, payload)
     return target
+
+
+def draft_ir_from_spec(spec):
+    """Build and validate a canonical Executable Scenario IR document from a user spec."""
+    return scenario_ir.validate_ir(spec)

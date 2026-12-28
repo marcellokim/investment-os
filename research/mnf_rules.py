@@ -1,8 +1,9 @@
 """Shared MNF price and long-plan risk rules used by daily operation and replay."""
 
-from decimal import Context, Decimal, InvalidOperation, localcontext
+from decimal import Context, Decimal, InvalidOperation, ROUND_FLOOR, localcontext
 from fractions import Fraction
 
+from research import krx_market_rules
 
 DEFAULT_RISK_POLICY = {
     "scope": "stage1_research_default_override_by_cio",
@@ -11,10 +12,71 @@ DEFAULT_RISK_POLICY = {
     "max_group_exposure_krw": None,
     "max_adv_participation_pct": "5.00",
     "daily_loss_limit_krw": None,
+    "weekly_loss_limit_krw": None,
     "max_consecutive_losses": 3,
     "max_drawdown_pct": "10.00",
     "reentry_cooldown_minutes": 30,
 }
+
+AGGRESSIVE_FOCUSED_SWING_POLICY = {
+    "scope": "aggressive_focused_swing_v1_cio_2026_12_28",
+    "account_scope": "swing_account_only",
+    "risk_per_trade_pct": "1.50",
+    "exploratory_multiplier": "0.25",
+    "max_exploratory_total_pct": "1.50",
+    "max_portfolio_open_r": "6.0",
+    "max_single_position_pct": "25.0",
+    "max_group_exposure_pct": "45.0",
+    "max_total_exposure_pct": "100.0",
+    "max_adv_participation_pct": "5.00",
+    "daily_loss_limit_r": "3.0",
+    "weekly_loss_limit_r": "6.0",
+    "max_consecutive_losses": 4,
+    "max_drawdown_pct": "15.00",
+    "reentry_cooldown_minutes": 30,
+}
+
+
+def resolve_krw_risk_policy(equity_krw, profile=None):
+    """Convert percentage-based swing risk profile into exact KRW safe integers."""
+    if not positive_int(equity_krw):
+        raise ValueError("equity_krw must be a positive integer")
+    cfg = {**AGGRESSIVE_FOCUSED_SWING_POLICY, **(profile or {})}
+    with localcontext(Context(prec=38)):
+        eq = Decimal(equity_krw)
+
+        def _pct_krw(key):
+            return int((eq * price(str(cfg[key])) / Decimal(100)).to_integral_value(rounding=ROUND_FLOOR))
+
+        risk_1r = _pct_krw("risk_per_trade_pct")
+        exp_mult = price(str(cfg["exploratory_multiplier"]))
+        if exp_mult > Decimal(1):
+            raise ValueError("exploratory_multiplier must lie in (0, 1]")
+        exp_1r = int((Decimal(risk_1r) * exp_mult).to_integral_value(rounding=ROUND_FLOOR))
+        max_exp_open = _pct_krw("max_exploratory_total_pct")
+        max_open = int((Decimal(risk_1r) * price(str(cfg["max_portfolio_open_r"]))).to_integral_value(rounding=ROUND_FLOOR))
+        daily_cap = int((Decimal(risk_1r) * price(str(cfg["daily_loss_limit_r"]))).to_integral_value(rounding=ROUND_FLOOR))
+        weekly_cap = int((Decimal(risk_1r) * price(str(cfg["weekly_loss_limit_r"]))).to_integral_value(rounding=ROUND_FLOOR))
+
+    return {
+        "scope": cfg["scope"],
+        "account_scope": cfg.get("account_scope", "swing_account_only"),
+        "equity_krw": equity_krw,
+        "risk_budget_krw": risk_1r,
+        "exploratory_risk_budget_krw": exp_1r,
+        "max_exploratory_open_risk_krw": max_exp_open,
+        "max_portfolio_open_risk_krw": max_open,
+        "max_position_value_krw": _pct_krw("max_single_position_pct"),
+        "max_group_exposure_krw": _pct_krw("max_group_exposure_pct"),
+        "max_total_exposure_krw": _pct_krw("max_total_exposure_pct"),
+        "max_adv_participation_pct": str(cfg["max_adv_participation_pct"]),
+        "daily_loss_limit_krw": daily_cap,
+        "weekly_loss_limit_krw": weekly_cap,
+        "max_consecutive_losses": int(cfg["max_consecutive_losses"]),
+        "max_drawdown_pct": str(cfg["max_drawdown_pct"]),
+        "reentry_cooldown_minutes": int(cfg["reentry_cooldown_minutes"]),
+        "order_authorized": False,
+    }
 
 EXIT_PRIORITY_ORDER = (
     (1, "structure_protection"),
@@ -102,11 +164,22 @@ def size_long_plan(spec):
     )
     if not stress <= protect < trigger <= cap < target:
         raise ValueError("invalid_price_constraints: require stress_exit <= protect < trigger <= cap < target")
+    if spec.get("enforce_krx_tick"):
+        inst_type = str(spec.get("instrument_type", "stock"))
+        for key, val in (("trigger", trigger), ("cap", cap), ("protect", protect), ("target", target), ("stress_exit", stress)):
+            if val != val.to_integral_value() or not krx_market_rules.is_valid_krx_tick(int(val), instrument_type=inst_type):
+                raise ValueError(f"invalid_krx_tick:{key}={val}")
     fees = nonnegative_decimal(spec["cost_per_unit"])
     budget = price(spec["risk_budget"])
     mult = price(spec["structural_risk_multiplier"]) if "structural_risk_multiplier" in spec else Decimal(1)
     if mult > Decimal(1):
         raise ValueError("structural_risk_multiplier must lie in (0, 1]")
+    exploratory = bool(spec.get("exploratory", False))
+    if exploratory:
+        exp_mult = price(str(spec.get("exploratory_multiplier", "0.25")))
+        if exp_mult > Decimal(1):
+            raise ValueError("exploratory_multiplier must lie in (0, 1]")
+        mult = mult * exp_mult
     effective_budget = budget * mult
     concentration = price(spec["max_position_value"])
     total = price(spec["max_total_exposure"])
@@ -149,6 +222,25 @@ def size_long_plan(spec):
         max_adv_value = adv * max_adv_pct / Decimal(100)
         checked_vals.extend((adv, max_adv_pct, max_adv_value))
         limits["max_adv_participation"] = int(Fraction(max_adv_value) // Fraction(cap))
+    if "vol_target_cap_qty" in spec and spec["vol_target_cap_qty"] is not None:
+        vt_cap = spec["vol_target_cap_qty"]
+        if type(vt_cap) is not int or vt_cap < 0:
+            raise ValueError("vol_target_cap_qty must be a nonnegative integer")
+        limits["vol_target_cap"] = vt_cap
+    if exploratory and "max_exploratory_open_risk" in spec:
+        max_exp_open = price(str(spec["max_exploratory_open_risk"]))
+        existing_exp_open = nonnegative_decimal(str(spec.get("existing_exploratory_open_risk", "0")))
+        checked_vals.extend((max_exp_open, existing_exp_open))
+        limits["max_exploratory_open_risk"] = int(
+            Fraction(max(Decimal(0), max_exp_open - existing_exp_open)) // Fraction(unit_stress_risk)
+        )
+    if spec.get("orderbook") is not None and cap == cap.to_integral_value():
+        probe_qty = max(1, min(limits.values()))
+        ob_info = krx_market_rules.estimate_orderbook_slippage_krw(
+            spec["orderbook"], probe_qty, side="buy", ref_price_krw=int(cap)
+        )
+        if ob_info["depth_sufficient"] is False:
+            limits["orderbook_depth"] = int(ob_info["max_fillable_qty"] or 0)
 
     for val in checked_vals:
         if val != 0 and not -18 <= val.adjusted() <= 40:
@@ -296,6 +388,8 @@ def portfolio_risk_summary(
     proposed_entry=None,
     policy=None,
     daily_loss_krw="0",
+    weekly_loss_krw="0",
+    exploratory_open_risk_krw=None,
     consecutive_losses=0,
     drawdown_pct="0",
     intraday_violation_halt=False,
@@ -309,15 +403,17 @@ def portfolio_risk_summary(
         raise ValueError("intraday_violation_halt must be a boolean")
     active_policy = {**DEFAULT_RISK_POLICY, **(policy or {})}
     daily_loss = nonnegative_decimal(str(daily_loss_krw))
+    weekly_loss = nonnegative_decimal(str(weekly_loss_krw))
     drawdown = nonnegative_decimal(str(drawdown_pct))
 
     total_open_risk = Decimal(0)
     total_exposure = Decimal(0)
+    tracked_exploratory_open_risk = Decimal(0)
     group_exposures: dict[str, Decimal] = {}
     group_open_risk: dict[str, Decimal] = {}
 
     def _accumulate(row):
-        nonlocal total_open_risk, total_exposure
+        nonlocal total_open_risk, total_exposure, tracked_exploratory_open_risk
         if not isinstance(row, dict):
             raise ValueError("portfolio position must be an object")
         group = str(row.get("group") or "unclassified")
@@ -327,6 +423,8 @@ def portfolio_risk_summary(
             exp_val = _dec_any(row["quantity"]) * _dec_any(row["price"])
         total_open_risk += r_val
         total_exposure += exp_val
+        if row.get("exploratory") is True:
+            tracked_exploratory_open_risk += r_val
         group_exposures[group] = group_exposures.get(group, Decimal(0)) + exp_val
         group_open_risk[group] = group_open_risk.get(group, Decimal(0)) + r_val
 
@@ -334,6 +432,11 @@ def portfolio_risk_summary(
         _accumulate(item)
     if proposed_entry is not None:
         _accumulate(proposed_entry)
+    exp_open_total = (
+        nonnegative_decimal(str(exploratory_open_risk_krw))
+        if exploratory_open_risk_krw is not None
+        else tracked_exploratory_open_risk
+    )
 
     breaches = []
     cb_reasons = []
@@ -341,6 +444,10 @@ def portfolio_risk_summary(
         cap_r = price(str(active_policy["max_portfolio_open_risk_krw"]))
         if total_open_risk > cap_r:
             breaches.append("max_portfolio_open_risk_exceeded")
+    if active_policy.get("max_exploratory_open_risk_krw") is not None:
+        cap_exp_r = price(str(active_policy["max_exploratory_open_risk_krw"]))
+        if exp_open_total > cap_exp_r:
+            breaches.append("exploratory_open_risk_exceeded")
     if active_policy["max_total_exposure_krw"] is not None:
         cap_exp = price(str(active_policy["max_total_exposure_krw"]))
         if total_exposure > cap_exp:
@@ -354,6 +461,10 @@ def portfolio_risk_summary(
         daily_cap = price(str(active_policy["daily_loss_limit_krw"]))
         if daily_loss >= daily_cap:
             cb_reasons.append("daily_loss_limit_reached")
+    if active_policy.get("weekly_loss_limit_krw") is not None:
+        weekly_cap = price(str(active_policy["weekly_loss_limit_krw"]))
+        if weekly_loss >= weekly_cap:
+            cb_reasons.append("weekly_loss_limit_reached")
     if consecutive_losses >= int(active_policy["max_consecutive_losses"]):
         cb_reasons.append("consecutive_losses_circuit_breaker")
     max_dd = price(str(active_policy["max_drawdown_pct"]))
@@ -380,12 +491,14 @@ def portfolio_risk_summary(
 
     return {
         "total_open_risk_krw": _fmt(total_open_risk),
+        "exploratory_open_risk_krw": _fmt(exp_open_total),
         "total_exposure_krw": _fmt(total_exposure),
         "group_exposures_krw": {k: _fmt(v) for k, v in sorted(group_exposures.items())},
         "group_open_risk_krw": {k: _fmt(v) for k, v in sorted(group_open_risk.items())},
         "limit_breaches": breaches,
         "circuit_breaker": {
             "stop_today": stop_today,
+            "same_day_hard_lockout": stop_today,
             "new_entry_blocked": new_entry_blocked,
             "reasons": [*cb_reasons, *breaches],
             "alarm_class": "account" if new_entry_blocked else None,

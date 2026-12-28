@@ -7,10 +7,13 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from research import mnf_gate_engine
 from research import mnf_operations as operations
+from research import mnf_patterns
 from research import mnf_prep as prep
 from research import mnf_review as review
 from research import mnf_rules as rules
+from research import scenario_ir
 from research import strategy_engine
 from research import telemetry
 from research.scenarios.data import DEFAULT_ROOT, read
@@ -74,6 +77,15 @@ def add_commands(parser):
     telem.add_argument("--chat-id", default=None, help="optional Telegram chat_id filter")
     strat_eval = sub("strategy-eval", help="evaluate multi-strategy TAA conflict and cash-floor allocation")
     strat_eval.add_argument("path", type=Path)
+    val_ir = sub("validate-ir", help="validate an Executable Scenario IR document and emit ir_sha256")
+    val_ir.add_argument("path", type=Path)
+    ev_route = sub("eval-route", help="evaluate MNF v1.0.0 3-route/14-gate decision payload")
+    ev_route.add_argument("path", type=Path)
+    ev_route.add_argument("--mode", choices=("canonical_v1", "innovative_v2"), default="innovative_v2")
+    ev_pat = sub("eval-patterns", help="evaluate MNF P01-P08 patterns causally on OHLCV bars")
+    ev_pat.add_argument("path", type=Path)
+    ev_gap = sub("event-gap-options", help="build 2 CIO options for an earnings/disclosure event gap")
+    ev_gap.add_argument("path", type=Path)
 
 
 def _kis_fetch():
@@ -145,6 +157,37 @@ def run(args):
                 if not isinstance(spec, dict) or "signals" not in spec or set(spec) - allowed_keys:
                     raise ValueError("strategy-eval spec requires an object with 'signals' and valid TAA keys")
                 result = strategy_engine.resolve_portfolio_allocation(**spec)
+            case "validate-ir":
+                result = scenario_ir.validate_ir(read(args.path))
+            case "eval-route":
+                spec = read(args.path)
+                if not isinstance(spec, dict) or "route" not in spec or "payload" not in spec:
+                    raise ValueError("eval-route spec requires 'route' and 'payload'")
+                rules_spec = mnf_gate_engine.load_canonical_rules()
+                result = mnf_gate_engine.evaluate_route_detailed(
+                    rules_spec, spec["route"], spec["payload"], mode=args.mode
+                )
+            case "eval-patterns":
+                spec = read(args.path)
+                if not isinstance(spec, dict) or "bars" not in spec:
+                    raise ValueError("eval-patterns spec requires 'bars'")
+                result = mnf_patterns.evaluate_all_patterns(
+                    spec["bars"],
+                    end=spec.get("end"),
+                    enabled_patterns=spec.get("enabled_patterns"),
+                    context=spec.get("context"),
+                    thresholds_by_pattern=spec.get("thresholds_by_pattern"),
+                )
+            case "event-gap-options":
+                spec = read(args.path)
+                if not isinstance(spec, dict) or not {"position", "event_info", "equity_krw"} <= set(spec):
+                    raise ValueError("event-gap-options spec requires 'position', 'event_info', and 'equity_krw'")
+                result = mnf_patterns.build_event_gap_options(
+                    spec["position"],
+                    spec["event_info"],
+                    equity_krw=spec["equity_krw"],
+                    risk_per_trade_pct=spec.get("risk_per_trade_pct", "1.50"),
+                )
         output = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
     except (KeyError, OSError, TypeError, ValueError, InvalidOperation, sqlite3.Error) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False), file=sys.stderr)
