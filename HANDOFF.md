@@ -6,6 +6,11 @@ Antigravity CLI (`agy`)는 WSL의 `/home/marce/investment-os`에서 개발·연�
 
 ## 현재 작업
 
+- **`Gate D` 실전 읽기 검증 및 `CANO` 마스킹 하드닝 (`account-read-only`) · 2026-12-28 23:40–23:41 KST:**
+  - 소유자 터미널에서 `kis-investment-market` 갱신(`health: ok`, 기존 `market.cred` 보존) 및 `kis-investment-exec` 설치 완료.
+  - 실전 조회 통과(`order_authorized: False`, 실주문 0건): `balance` (`TTTC8434R`, `rt_cd: "0"`, 예수금 `50,000원`, 보유 `0건`, 대출 `0원`), `daily-fills --start-date 20261228 --end-date 20261228` (`TTTC0081R`, `rt_cd: "0"`, 체결 `0건`).
+  - 실측 중 KIS 원본 `ctx_area_fk100`에 `CANO` 반사(echo)를 발견해 [ops/kis_exec_service.py](ops/kis_exec_service.py)에 `_sanitize_response`/`_redact_obj`를 추가했다(`ctx_area_fk100`/`ctx_area_nk100` 제거 후 불투명 `page_cursor` 치환, 모든 응답에서 `CANO`·`appkey`·`appsecret` 마스킹; 저장소·문서에 실계좌번호 미기록). 다음: 소유자가 패치 파일을 `/usr/local/lib/kis-investment-exec/ops/`에 반영 후 `balance` 재조회 및 앱 예수금 `50,000원` 최종 대조.
+
 - **Investment OS v2 Milestone 3 완료 (KIS 주·분봉·수급·`vi_active`·`TokenBucket` · 격리 `H0STCNT0`/`H0STASP0` WS 데몬 · `KRX`/`OpenDART` 비밀 env & PIT 데이터셋 빌더 · Stage-4 `Lessons Ledger` & `Hermes → agy` 백로그 큐 · `Gate D/F-dev` 실 HTTPS 전송) · 2026-12-28 KST:**
   - **KIS 읽기 소켓 확장 & AlgoLab #8 ([ops/kis_quote_check.py](ops/kis_quote_check.py), [ops/kis_market_service.py](ops/kis_market_service.py), [ops/kis_market_mcp.py](ops/kis_market_mcp.py)):** `quote`/`asking_price`에 `vi_active`(`forced_exclusions` 포함)를 노출하고 공식 TR 기반 주봉(`FHKST03010100`, `W`), 당일/일별 분봉(`FHKST03010200`/`FHKST03010230`), 투자자별 수급(`FHKST01010900`), 공개 WS 접속키(`/oauth2/Approval`, `secretkey` 계약) 헬퍼를 추가했다. `MarketService`의 단순 1초 sleep을 `TokenBucket` 레이트리미터 + 유한 TTL 응답 캐시로 교체하고 MCP 3종(`read_krx_weekly_history`, `read_krx_minute_history`, `read_krx_investor_flow`)을 노출했다(`ws_approval_key`는 MCP 비노출).
   - **실측 `KIS WS` TLS 프로브 및 격리 공개 시세 데몬 ([ops/kis_market_stream.py](ops/kis_market_stream.py), [ops/kis_ws_daemon.py](ops/kis_ws_daemon.py), [ops/systemd/kis-market-ws.service](ops/systemd/kis-market-ws.service)):** 무인증 읽기 전용 실측(`2026-12-28T22:37:51+09:00 KST`)에서 `ops.koreainvestment.com:21000`·`:31000` 모두 TCP 연결 후 TLS 핸드셰이크 타임아웃(`wss://` 미지원)을 확인했다. 이에 따라 계좌·주문 자격증명이 0건인 격리 공개 시세 전용(`H0STCNT0` 47필드 + `H0STASP0` 63필드 5호가) 데몬과 재접속 시 REST 분봉 `backfill_gap_via_rest` 복구 경로를 구축했다.

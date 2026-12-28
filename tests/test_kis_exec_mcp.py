@@ -259,6 +259,50 @@ class NarrowExecMcpAndServiceTest(unittest.TestCase):
             # Token cached encrypted on disk
             self.assertNotIn(b"tok-abc", (Path(tmp) / "token.enc").read_bytes())
 
+    def test_broker_echoed_cano_redacted_and_ctx_area_replaced_by_opaque_cursor(self) -> None:
+        import json
+
+        with TemporaryDirectory() as tmp:
+            seen_reqs = []
+
+            def fake_wire(req):
+                seen_reqs.append(req)
+                return {
+                    "rt_cd": "0",
+                    "tr_cont": "M",
+                    "ctx_area_fk100": "12345678^01^N^N^01^01^N^   ",
+                    "ctx_area_nk100": "NEXTKEY999   ",
+                    "output1": [],
+                    "msg1": "ok for account 12345678 and key my-app-key",
+                }
+
+            svc = kis_exec_service.ExecService(
+                "my-app-key", "my-app-secret", "12345678", "01",
+                Path(tmp) / "ro", mode="account-read-only", transport=fake_wire,
+            )
+
+            bal = svc.dispatch({"op": "balance"})
+            bal_json = json.dumps(bal)
+            self.assertNotIn("12345678", bal_json)
+            self.assertNotIn("my-app-key", bal_json)
+            self.assertNotIn("ctx_area_fk100", bal["response"])
+            self.assertNotIn("ctx_area_nk100", bal["response"])
+            self.assertIn("[REDACTED_CANO]", bal["response"]["msg1"])
+            self.assertIn("[REDACTED]", bal["response"]["msg1"])
+            cursor = bal["response"]["page_cursor"]
+            self.assertTrue(isinstance(cursor, str) and cursor.startswith("cur-"))
+
+            # Paginated follow-up using opaque cursor restores original KIS fk100/nk100
+            svc.dispatch({"op": "balance", "page_cursor": cursor})
+            self.assertEqual(seen_reqs[-1]["params"]["CTX_AREA_FK100"], "12345678^01^N^N^01^01^N^   ")
+            self.assertEqual(seen_reqs[-1]["params"]["CTX_AREA_NK100"], "NEXTKEY999   ")
+
+            # Cross-op and unknown cursor rejected
+            with self.assertRaisesRegex(kis_exec_service.ExecServiceError, "page_cursor"):
+                svc.dispatch({"op": "daily_fills", "start_date": "20261228", "end_date": "20261228", "page_cursor": cursor})
+            with self.assertRaisesRegex(kis_exec_service.ExecServiceError, "page_cursor"):
+                svc.dispatch({"op": "balance", "page_cursor": "cur-unknown"})
+
 
 if __name__ == "__main__":
     unittest.main()

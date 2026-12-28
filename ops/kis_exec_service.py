@@ -254,6 +254,67 @@ class ExecService:
         self._lock_file = self.state_dir / "dev-live-lock"
         self._used_token_file = self.state_dir / "dev-token-used"
         self._cycle_count_file = self.state_dir / "dev-cycle-count"
+        self._cursors: dict[str, tuple[str, str, str]] = {}
+
+    def _redact_obj(self, obj: object) -> object:
+        if isinstance(obj, str):
+            out = obj
+            if self.account_no:
+                out = out.replace(self.account_no, "[REDACTED_CANO]")
+            if self.app_key:
+                out = out.replace(self.app_key, "[REDACTED]")
+            if self.app_secret:
+                out = out.replace(self.app_secret, "[REDACTED]")
+            return out
+        if isinstance(obj, list):
+            return [self._redact_obj(item) for item in obj]
+        if isinstance(obj, dict):
+            return {k: self._redact_obj(v) for k, v in obj.items()}
+        return obj
+
+    def _sanitize_response(self, op: str, resp: object) -> dict:
+        if not isinstance(resp, dict):
+            return {"raw": self._redact_obj(resp)}
+        cleaned = dict(resp)
+        fk100 = ""
+        nk100 = ""
+        for k in list(cleaned.keys()):
+            lk = k.lower() if isinstance(k, str) else ""
+            if lk == "ctx_area_fk100":
+                val = cleaned.pop(k)
+                if isinstance(val, str):
+                    fk100 = val
+            elif lk == "ctx_area_nk100":
+                val = cleaned.pop(k)
+                if isinstance(val, str):
+                    nk100 = val
+        redacted = self._redact_obj(cleaned)
+        assert isinstance(redacted, dict)
+        if op in {"balance", "daily_fills"}:
+            tr_cont = str(cleaned.get("tr_cont", "")).strip().upper()
+            has_cursor = bool(tr_cont in {"F", "M"} or fk100.strip() or nk100.strip())
+            if has_cursor:
+                if len(self._cursors) >= 32:
+                    oldest = next(iter(self._cursors))
+                    del self._cursors[oldest]
+                cursor_id = f"cur-{secrets.token_hex(8)}"
+                self._cursors[cursor_id] = (op, fk100, nk100)
+                redacted["page_cursor"] = cursor_id
+            else:
+                redacted["page_cursor"] = None
+        return redacted
+
+    def _resolve_pagination(self, op: str, payload: dict) -> tuple[str, str, str]:
+        cursor = payload.get("page_cursor")
+        if cursor is not None and cursor != "":
+            if not isinstance(cursor, str) or cursor not in self._cursors:
+                raise ExecServiceError("invalid or expired page_cursor")
+            saved_op, fk100, nk100 = self._cursors[cursor]
+            if saved_op != op:
+                raise ExecServiceError("invalid or expired page_cursor")
+            tr_cont = str(payload.get("tr_cont", "N"))
+            return fk100, nk100, tr_cont
+        return str(payload.get("fk100", "")), str(payload.get("nk100", "")), str(payload.get("tr_cont", ""))
 
     def is_dev_live_locked(self) -> bool:
         if self.mode != "dev-micro-live":
@@ -328,27 +389,29 @@ class ExecService:
                 "order_authorized": False,
             }
         if op == "balance":
+            fk100, nk100, tr_cont = self._resolve_pagination("balance", payload)
             req = kis_contract.build_balance_request(
                 self.account_no,
                 self.account_prod,
-                fk100=str(payload.get("fk100", "")),
-                nk100=str(payload.get("nk100", "")),
-                tr_cont=str(payload.get("tr_cont", "")),
+                fk100=fk100,
+                nk100=nk100,
+                tr_cont=tr_cont,
             )
             resp = self._call(req)
-            return {"status": "ok", "op": "balance", "response": resp, "order_authorized": False}
+            return {"status": "ok", "op": "balance", "response": self._sanitize_response("balance", resp), "order_authorized": False}
         if op == "daily_fills":
+            fk100, nk100, tr_cont = self._resolve_pagination("daily_fills", payload)
             req = kis_contract.build_daily_fills_request(
                 self.account_no,
                 self.account_prod,
                 start_date=str(payload.get("start_date", "")),
                 end_date=str(payload.get("end_date", "")),
-                fk100=str(payload.get("fk100", "")),
-                nk100=str(payload.get("nk100", "")),
-                tr_cont=str(payload.get("tr_cont", "")),
+                fk100=fk100,
+                nk100=nk100,
+                tr_cont=tr_cont,
             )
             resp = self._call(req)
-            return {"status": "ok", "op": "daily_fills", "response": resp, "order_authorized": False}
+            return {"status": "ok", "op": "daily_fills", "response": self._sanitize_response("daily_fills", resp), "order_authorized": False}
 
         if op in {"dev_order_cash", "dev_cancel_order"}:
             if self.mode != "dev-micro-live":
@@ -391,7 +454,7 @@ class ExecService:
                     "status": "ok",
                     "op": op,
                     "dev_live_locked": True,
-                    "response": resp,
+                    "response": self._sanitize_response(op, resp),
                     "order_authorized": False,
                 }
 
@@ -412,7 +475,7 @@ class ExecService:
                 "status": "ok",
                 "op": op,
                 "dev_live_locked": True,
-                "response": resp,
+                "response": self._sanitize_response(op, resp),
                 "order_authorized": False,
             }
 
@@ -530,6 +593,7 @@ def main() -> int:
     p.add_argument("--mode", choices=sorted(ALLOWED_MODES), default="account-read-only")
     p.add_argument("--start-date", default="")
     p.add_argument("--end-date", default="")
+    p.add_argument("--page-cursor", default="")
     p.add_argument("--side", choices=("buy", "sell"), default="buy")
     p.add_argument("--symbol", default="")
     p.add_argument("--qty", type=int, default=1)
@@ -546,13 +610,19 @@ def main() -> int:
         elif args.op == "health":
             print(json.dumps(request(ADDRESS, {"op": "health"}), ensure_ascii=False))
         elif args.op == "balance":
-            print(json.dumps(request(ADDRESS, {"op": "balance"}), ensure_ascii=False))
+            req_bal: dict = {"op": "balance"}
+            if args.page_cursor:
+                req_bal["page_cursor"] = args.page_cursor
+            print(json.dumps(request(ADDRESS, req_bal), ensure_ascii=False))
         elif args.op == "daily-fills":
-            print(json.dumps(request(ADDRESS, {
+            req_fills: dict = {
                 "op": "daily_fills",
                 "start_date": args.start_date,
                 "end_date": args.end_date,
-            }), ensure_ascii=False))
+            }
+            if args.page_cursor:
+                req_fills["page_cursor"] = args.page_cursor
+            print(json.dumps(request(ADDRESS, req_fills), ensure_ascii=False))
         elif args.op == "lock":
             print(json.dumps(request(ADDRESS, {"op": "engage_lock", "reason": "owner_cli_lock"}), ensure_ascii=False))
         elif args.op in {"dev-order", "dev-cancel"}:
