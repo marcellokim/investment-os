@@ -23,6 +23,7 @@ from research.verify import (
     run_l6_security_gate,
     run_l7_quant_qlib_lean,
     run_l8_ecosystem_integration,
+    run_l9_ir_parity_and_algolab,
     run_self_verify,
 )
 from research.verify.__main__ import main as cli_main
@@ -172,6 +173,26 @@ class SelfVerifyLabTests(unittest.TestCase):
         sc = evaluate_scorecard(poisoned_l8, require_all_redlines=True)
         self.assertEqual(sc["overall_status"], "FAIL")
         self.assertIn("ecosystem_integrations_verified", sc["redline_failures"])
+
+    def test_l9_parity_and_algolab_gate_and_deep_redline(self) -> None:
+        l9 = run_l9_ir_parity_and_algolab()
+        self.assertEqual(l9["status"], "PASS", l9.get("failures"))
+        self.assertEqual(l9["checks_run"], 6)
+        self.assertTrue(l9["redlines"]["ir_parity_and_algolab_verified"])
+        self.assertFalse(l9["order_authorized"])
+
+        all_true = {name: True for name in REDLINE_NAMES}
+        poisoned_l9 = {
+            "L1": {"status": "PASS", "order_authorized": False, "redlines": all_true},
+            "L9": {
+                "status": "PASS",
+                "order_authorized": False,
+                "redlines": {"ir_parity_and_algolab_verified": False},
+            },
+        }
+        sc = evaluate_scorecard(poisoned_l9, require_all_redlines=True)
+        self.assertEqual(sc["overall_status"], "FAIL")
+        self.assertIn("ir_parity_and_algolab_verified", sc["redline_failures"])
 
 
 if __name__ == "__main__":

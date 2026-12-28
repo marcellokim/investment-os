@@ -14,12 +14,13 @@ from research.verify.ecosystem_gate import run_l8_ecosystem_integration
 from research.verify.flight_sim import run_l3_flight_sim
 from research.verify.invariants import run_l1_invariants
 from research.verify.kis_wire_sim import run_l4_kis_wire_sim
+from research.verify.parity_gate import run_l9_ir_parity_and_algolab
 from research.verify.pit_audit import run_l2_pit_audit
 from research.verify.quant_gate import run_l7_quant_qlib_lean
 from research.verify.security_gate import run_l6_security_gate
 
 ALL_LAYERS = ("L1", "L2", "L3", "L4", "L5", "L6")
-DEEP_LAYERS = (*ALL_LAYERS, "L7", "L8")
+DEEP_LAYERS = (*ALL_LAYERS, "L7", "L8", "L9")
 SUPPORTED_LAYERS = DEEP_LAYERS
 
 REDLINE_NAMES = (
@@ -36,8 +37,13 @@ REDLINE_NAMES = (
 DEEP_REDLINE_BY_LAYER = {
     "L7": ("qlib_lean_cross_verified",),
     "L8": ("ecosystem_integrations_verified",),
+    "L9": ("ir_parity_and_algolab_verified",),
 }
-DEEP_REDLINE_NAMES = ("qlib_lean_cross_verified", "ecosystem_integrations_verified")
+DEEP_REDLINE_NAMES = (
+    "qlib_lean_cross_verified",
+    "ecosystem_integrations_verified",
+    "ir_parity_and_algolab_verified",
+)
 
 
 def _atomic_write_text(path: Path, content: str, *, mode: int = 0o600) -> None:
@@ -162,6 +168,8 @@ def render_scorecard_markdown(scorecard: dict) -> str:
         elif key == "L8" and "checks_run" in res:
             cached_cnt = len(res.get("real_cached_kis_history") or ())
             summary = f"{res['checks_passed']}/{res['checks_run']} ecosystem checks (cached KIS datasets={cached_cnt})"
+        elif key == "L9" and "checks_run" in res:
+            summary = f"{res['checks_passed']}/{res['checks_run']} IR parity & AlgoLab checks"
         elif "cases_run" in res:
             summary = f"{res['cases_passed']}/{res['cases_run']} cases"
         elif "checks_run" in res:
@@ -249,6 +257,7 @@ def run_self_verify(
         "L6": lambda: run_l6_security_gate(repo_root=root),
         "L7": lambda: run_l7_quant_qlib_lean(repo_root=root, run_lean_docker=run_lean_docker),
         "L8": lambda: run_l8_ecosystem_integration(repo_root=root, include_live_probes=include_live_probes),
+        "L9": run_l9_ir_parity_and_algolab,
     }
 
     for layer in chosen:

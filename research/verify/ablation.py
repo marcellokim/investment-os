@@ -125,6 +125,7 @@ def _simulate_variant(
     peak_equity = _INITIAL_CASH
     max_dd = Decimal(0)
     trades = 0
+    closed_pnls: list[Decimal] = []
 
     for t in range(warmup, len(days)):
         # 1. Execute pending orders strictly at today's OPEN (`t+1` after `t` signal!)
@@ -140,6 +141,8 @@ def _simulate_variant(
                 if target_w == 0:
                     fill_px = stocks[s][t]["open"]
                     proceeds = Decimal(cur_q) * fill_px * (Decimal(1) - _COMM_BPS - _SLIP_BPS - _SELL_TAX)
+                    cost_basis = Decimal(cur_q) * entry_px[s] * (Decimal(1) + _COMM_BPS + _SLIP_BPS)
+                    closed_pnls.append(proceeds - cost_basis)
                     cash += proceeds
                     shares[s] = 0
                     entry_px.pop(s, None)
@@ -291,13 +294,23 @@ def _simulate_variant(
     mdd_pct = max_dd * Decimal(100)
     calmar = (cum_ret_pct / mdd_pct) if mdd_pct > 0 else None
 
+    positive_pnls = sorted((p for p in closed_pnls if p > 0), reverse=True)
+    top2_pnl = sum(positive_pnls[:2], Decimal(0))
+    gross_pos_pnl = sum(positive_pnls, Decimal(0))
+    ex_top2_equity = final_equity - top2_pnl
+    ex_top2_ret_pct = (ex_top2_equity / _INITIAL_CASH - Decimal(1)) * Decimal(100)
+    outlier_dep = (top2_pnl / gross_pos_pnl) if gross_pos_pnl > 0 else Decimal(0)
+
     return {
         "variant": variant,
         "final_equity_krw": f"{final_equity:.0f}",
         "cumulative_return_pct": f"{cum_ret_pct:.2f}",
+        "ex_top2_return_pct": f"{ex_top2_ret_pct:.2f}",
+        "outlier_dependency_ratio": f"{outlier_dep:.2f}",
         "max_drawdown_pct": f"{mdd_pct:.2f}",
         "calmar_ratio": f"{calmar:.2f}" if calmar is not None else "NA",
         "trades": trades,
+        "closed_trades": len(closed_pnls),
         "blocked_counterfactual_count": len(blocked_counterfactual_rs),
         "blocked_counterfactual_net_r": f"{sum(blocked_counterfactual_rs, Decimal(0)):.2f}",
         "negative_balance": cash < 0 or any(q < 0 for q in shares.values()),
@@ -361,6 +374,27 @@ def run_l5_ablation(seed: int = 20261221, *, kis_history_root: Path | None = Non
             for ma in MA_GRID
         }
 
+    # AlgoLab #5: Start-date rolling sensitivity (offsets 0, 5, 10, 15, 20 trading days)
+    start_date_offsets = (0, 5, 10, 15, 20)
+    start_date_sensitivity: dict[str, dict] = {}
+    for regime in ("bull_trend", "sector_rotation"):
+        days, bench_closes, stocks = _generate_regime_bars(regime, n_days=280)
+        offset_rets: dict[str, str] = {}
+        vals: list[Decimal] = []
+        for off in start_date_offsets:
+            sim = _simulate_variant("S5_full_omega_taa", days, bench_closes, stocks, ma_period=120, warmup=120 + off)
+            if sim["negative_balance"]:
+                failures.append(f"start_date_sensitivity/{regime}/offset={off}: negative_balance")
+            offset_rets[str(off)] = sim["cumulative_return_pct"]
+            vals.append(Decimal(sim["cumulative_return_pct"]))
+        start_date_sensitivity[regime] = {
+            "offsets": list(start_date_offsets),
+            "returns_pct": offset_rets,
+            "min_return_pct": f"{min(vals):.2f}",
+            "max_return_pct": f"{max(vals):.2f}",
+            "spread_pp": f"{(max(vals) - min(vals)):.2f}",
+        }
+
     exploratory = _exploratory_local_kis_check(kis_history_root)
     elapsed_ms = int((time.perf_counter() - started) * 1000)
 
@@ -371,6 +405,7 @@ def run_l5_ablation(seed: int = 20261221, *, kis_history_root: Path | None = Non
         "variants": list(VARIANTS),
         "ablation_matrix": matrix,
         "ma_sensitivity_surface": ma_surface,
+        "start_date_sensitivity": start_date_sensitivity,
         "bear_crash_mdd_reduction_pp": f"{(bear_b0_mdd - bear_s5_mdd):.2f}",
         "exploratory_kis_history": exploratory,
         "failures": failures,

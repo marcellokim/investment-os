@@ -146,6 +146,8 @@ def analyze_week(
     all_r_series: list[Decimal] = []
     technique_buckets: dict[tuple[str, str], list[Decimal]] = {}
     outcome_pair_rows: list[tuple[str, Decimal]] = []
+    fill_time_audit = Counter({"broker_actual": 0, "bar_estimated": 0, "unknown": 0})
+    missing_initial_r_trades = 0
 
     latest_plan = None
     latest_day = None
@@ -213,8 +215,15 @@ def analyze_week(
                     for tr in trades:
                         if not isinstance(tr, dict):
                             continue
+                        fts = tr.get("fill_time_source")
+                        if fts in ("broker_actual", "bar_estimated"):
+                            fill_time_audit[fts] += 1
+                        else:
+                            fill_time_audit["unknown"] += 1
                         r_dec = _to_dec(tr.get("r_multiple"))
                         if r_dec is None:
+                            if tr.get("initial_r_krw") is None:
+                                missing_initial_r_trades += 1
                             continue
                         all_r_series.append(r_dec)
                         tr_adh = tr.get("adherence", "unknown")
@@ -372,6 +381,8 @@ def analyze_week(
         "non_entry_breakdown": dict(non_entry_counts),
         "expectancy_by_technique_grade": expectancy_by_technique_grade,
         "drawdown_metrics": drawdown_metrics,
+        "fill_time_audit": dict(fill_time_audit),
+        "missing_initial_r_trades": missing_initial_r_trades,
         "proposed_conditional_prohibitions": proposed_prohibitions,
         "proposed_structural_constraints": proposed_constraints,
         "freeze_window": {

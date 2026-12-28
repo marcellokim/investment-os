@@ -1,0 +1,12 @@
+[Unit]
+Description=Private socket for Investment OS isolated KIS exec service
+
+[Socket]
+ListenStream=/run/kis-investment-exec.sock
+SocketUser=@OPERATOR_USER@
+SocketMode=0600
+Backlog=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
