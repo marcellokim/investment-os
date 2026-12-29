@@ -212,6 +212,29 @@ class DailyPipelinePhase2Tests(unittest.TestCase):
         self.assertEqual(good_fills["status"], "ok")
         self.assertFalse(good_fills["order_authorized"])
 
+    def test_pre_open_preserves_cached_ingest_in_sandbox(self):
+        with TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            cached = store / "mnf" / "prep" / "2026-12-29" / "ingest.json"
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            cached.write_text(json.dumps({
+                "status": "ok",
+                "day": "2026-12-29",
+                "sector_leaders": {"status": "ok", "source": "cached"},
+                "exceptions": [],
+                "order_authorized": False,
+            }), encoding="utf-8")
+            empty_env = store / "empty.env"
+            empty_env.write_text("", encoding="utf-8")
+            empty_env.chmod(0o600)
+            res = daily_pipeline.run_pre_open_brief(
+                store, "2026-12-29", prior_session="2026-12-28", symbols=["005930"],
+                env_file=empty_env, inputs_mod=_FakeInputs, socket_caller=_fake_socket_caller,
+                prefer_cached_ingest=True,
+            )
+            self.assertEqual(res["sector_leaders"]["source"], "cached")
+            self.assertFalse(res["order_authorized"])
+
 
 if __name__ == "__main__":
     unittest.main()

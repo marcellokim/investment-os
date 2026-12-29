@@ -271,6 +271,7 @@ def run_pre_open_brief(
     notify: bool = False,
     telegram_env_path: Path | None = None,
     telegram_opener=None,
+    prefer_cached_ingest: bool = False,
 ) -> dict:
     """Run one-stop pre-open briefing (ingest + KIS index + Gate D read-only balance)."""
     observed = now()
@@ -279,9 +280,27 @@ def run_pre_open_brief(
     watch = list(symbols or DEFAULT_WATCH_SYMBOLS)
     store_path = Path(store).resolve()
 
-    ingest_path, ingest_snap = mnf_ingest.run_ingest(
-        store_path, target_day, prior_iso, symbols=watch, env_file=env_file, inputs_mod=inputs_mod, fetched_at=observed
-    )
+    cached_path = store_path / "mnf" / "prep" / target_day / "ingest.json"
+    cached_snap = None
+    if cached_path.is_file():
+        try:
+            loaded = read(cached_path)
+            if isinstance(loaded, dict) and loaded.get("order_authorized") is False:
+                cached_snap = loaded
+        except (OSError, ValueError):
+            cached_snap = None
+
+    if prefer_cached_ingest and cached_snap is not None:
+        ingest_path, ingest_snap = cached_path, cached_snap
+    else:
+        ingest_path, ingest_snap = mnf_ingest.run_ingest(
+            store_path, target_day, prior_iso, symbols=watch, env_file=env_file, inputs_mod=inputs_mod, fetched_at=observed
+        )
+        new_sl = (ingest_snap.get("sector_leaders") or {}).get("status")
+        old_sl = (cached_snap.get("sector_leaders") or {}).get("status") if cached_snap else None
+        if cached_snap is not None and old_sl == "ok" and new_sl == "unavailable":
+            mnf_ingest.save_ingest_snapshot(store_path, target_day, cached_snap)
+            ingest_path, ingest_snap = cached_path, cached_snap
     indices = _read_market_indices(market_socket, caller=socket_caller)
     account = _read_account_balance(exec_socket, caller=socket_caller)
     report = {

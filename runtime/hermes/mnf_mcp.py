@@ -811,7 +811,9 @@ def pre_open_brief_tool(day: str = '', symbols: str = '', store: str = '') -> di
 
     target_store = Path(store).resolve() if store.strip() else daily_pipeline.DEFAULT_DAILY_STORE
     parsed_syms = _parse_symbols_csv(symbols)
-    return daily_pipeline.run_pre_open_brief(target_store, day.strip() or None, symbols=parsed_syms, notify=False)
+    return daily_pipeline.run_pre_open_brief(
+        target_store, day.strip() or None, symbols=parsed_syms, notify=False, prefer_cached_ingest=True
+    )
 
 
 def intraday_check_tool(day: str = '', symbols: str = '', store: str = '') -> dict:
