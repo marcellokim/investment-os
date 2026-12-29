@@ -20,6 +20,7 @@
 - **삭제 완료 레거시**: `ops/hermes_mnf/`, `ops/systemd/mnf-hermes.service`, `operate/mnf`, `ops/kis_market_{update,enroll}_local.sh`, `ops/kis-investment-market-prepare.{service,timer}`, `CODEX_HANDOFF.md`, `research/smoke-test.md`.
 
 ## 2. 실측 완료 상태
+- **루트 데몬 전환 완료 (`2026-12-29 13:21 KST`)**: `runtime/broker/sync_local_daemons.sh` 실행 완료 (`credentials untouched`, `operator=marce uid=1000`). `kis-investment-market.service` (`market-read-only` ok) · `kis-investment-exec.service` (`account-read-only` ok, `dev_live_locked: true`, `order_authorized: false`, Gate D `balance` `50,000원`).
 - **원스톱 일일 파이프라인 (`runtime/ops/daily_pipeline.py`)**: 실데이터 `pre-open` 드라이런 PASS (`sector_leaders: ok`, `KOSPI/KOSDAQ: ok`, Gate D 읽기전용 `balance: ok cash=50000`, `OpenDART: 2건`, `order_authorized: False`).
 - **3년 KRX 30종목 OOS v2 재캘리브레이션** (`dataset_id: e2a9d5d3...`, 728거래일):
   - `v1` (5봉 고정): `enabled=['P08']` (`+2.3319%`, win `60.0%`)
@@ -29,10 +30,6 @@
   - 사용자 타이머(`systemd --user`, `Persistent=false`): `invos-pre-open.timer` (평일 `08:30 KST`), `invos-post-close.timer` (평일 `15:45 KST`), `invos-ws-intraday.timer` (평일 `08:55–15:35 KST`)
 - **보안·검증**: SSH `PasswordAuthentication no`, `ingest.env`/`invos/.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, `kis-trading-mcp` 부재.
 
-## 3. 다음 검증 / CIO 1회 수동 작업
-1. 루트 데몬(`kis-investment-market`, `kis-investment-exec`)을 신규 `runtime/broker/` 경로로 전환 (자격증명 파일 `market.cred`/`exec.cred` 절대 미변경):
-   ```bash
-   sudo bash /home/marce/investment-os/runtime/broker/sync_local_daemons.sh
-   ```
-2. 다음 거래일 평일 `08:30` / `08:55` / `15:45 KST` 자동 실행 결과 및 Telegram DM 요약 수신 확인 (주문 권한 없음).
-3. 필요 시 `lab/scenarios/krx-3y-oos-v2-2026-12-29.md` 기반으로 `P07` 전용 `G06` 1R 사이징 포트폴리오 시뮬레이션 추가 검토.
+## 3. 다음 검증
+1. 다음 거래일 평일 `08:30` / `08:55` / `15:45 KST` 자동 실행 결과 및 Telegram DM 요약 수신 확인 (주문 권한 없음).
+2. 필요 시 `lab/scenarios/krx-3y-oos-v2-2026-12-29.md` 기반으로 `P07` 전용 `G06` 1R 사이징 포트폴리오 시뮬레이션 추가 검토.
