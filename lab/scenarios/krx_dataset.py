@@ -234,6 +234,232 @@ def evaluate_patterns_oos(
     }
 
 
+def _iso_week_key(day_iso: str) -> tuple[int, int]:
+    iso = date.fromisoformat(day_iso).isocalendar()
+    return (iso.year, iso.week)
+
+
+def _build_regime_map(index_bars: list[dict]) -> dict[str, bool]:
+    """Causal KS11 20/60SMA market regime permission map (True = entry allowed)."""
+    allowed: dict[str, bool] = {}
+    closes: list[Decimal] = []
+    for row in sorted(index_bars, key=lambda r: r["date"]):
+        c = Decimal(str(row["close"]))
+        closes.append(c)
+        if len(closes) < 60:
+            allowed[row["date"]] = True
+            continue
+        sma20 = sum(closes[-20:], Decimal("0")) / Decimal("20")
+        sma60 = sum(closes[-60:], Decimal("0")) / Decimal("60")
+        allowed[row["date"]] = not (c < sma20 and sma20 < sma60)
+    return allowed
+
+
+def _completed_weekly_mtf_ok(bars: list[dict], signal_idx: int) -> bool:
+    """Strictly causal completed-ISO-week 20SMA trend check (zero intra-week lookahead)."""
+    cur_week = _iso_week_key(bars[signal_idx]["date"])
+    week_closes: list[Decimal] = []
+    last_week: tuple[int, int] | None = None
+    last_close: Decimal | None = None
+    for row in bars[:signal_idx + 1]:
+        wk = _iso_week_key(row["date"])
+        if wk >= cur_week:
+            break
+        c = Decimal(str(row["close"]))
+        if last_week is None or wk == last_week:
+            last_week = wk
+            last_close = c
+        else:
+            if last_close is not None:
+                week_closes.append(last_close)
+            last_week = wk
+            last_close = c
+    if last_close is not None:
+        week_closes.append(last_close)
+    if len(week_closes) < 20:
+        return True
+    sma20 = sum(week_closes[-20:], Decimal("0")) / Decimal("20")
+    return week_closes[-1] >= sma20
+
+
+def _simulate_hybrid_swing_exit(
+    bars: list[dict],
+    entry_idx: int,
+    *,
+    stop_px: Decimal | None = None,
+    max_hold_bars: int = 15,
+    round_trip_cost_pct: Decimal = Decimal("0.23"),
+) -> tuple[Decimal, str]:
+    """Simulate hybrid_swing exit: intraday initial stop + >=0.5R close-confirmed 10-bar trailing stop."""
+    entry_px = Decimal(str(bars[entry_idx]["open"]))
+    if entry_px <= 0:
+        return Decimal("0"), "invalid_entry"
+    init_stop = stop_px if (stop_px is not None and Decimal("0") < stop_px < entry_px) else entry_px * Decimal("0.95")
+    risk_r = entry_px - init_stop
+    trailing_active = False
+    trailing_stop = init_stop
+    last_idx = min(len(bars) - 1, entry_idx + max_hold_bars - 1)
+    exit_px = Decimal(str(bars[last_idx]["close"]))
+    reason = "max_hold"
+
+    for j in range(entry_idx, last_idx + 1):
+        bar = bars[j]
+        op = Decimal(str(bar["open"]))
+        lo = Decimal(str(bar["low"]))
+        cl = Decimal(str(bar["close"]))
+        # Intraday initial hard stop always active.
+        if lo <= init_stop:
+            exit_px = min(op, init_stop)
+            reason = "initial_stop"
+            break
+        if trailing_active and cl <= trailing_stop:
+            exit_px = cl
+            reason = "trailing_close"
+            break
+        if not trailing_active and risk_r > 0 and (cl - entry_px) >= Decimal("0.5") * risk_r:
+            trailing_active = True
+        if trailing_active:
+            window_low = min(Decimal(str(b["low"])) for b in bars[max(0, j - 9):j + 1])
+            trailing_stop = max(trailing_stop, window_low)
+
+    net_pct = (exit_px / entry_px - Decimal("1")) * Decimal("100") - round_trip_cost_pct
+    return net_pct, reason
+
+
+def _summarize_trades_v2(trades: list[Decimal], reasons: list[str]) -> dict:
+    base = _summarize_trades(trades)
+    equity = Decimal("100")
+    peak = equity
+    max_dd = Decimal("0")
+    for ret in trades:
+        equity = equity * (Decimal("1") + ret / Decimal("100"))
+        if equity > peak:
+            peak = equity
+        if peak > 0:
+            dd = (peak - equity) / peak * Decimal("100")
+            if dd > max_dd:
+                max_dd = dd
+    reason_counts: dict[str, int] = {}
+    for r in reasons:
+        reason_counts[r] = reason_counts.get(r, 0) + 1
+    return {
+        **base,
+        "max_drawdown_pct": f"{max_dd:.4f}",
+        "exit_reasons": reason_counts,
+    }
+
+
+def evaluate_patterns_oos_v2(
+    bars_by_symbol: dict[str, list[dict]],
+    index_bars: list[dict],
+    *,
+    split_ratio: float = 0.7,
+    max_hold_bars: int = 15,
+    round_trip_cost_pct: Decimal = Decimal("0.23"),
+    min_oos_trades: int = 8,
+    min_oos_expectancy_pct: Decimal = Decimal("0.0"),
+) -> dict:
+    """Evaluate MNF P01-P08 causally with KS11 regime, weekly MTF, and hybrid_swing exits."""
+    if not (0.3 <= split_ratio <= 0.9):
+        raise ValueError("split_ratio must be in [0.3, 0.9]")
+    if type(max_hold_bars) is not int or max_hold_bars < 2:
+        raise ValueError("max_hold_bars must be >= 2")
+    cost_pct = Decimal(str(round_trip_cost_pct))
+
+    all_days = sorted({row["date"] for rows in bars_by_symbol.values() for row in rows})
+    if len(all_days) < 60:
+        raise ValueError("need at least 60 unique trading days for v2 OOS evaluation")
+    split_idx = int(len(all_days) * split_ratio)
+    is_end_day = all_days[max(0, split_idx - max_hold_bars - 1)]
+    oos_start_day = all_days[min(len(all_days) - 1, split_idx)]
+    regime_ok = _build_regime_map(index_bars)
+
+    pattern_ids = tuple(mnf_patterns.PATTERN_IDS)
+    is_rets: dict[str, list[Decimal]] = {pid: [] for pid in pattern_ids}
+    oos_rets: dict[str, list[Decimal]] = {pid: [] for pid in pattern_ids}
+    is_reasons: dict[str, list[str]] = {pid: [] for pid in pattern_ids}
+    oos_reasons: dict[str, list[str]] = {pid: [] for pid in pattern_ids}
+    regime_filtered: dict[str, int] = {pid: 0 for pid in pattern_ids}
+    mtf_filtered: dict[str, int] = {pid: 0 for pid in pattern_ids}
+
+    for _, bars in sorted(bars_by_symbol.items()):
+        n = len(bars)
+        for i in range(20, n - max_hold_bars - 1):
+            signal_day = bars[i]["date"]
+            if is_end_day < signal_day < oos_start_day:
+                continue
+            win_start = max(0, i - 140)
+            win = bars[win_start:i + 1]
+            res = mnf_patterns.evaluate_all_patterns(win, end=len(win) - 1)
+            matched = [pid for pid, det in res["patterns"].items() if pid in is_rets and det.get("matched") is True]
+            if not matched:
+                continue
+            if not regime_ok.get(signal_day, True):
+                for pid in matched:
+                    regime_filtered[pid] += 1
+                continue
+            if not _completed_weekly_mtf_ok(bars, i):
+                for pid in matched:
+                    mtf_filtered[pid] += 1
+                continue
+            is_bucket = signal_day <= is_end_day
+            for pid in matched:
+                det = res["patterns"][pid]
+                raw_stop = det.get("stop_krw") or det.get("protect_krw")
+                stop_px = Decimal(str(raw_stop)) if raw_stop not in (None, "") else None
+                net_pct, reason = _simulate_hybrid_swing_exit(
+                    bars, i + 1, stop_px=stop_px, max_hold_bars=max_hold_bars, round_trip_cost_pct=cost_pct
+                )
+                if is_bucket:
+                    is_rets[pid].append(net_pct)
+                    is_reasons[pid].append(reason)
+                else:
+                    oos_rets[pid].append(net_pct)
+                    oos_reasons[pid].append(reason)
+
+    metrics: dict[str, dict] = {}
+    enabled: list[str] = []
+    disabled: dict[str, str] = {}
+    for pid in pattern_ids:
+        is_m = _summarize_trades_v2(is_rets[pid], is_reasons[pid])
+        oos_m = _summarize_trades_v2(oos_rets[pid], oos_reasons[pid])
+        oos_avg = Decimal(oos_m["avg_return_pct"])
+        oos_ex2 = Decimal(oos_m["ex_top2_return_pct"])
+        if oos_m["trades"] < min_oos_trades:
+            status = "disabled"
+            disabled[pid] = f"insufficient_oos_trades:{oos_m['trades']}<{min_oos_trades}"
+        elif oos_avg <= Decimal(str(min_oos_expectancy_pct)):
+            status = "disabled"
+            disabled[pid] = f"non_positive_oos_expectancy:{oos_avg}"
+        elif oos_ex2 <= Decimal("0"):
+            status = "disabled"
+            disabled[pid] = f"non_positive_ex_top2:{oos_ex2}"
+        else:
+            status = "enabled"
+            enabled.append(pid)
+        metrics[pid] = {
+            "status": status,
+            "is": is_m,
+            "oos": oos_m,
+            "regime_filtered": regime_filtered[pid],
+            "mtf_filtered": mtf_filtered[pid],
+        }
+
+    return {
+        "status": "ok",
+        "version": "v2_mtf_regime_hybrid_swing",
+        "is_end_day": is_end_day,
+        "oos_start_day": oos_start_day,
+        "purged_embargo_bars": max_hold_bars,
+        "max_hold_bars": max_hold_bars,
+        "round_trip_cost_pct": str(cost_pct),
+        "enabled_patterns": enabled,
+        "disabled_patterns": disabled,
+        "patterns": metrics,
+        "order_authorized": False,
+    }
+
+
 def save_krx_dataset_bundle(
     store_root: Path,
     snapshots: dict[str, dict],
