@@ -17,7 +17,7 @@ from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ops.mnf_mcp import followup
+from runtime.hermes.mnf_mcp import followup
 
 HARNESS = runpy.run_path(str(ROOT / 'tests/kis_history_stdio_acceptance.py'))
 

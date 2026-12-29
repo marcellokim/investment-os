@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from ops import kis_quote_check as probe
+from runtime.broker import kis_quote_check as probe
 
 
 class HistoryProbeTests(unittest.TestCase):

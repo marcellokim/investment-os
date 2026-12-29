@@ -1,5 +1,0 @@
-name: investment-os-mnf
-version: 1.0.0
-description: Investment OS swing operations and CIO research replies for an approved Telegram DM.
-provides_hooks:
-  - pre_gateway_dispatch

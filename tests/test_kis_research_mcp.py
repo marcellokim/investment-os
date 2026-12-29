@@ -8,16 +8,16 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ops import kis_research_mcp as mod
-from ops import kis_market_mcp as market
-from ops.kis_lean_history import load_dataset
+from lab.mcp import kis_research_mcp as mod
+from runtime.hermes import kis_market_mcp as market
+from lab.scenarios.kis_lean_history import load_dataset
 from test_kis_lean_history import DAYS, dataset, private_file
 
 
 class ResearchMcpTests(unittest.TestCase):
     def test_unshare_root_mapping_preserves_owner_runtime_directory(self):
         command = ['/usr/bin/unshare', '-Urn', sys.executable, '-B', '-c',
-                   'from ops.kis_research_mcp import _runtime_directory; print(_runtime_directory())']
+                   'from lab.mcp.kis_research_mcp import _runtime_directory; print(_runtime_directory())']
         check = subprocess.run(command, capture_output=True, text=True, timeout=10)
         if check.returncode and check.stderr.strip() in {
             'unshare: unshare failed: Operation not permitted',

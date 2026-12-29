@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ops.kis_lean_input import validated_dates
+from lab.scenarios.kis_lean_input import validated_dates
 
 
 BAR = '20250102,100,105,99,102,1000\n'

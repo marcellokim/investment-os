@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ops.mnf_mcp import (
+from runtime.hermes.mnf_mcp import (
     followup,
     history_observation,
     market_survey_tool,
@@ -13,7 +13,7 @@ from ops.mnf_mcp import (
     screen_symbols_tool,
     size_plan_tool,
 )
-from research.mnf_prep import ALL_DEFAULT_SECTORS
+from runtime.ops.mnf_prep import ALL_DEFAULT_SECTORS
 from test_kis_lean_history import dataset, DAYS
 
 

@@ -11,8 +11,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from research import mnf_prep
-from research.verify import (
+from runtime.ops import mnf_prep
+from lab.verify import (
     REDLINE_NAMES,
     evaluate_scorecard,
     run_l1_invariants,
@@ -26,7 +26,7 @@ from research.verify import (
     run_l9_ir_parity_and_algolab,
     run_self_verify,
 )
-from research.verify.__main__ import main as cli_main
+from lab.verify.__main__ import main as cli_main
 
 
 class SelfVerifyLabTests(unittest.TestCase):
@@ -100,7 +100,7 @@ class SelfVerifyLabTests(unittest.TestCase):
         self.assertIn("zero_lookahead_leakage", sc["redline_failures"])
         self.assertFalse(sc["order_authorized"])
 
-        with redirect_stdout(StringIO()) as buf, patch("research.verify.__main__.run_self_verify", return_value=sc):
+        with redirect_stdout(StringIO()) as buf, patch("lab.verify.__main__.run_self_verify", return_value=sc):
             rc = cli_main(["--json", "--no-write"])
         self.assertEqual(rc, 1)
         self.assertEqual(json.loads(buf.getvalue())["overall_status"], "FAIL")

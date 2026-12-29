@@ -1,4 +1,4 @@
-"""Offline validation tests for ops/hermes_profile blueprint and sync_local installer."""
+"""Offline validation tests for runtime/hermes/profile blueprint and sync_local installer."""
 
 from pathlib import Path
 import re
@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import yaml
 
-from ops.hermes_profile.sync_local import BLUEPRINT_DIR, sync_profile
+from runtime.hermes.profile.sync_local import BLUEPRINT_DIR, sync_profile
 
 
 EXPECTED_MNF_OBS_TOOLS = {
@@ -123,7 +123,7 @@ class HermesProfileTests(unittest.TestCase):
         kis_code = mcp["kis-code"]
         self.assertTrue(kis_code["enabled"])
         self.assertEqual(set(kis_code["tools"]["include"]), EXPECTED_KIS_CODE_TOOLS)
-        self.assertTrue(any("ops/kis_code_mcp.py" in str(arg) for arg in kis_code["args"]))
+        self.assertTrue(any("lab/mcp/kis_code_mcp.py" in str(arg) for arg in kis_code["args"]))
         self.assertIs(kis_code["tools"]["resources"], False)
         self.assertIs(kis_code["tools"]["prompts"], False)
         self.assertIs(kis_code["sampling"]["enabled"], False)
@@ -154,7 +154,7 @@ class HermesProfileTests(unittest.TestCase):
             self.assertTrue(cfg_text.startswith("_config_version: 60\n"))
             self.assertNotIn("${userHome}", cfg_text)
             self.assertNotIn("${repoRoot}", cfg_text)
-            self.assertIn(f"{fake_repo.resolve()}/ops/mnf_mcp.py", cfg_text)
+            self.assertIn(f"{fake_repo.resolve()}/runtime/hermes/mnf_mcp.py", cfg_text)
             self.assertIn(f"{fake_home.resolve()}/.local/share/investment-os/", cfg_text)
 
             self.assertEqual(stat.S_IMODE((target / "config.yaml").stat().st_mode), 0o600)

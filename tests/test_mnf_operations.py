@@ -9,11 +9,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from research import mnf_operations as mnf
-from research.mnf import main
-from research.scenarios import journal
-from research.scenarios.__main__ import main as legacy_main
-from research.scenarios.data import write
+from runtime.core import mnf_operations as mnf
+from runtime.core.mnf_cli import main
+from runtime.core import journal
+from lab.scenarios.__main__ import main as legacy_main
+from lab.scenarios.data import write
 
 MONDAY, TUESDAY, NEXT = "2025-03-10", "2025-03-11", "2025-03-17"
 NOW = "2025-03-16T20:00:00+09:00"

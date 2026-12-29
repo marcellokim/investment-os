@@ -6,7 +6,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 import asyncio
 
-from ops.doctor import _private_web, _probe_kis, _test_kis, inspect_state
+from runtime.ops.doctor import _private_web, _probe_kis, _test_kis, inspect_state
 
 
 class InfraDoctorTests(unittest.TestCase):
@@ -48,7 +48,7 @@ class InfraDoctorTests(unittest.TestCase):
         p = Path.home() / '.local/share/investment-os/kis-code-assistant-0.1.1'
         k.update(command=str(p / '.venv/bin/python'), args=[str(p / 'server.py'), '--stdio'],
                  url='https://example.invalid/mcp')
-        with patch('ops.doctor._command', return_value='✓ Connected') as invoke:
+        with patch('runtime.ops.doctor._command', return_value='✓ Connected') as invoke:
             self.assertFalse(_test_kis(k))
             invoke.assert_not_called()
 

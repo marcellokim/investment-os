@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import unittest
 from zoneinfo import ZoneInfo
 
-from ops.kis_market_stream import KrxSubscription, ProtocolError, decode_market_frame
+from runtime.broker.kis_market_stream import KrxSubscription, ProtocolError, decode_market_frame
 
 KST = ZoneInfo('Asia/Seoul')
 DAY = datetime(2025, 3, 10, 9, 1, 1, tzinfo=KST)

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from ops import mnf_inputs as inputs
+from runtime.ops import inputs as inputs
 
 
 class InputTests(unittest.TestCase):

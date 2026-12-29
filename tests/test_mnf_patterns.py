@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import unittest
 
-from research import mnf_patterns as mp
+from runtime.core import mnf_patterns as mp
 
 
 def _weekdays(n: int, start: date = date(2026, 6, 1)) -> list[str]:

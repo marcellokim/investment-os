@@ -7,8 +7,8 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from ops import kis_market_service as market
-from ops import kis_quote_check as quote
+from runtime.broker import kis_market_service as market
+from runtime.broker import kis_quote_check as quote
 import test_kis_history_check as history_fixtures
 
 

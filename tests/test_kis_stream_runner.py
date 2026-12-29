@@ -3,7 +3,7 @@ from datetime import timedelta
 import json
 import unittest
 
-from ops.kis_market_stream import KrxSubscription, collect_public_session
+from runtime.broker.kis_market_stream import KrxSubscription, collect_public_session
 from test_kis_market_stream import DAY, ack, tick
 
 

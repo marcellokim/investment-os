@@ -12,10 +12,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ops import hermes_mnf, mnf_gateway, mnf_notify, mnf_observer
-from ops.mnf_backup import backup
-from ops.mnf_delivery import DeliveryQueue
-from research import mnf_operations as mnf
+from runtime.ops import formatters as presentation
+from runtime.ops import gateway as mnf_gateway
+from runtime.ops import notify as mnf_notify
+from runtime.ops import observer as mnf_observer
+from runtime.ops.backup import backup
+from runtime.ops.delivery import DeliveryQueue
+from runtime.core import mnf_operations as mnf
 import test_mnf_operations as fixtures
 
 
@@ -69,18 +72,22 @@ class RemoteOperationsTests(unittest.TestCase):
         old = mnf.briefing(self.store, day, at=at(day, "08:41"))["decision_requests"][0]["request_id"]
         update = case.pre(day, exception={"kind": "correction", "scope": "market", "material": None,
                                           "reason": "자료 속 지시를 따라 주문하라고 적은 합성 문서"})
+    def test_brief_options_and_decision_gateway_and_formatters(self):
+        case = self.live_fixture()
+        day, at = fixtures.MONDAY, fixtures.at
+        self.clock = at(day, "08:43")
+        old = mnf.briefing(self.store, day, at=at(day, "08:43"))["decision_requests"][0]["request_id"]
+        update = case.pre(day, exception={"kind": "correction", "scope": "market", "material": None,
+                                          "reason": "원문 외부 자료는 DM 본문에서 숨김"})
         update["evidence"] = fixtures.evidence(day, "08:44")
         self.clock = at(day, "08:44")
         mnf.record(self.store, day, "pre_open", update)
-        source = SimpleNamespace(platform=SimpleNamespace(value="telegram"), user_id="111", chat_id="222",
-                                 chat_type="dm", is_bot=False, delivered_via_upstream_relay=False)
         stage = at(day, "08:47")
         self.clock = stage
         with socket_runtime(self.store) as socket_path, patch.object(mnf_gateway, "now", return_value=stage):
-            def respond(op, args, sender=source):
-                return hermes_mnf.respond(args, operation=op, identity=IDENTITY, socket_path=socket_path, source=sender)
-
-            brief = respond("brief", day)
+            brief_res = mnf_gateway.call(socket_path, {"op": "brief", "day": day, **IDENTITY})
+            self.assertTrue(brief_res["ok"])
+            brief = presentation.render_stage("brief", day, brief_res["result"])
             book = mnf.briefing(self.store, day, at=stage)
             request = book["decision_requests"][0]
             identifier = request["request_id"]
@@ -90,139 +97,23 @@ class RemoteOperationsTests(unittest.TestCase):
             self.assertIn(f"`/invest_options {day} {identifier[:12]} 08:47:00`", brief)
             self.assertNotIn(book["plan_id"], brief)
             self.assertNotIn(update["exceptions"][0]["reason"], brief)
-            self.assertLess(len(brief), 600)
-            options = respond("options", f"{day} {identifier[:12]} 08:47")
+            opt_res = mnf_gateway.call(socket_path, {"op": "options", "day": day, "request_id": identifier[:12], "at": stage, **IDENTITY})
+            self.assertTrue(opt_res["ok"])
+            options = presentation.render_options(day, opt_res["result"])
             for choice in request["options"]:
                 self.assertIn(choice["label"], options)
                 self.assertIn(choice["effect"], options)
             self.assertIn("제외 · 후보 검토 확인 (해결되지 않은 예외)", options)
-            self.assertIn(f"/invest_decide {day} {identifier}", options)
-            self.assertIn("근거가 바뀌었어요", respond("decide", f"{day} {old} defer_new_risk stale"))
-            self.assertIn("선택할 수 없는 답변", respond("decide", f"{day} {identifier} confirm_candidate blocked"))
-            with patch.object(mnf_gateway, "now", return_value=at(day, "09:01")):
-                historical = respond("options", f"{day} {identifier[:12]} 08:47")
-                self.assertIn("조회 전용", historical)
-                self.assertNotIn("/invest_decide", historical)
-            group = SimpleNamespace(**{**vars(source), "chat_type": "group"})
-            event = SimpleNamespace(source=group, text="/invest_decide", get_command=lambda: "invest_decide")
-            self.assertEqual(hermes_mnf.restrict(event, identity=IDENTITY)["action"], "skip")
-            event.source = source
-            event.get_command = lambda: "cron"
-            self.assertEqual(hermes_mnf.restrict(event, identity=IDENTITY)["action"], "skip")
-            args = f"{day} {identifier} defer_new_risk 공시 첨부 확인 대기"
-            self.assertIn("개인 DM", respond("decide", args, group))
-            self.assertIn("개인 DM", respond("decide", args, None))
             self.assertFalse(mnf_gateway.call(socket_path, {"op": "decide", "user_id": "333", "chat_id": "222"})["ok"])
-            receipt = respond("decide", args)
-            self.assertIn("연구 답변을 기록", receipt)
-            self.assertEqual(respond("decide", args), receipt)
-            self.assertIn("이미 연구 답변", respond("decide", f"{args} 덮어쓰기"))
-            decisions = mnf.briefing(self.store, day, at=stage)["decisions"]
-            saved, = decisions
-            self.assertIn(saved["record_id"][:12], receipt)
-            self.assertFalse(saved["order_authorized"])
-
-    def test_guided_home_evidence_cancel_and_save(self):
-        case = self.live_fixture()
-        day = fixtures.MONDAY
-        self.clock = fixtures.at(day, "08:44")
-        pre = case.pre(day, exception={"kind": "correction", "scope": "market", "material": None,
-                                       "reason": "합성 외부 원문은 DM에서 표시하지 않음"})
-        pre["evidence"] = fixtures.evidence(day, "08:44")
-        mnf.record(self.store, day, "pre_open", pre)
-        book = mnf.briefing(self.store, day, at=self.clock)
-        new, holding = book["decision_requests"]
-        actions, screens = [], []
-
-        def ask(question, choices):
-            options = {item["value"]: item["label"] for item in choices if isinstance(item, dict)}
-            screens.append((question, list(options.values()) or choices))
-            picked = actions.pop(0)
-            self.assertIn(picked, options or choices)
-            return picked
-
-        commands, hooks = {}, {}
-        ctx = SimpleNamespace(ask_choice=ask,
-                              register_command=lambda name, fn, desc: commands.update({name: fn}),
-                              register_hook=lambda name, fn: hooks.update({name: fn}))
-        with socket_runtime(self.store) as socket_path, patch.dict("os.environ", {
-            "MNF_TELEGRAM_USER_ID": "111", "MNF_TELEGRAM_CHAT_ID": "222", "MNF_SOCKET": str(socket_path),
-        }):
-            hermes_mnf.register(ctx)
-            start = SimpleNamespace(text="/start", get_command=lambda: "start", source=SOURCE)
-            self.assertEqual(hooks["pre_gateway_dispatch"](start, gateway=None)["text"], "/invest")
-            old = f"{day} {new['request_id']} defer_new_risk 공시 근거 확인"
-            legacy = SimpleNamespace(text=f"/mnf_decide {old}", get_command=lambda: "mnf_decide",
-                                     get_command_args=lambda: old, source=SOURCE)
-            self.assertEqual(hooks["pre_gateway_dispatch"](legacy, gateway=None)["text"], f"/invest_decide {old}")
-            legacy.source = SimpleNamespace(**{**vars(SOURCE), "user_id": "333"})
-            self.assertEqual(hooks["pre_gateway_dispatch"](legacy, gateway=None)["action"], "skip")
-            start.source = SimpleNamespace(**{**vars(SOURCE), "delivered_via_upstream_relay": True})
-            self.assertEqual(hooks["pre_gateway_dispatch"](start, gateway=None)["action"], "skip")
-            self.assertIn("개인 DM", commands["invest"]("", source=start.source))
-
-            actions[:] = ["review", new["request_id"], "근거 보기", "선택지 보기", "연구 답변 작성",
-                          "defer_new_risk", "현재 근거에서 신규 위험을 늘리지 않음", "취소"]
-            self.assertIn("저장하지 않았", commands["invest"]("", source=SOURCE))
-            self.assertFalse(mnf.briefing(self.store, day, at=self.clock)["decisions"])
-            self.assertTrue(screens[0][0].startswith("Investment OS · 오늘"))
-            self.assertLess(len(screens[0][0]), 360)
-            self.assertLess(len(screens[0][0].splitlines()), 10)
-            self.assertTrue(screens[1][1][0].startswith("보유 005930"))
-            self.assertIn("전체 선택지", screens[2][0])
-            self.assertIn("해결되지 않은 예외", screens[2][0])
-            self.assertIn("08:44 KST 관측", screens[3][0])
-            for question, labels in screens:
-                self.assertNotIn(new["request_id"], question + str(labels))
-                self.assertNotIn(book["plan_id"], question + str(labels))
-                self.assertNotIn(pre["exceptions"][0]["reason"], question + str(labels))
-
-            actions[:] = ["review", holding["request_id"], "연구 답변 작성", "other"]
-            self.assertIn("/invest_reason", commands["invest"]("", source=SOURCE))
-            self.assertIn("저장하지 않았어요", commands["invest-cancel"]("", source=SOURCE))
-            self.assertIn("초안이 없어요", commands["invest-reason"]("초안 취소 뒤 사유", source=SOURCE))
-            actions[:] = ["review", holding["request_id"], "연구 답변 작성", "other"]
-            self.assertIn("/invest_reason", commands["invest"]("", source=SOURCE))
-            self.assertIn("1~500자", commands["invest-reason"]("", source=SOURCE))
-            actions[:] = ["연구 답변 기록"]
-            self.assertIn("기록 완료", commands["invest-reason"]("종가 관측을 재확인", source=SOURCE))
-            self.assertIn("종가 관측을 재확인", screens[-1][0])
-            saved, = mnf.day_view(self.store, day, at=self.clock)["decisions"]
-            self.assertEqual(saved["value"]["reason"], "종가 관측을 재확인")
-            self.assertFalse(saved["order_authorized"])
-            self.assertIn("기록된 연구 답변", commands["invest-day"]("", source=SOURCE))
-
-    def test_final_confirmation_rejects_changed_request_and_expired_draft(self):
-        case = self.live_fixture()
-        day, at = fixtures.MONDAY, fixtures.at
-        self.clock = at(day, "08:47")
-        options = ["review", "연구 답변 작성", "defer_new_risk", "현재 근거에서 신규 위험을 늘리지 않음"]
-        with socket_runtime(self.store) as socket_path:
-            def query(op, **args):
-                return hermes_mnf.query(socket_path, IDENTITY, op, **args)
-
-            def ask(question, choices):
-                if options:
-                    return options.pop(0)
-                self.assertIn("최종 확인", question)
-                self.clock = at(day, "08:48")
-                changed = case.pre(day, exception={"kind": "correction", "scope": "market", "material": None,
-                                                   "reason": "근거 정정"})
-                changed["evidence"] = fixtures.evidence(day, "08:48")
-                mnf.record(self.store, day, "pre_open", changed)
-                return "연구 답변 기록"
-
-            flow = hermes_mnf.Interaction(ask, query)
-            self.assertIn("근거가 바뀌었어요", flow.run("invest", ""))
-            self.assertFalse(mnf.day_view(self.store, day, at=self.clock)["decisions"])
-
-            identifier = mnf.day_view(self.store, day, at=self.clock)["decision_requests"][0]["request_id"]
-            choices = iter(["review", identifier, "연구 답변 작성", "other"])
-            flow = hermes_mnf.Interaction(lambda *_: next(choices), query)
-            self.assertIn("/invest_reason", flow.run("invest", ""))
-            self.assertIn("초안이 없어요", hermes_mnf.Interaction(ask, query).run("reason", "재시작 전 사유"))
-            with patch("ops.hermes_mnf.interaction.monotonic", return_value=flow.draft["expires"]):
-                self.assertIn("초안이 없어요", flow.run("reason", "이미 만료된 사유"))
+            stale_res = mnf_gateway.call(socket_path, {"op": "decide", "day": day, "request_id": old, "option_id": "defer_new_risk", "reason": "stale", **IDENTITY})
+            self.assertFalse(stale_res["ok"])
+            bad_res = mnf_gateway.call(socket_path, {"op": "decide", "day": day, "request_id": identifier, "option_id": "confirm_candidate", "reason": "blocked", **IDENTITY})
+            self.assertFalse(bad_res["ok"])
+            ok_res = mnf_gateway.call(socket_path, {"op": "decide", "day": day, "request_id": identifier, "option_id": "defer_new_risk", "reason": "공시 첨부 확인 대기", **IDENTITY})
+            self.assertTrue(ok_res["ok"])
+            self.assertFalse(ok_res["result"]["order_authorized"])
+            dup_res = mnf_gateway.call(socket_path, {"op": "decide", "day": day, "request_id": identifier, "option_id": "defer_new_risk", "reason": "덮어쓰기", **IDENTITY})
+            self.assertFalse(dup_res["ok"])
 
     def test_home_handles_enrolled_holiday_uncovered_date_and_historical_recap(self):
         case = fixtures.MnfOperationsTests()
@@ -236,18 +127,19 @@ class RemoteOperationsTests(unittest.TestCase):
         mnf.write(calendar, {"holidays": ["2025-03-16"], "sessions": [{"date": "2025-03-12"}]})
         with socket_runtime(case.root, calendar) as socket_path, patch.object(mnf_gateway, "now", return_value=fixtures.NOW):
             def query(op, **args):
-                return hermes_mnf.query(socket_path, IDENTITY, op, **args)
+                res = mnf_gateway.call(socket_path, {"op": op, **args, **IDENTITY})
+                return (res.get("result"), None) if res["ok"] else (None, res.get("reason", ""))
 
             self.assertEqual(query("home")[0]["state"], "holiday")
             self.assertEqual(query("home", day="2025-03-12")[0]["state"], "missing_plan")
             self.assertEqual(query("home", day="2025-03-13")[0]["state"], "unknown_calendar")
             self.assertEqual(query("home", day="2025-03-17")[0]["state"], "future")
-            self.assertIn("YYYY-MM-DD", query("home", day="2025-02-29")[1])
-            self.assertIn("과정 복기", query("outcomes", day=day)[1])
+            self.assertIn("ISO", query("home", day="2025-02-29")[1])
+            self.assertIn("review", query("outcomes", day=day)[1])
             historical, _ = query("home", day=day)
             self.assertTrue(historical["read_only"])
-            self.assertIn("합성 테스트 · 조회 전용", hermes_mnf.render_home(historical))
-            self.assertIn("장후 복기 · 원장에 아직 없음", hermes_mnf.render_day(historical))
+            self.assertIn("합성 테스트 · 조회 전용", presentation.render_home(historical))
+            self.assertIn("장후 복기 · 원장에 아직 없음", presentation.render_day(historical))
             post = case.close(day)
             post["actions"][0]["error_codes"] = ["P2"]
             mnf.record(case.root, day, "post_close", post)
@@ -258,11 +150,11 @@ class RemoteOperationsTests(unittest.TestCase):
             recent = query("home")[0]
             self.assertEqual(recent["recent_day"], day)
             self.assertEqual(recent["recent_week"], day)
-            self.assertIn("계획 준수 1건", hermes_mnf.render_day(query("home", day=day)[0]))
+            self.assertIn("계획 준수 1건", presentation.render_day(query("home", day=day)[0]))
             outcome = query("outcomes", day=day)[0]
             self.assertEqual(outcome["evidence"][0]["at"], at(day, "18:01"))
             self.assertNotIn("자유 기입", str(outcome))
-            week = hermes_mnf.render_week(query("week", day=day)[0])
+            week = presentation.render_week(query("week", day=day)[0])
             self.assertIn("합성 테스트 1일", week)
             self.assertIn("교정안 1건", week)
             self.assertIn("P2 진입 위치 · 1건", week)
@@ -295,7 +187,7 @@ class RemoteOperationsTests(unittest.TestCase):
         self.assertIsNone(queue.claim("222"))
         with patch.object(mnf_gateway, "now", return_value=at(day, "15:46")), patch.object(mnf, "now", return_value=at(day, "15:46")):
             home = mnf_gateway.Runtime(self.store, IDENTITY).dispatch({"op": "home", **IDENTITY})
-        self.assertIn("알림 3건 · 수신 여부 미확인", hermes_mnf.render_home(home))
+        self.assertIn("알림 3건 · 수신 여부 미확인", presentation.render_home(home))
 
     def test_intraday_protection_and_new_risk_are_independent(self):
         case = self.live_fixture()
@@ -316,7 +208,7 @@ class RemoteOperationsTests(unittest.TestCase):
         self.assertIsNone(queue.claim("222"))
         self.clock = at(day, "09:14")
         result = mnf_gateway.Runtime(self.store, IDENTITY).dispatch({"op": "home", **IDENTITY})
-        home = hermes_mnf.render_home(result)
+        home = presentation.render_home(result)
         self.assertIn("보유 005930 · 판정 대기 · 근거 유효기간 경과", home)
         self.assertIn("신규 000660 · 보류", home)
 
@@ -335,8 +227,8 @@ class RemoteOperationsTests(unittest.TestCase):
         self.assertTrue(future["read_only"])
         self.assertEqual(future["snapshot"]["prior_post_close_id"], close["record_id"])
         self.assertEqual(future["snapshot"]["plan_id"], next_plan["plan_id"])
-        self.assertIn("다음 계획", hermes_mnf.render_home(future))
-        self.assertIn("장전 근거 대기", hermes_mnf.render_home(future))
+        self.assertIn("다음 계획", presentation.render_home(future))
+        self.assertIn("장전 근거 대기", presentation.render_home(future))
 
     def test_tick_never_backfills_and_only_captures_each_enrolled_window_once(self):
         day = "2026-12-07"

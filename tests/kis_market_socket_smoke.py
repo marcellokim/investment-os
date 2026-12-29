@@ -22,7 +22,7 @@ async def check_mcp(bridge, address, home):
     launch = (
         'from pathlib import Path; import runpy,sys; '
         'sys.path.insert(0,str(Path(sys.argv[1]).parent)); '
-        'import kis_market_service; kis_market_service.ADDRESS=sys.argv[2]; '
+        'from runtime.broker import kis_market_service; kis_market_service.ADDRESS=sys.argv[2]; '
         'runpy.run_path(sys.argv[1],run_name="__main__")'
     )
     options = sdk.StdioServerParameters(command=sys.executable,
@@ -60,7 +60,7 @@ def main():
                     if Path(address).is_socket():
                         break
                     time.sleep(.05)
-                asyncio.run(asyncio.wait_for(check_mcp(ops/'kis_market_mcp.py', address, home), 15))
+                asyncio.run(asyncio.wait_for(check_mcp(Path(__file__).resolve().parents[1]/'runtime/hermes/kis_market_mcp.py', address, home), 15))
                 with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
                     conn.settimeout(2)
                     conn.connect(address)

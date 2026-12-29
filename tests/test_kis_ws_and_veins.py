@@ -12,8 +12,13 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from ops import kis_market_service, kis_market_stream, kis_quote_check, kis_ws_daemon, mnf_ingest, mnf_mcp
-from research.scenarios import krx_dataset
+from runtime.broker import kis_market_service
+from runtime.broker import kis_market_stream
+from runtime.broker import kis_quote_check
+from runtime.broker import kis_ws_daemon
+from runtime.ops import ingest as mnf_ingest
+from runtime.hermes import mnf_mcp
+from lab.scenarios import krx_dataset
 
 KST = ZoneInfo("Asia/Seoul")
 NOW_DT = datetime(2026, 12, 28, 10, 0, 0, tzinfo=KST)

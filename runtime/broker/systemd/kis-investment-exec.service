@@ -1,0 +1,31 @@
+[Unit]
+Description=Investment OS isolated KIS exec service (Gate D / Gate F-dev <=10,000 KRW)
+Requires=kis-investment-exec.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3.12 -I -B /usr/local/lib/kis-investment-exec/runtime/broker/kis_exec_service.py serve
+Environment=KIS_OPERATOR_UID=@OPERATOR_UID@
+LoadCredentialEncrypted=kis-exec.json:/etc/kis-investment-exec/exec.cred
+DynamicUser=yes
+StateDirectory=kis-investment-exec
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=96M
+TasksMax=8

@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from ops.mnf_mcp import draft_mnf_screen, read_mnf_screen_draft, scenario_seed
+from runtime.hermes.mnf_mcp import draft_mnf_screen, read_mnf_screen_draft, scenario_seed
 from test_kis_lean_history import dataset, DAYS, private_file
 
 
@@ -79,7 +79,7 @@ class ScreenTest(unittest.TestCase):
                     raise SystemExit('interrupted after publication')
                 return real_unlink(name, **kwargs)
 
-            with patch('ops.mnf_mcp.os.unlink', side_effect=interrupted_unlink):
+            with patch('runtime.hermes.mnf_mcp.os.unlink', side_effect=interrupted_unlink):
                 try:
                     draft_mnf_screen(root, output, [p.name], '2025-03-31')
                 except SystemExit:

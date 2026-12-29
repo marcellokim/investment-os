@@ -7,7 +7,7 @@ from decimal import Decimal
 import unittest
 from zoneinfo import ZoneInfo
 
-from research import krx_market_rules as krx
+from runtime.core import krx_market_rules as krx
 
 KST = ZoneInfo("Asia/Seoul")
 

@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ops import mnf_mcp
-from research import lessons_backlog
+from runtime.hermes import mnf_mcp
+from runtime.core import lessons_backlog
 
 
 class LessonsBacklogTests(unittest.TestCase):

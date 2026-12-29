@@ -5,14 +5,15 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from research.scenarios import fixtures, journal, rehearsal, runs
-from research.scenarios.data import cutoff, digest, load_dataset, packet, publish, status
-from research.scenarios.fills import protection
-from research.scenarios.model import materialize, split_indices
-from research.scenarios.providers import fdr_daily, normalize_krx
-from research.scenarios.rules import FeatureView, MissingInput, batch, scenario, yaml_file
+from runtime.core import journal
+from lab.scenarios import fixtures, rehearsal, runs
+from lab.scenarios.data import cutoff, digest, load_dataset, packet, publish, status
+from runtime.core.fills import protection
+from lab.scenarios.model import materialize, split_indices
+from lab.scenarios.providers import fdr_daily, normalize_krx
+from lab.scenarios.rules import FeatureView, MissingInput, batch, scenario, yaml_file
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "research/scenarios/examples"
+EXAMPLES = Path(__file__).resolve().parents[1] / "lab/scenarios/examples"
 
 
 class ScenarioTests(unittest.TestCase):
@@ -85,7 +86,7 @@ class ScenarioTests(unittest.TestCase):
         identity = publish(self.root, fixtures.snapshots(), coverage=fixtures.EXAMPLE_COVERAGE)
 
         def fast_runner(workspace):
-            from research.scenarios.data import read
+            from lab.scenarios.data import read
             plan = read(workspace / "input.json")
             return {"fills": [], "equity": [[d, plan["initial_cash"]] for d in plan["days"]]}
 
@@ -122,7 +123,7 @@ class ScenarioTests(unittest.TestCase):
             {**bar, "Code": "00AB10", "ISU_CD": "KR700AB10007", "MarketId": "KSQ"},
         ]
         rev = "a" * 40
-        with patch("research.scenarios.providers._archive", return_value=("https://example.test", b"original", rows)) as read:
+        with patch("lab.scenarios.providers._archive", return_value=("https://example.test", b"original", rows)) as read:
             _, raw, instruments = fdr_daily("2025-03-10", rev)
             self.assertEqual(raw, b"original")
             self.assertEqual(instruments["00AB10"], ("KR700AB10007", "KOSDAQ",
@@ -136,7 +137,7 @@ class ScenarioTests(unittest.TestCase):
         paths = [EXAMPLES / "trend-v1.yaml", bad, EXAMPLES / "reversion-v1.yaml"]
 
         def runner(workspace):
-            from research.scenarios.data import read
+            from lab.scenarios.data import read
             plan = read(workspace / "input.json")
             return {"fills": [], "equity": [[d, plan["initial_cash"]] for d in plan["days"]]}
 

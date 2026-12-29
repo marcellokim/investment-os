@@ -8,7 +8,7 @@ description: >-
 
 # MNF Daily Swing Operations
 
-Follow the canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCTURE_SPEC.md`, and `research/scenarios/mnf-workflow.md`. Never invent or override deterministic rules from prose.
+Follow the canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCTURE_SPEC.md`, and `lab/scenarios/mnf-workflow.md`. Never invent or override deterministic rules from prose.
 
 ## Core Commands
 

@@ -6,7 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from ops import kis_quote_check as check
+from runtime.broker import kis_quote_check as check
 
 
 class Reply:

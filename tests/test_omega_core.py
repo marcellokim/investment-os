@@ -10,11 +10,15 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ops.mnf_delivery import DeliveryQueue
-from research import approval_ledger, kis_contract, mnf, strategy_engine, telemetry
-from research import mnf_operations as mnf_ops
-from research.scenarios import journal
-from research.scenarios.data import write
+from runtime.ops.delivery import DeliveryQueue
+from runtime.core import ledger as approval_ledger
+from runtime.core import kis_contract
+from runtime.core import mnf_cli as mnf
+from runtime.core import strategy_engine
+from runtime.core import telemetry
+from runtime.core import mnf_operations as mnf_ops
+from runtime.core import journal
+from lab.scenarios.data import write
 
 
 class ApprovalLedgerTests(unittest.TestCase):

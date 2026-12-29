@@ -8,7 +8,10 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from research import approval_ledger, mnf, mnf_rules, scenario_ir
+from runtime.core import ledger as approval_ledger
+from runtime.core import mnf_cli as mnf
+from runtime.core import mnf_rules
+from runtime.core import scenario_ir
 from tests.test_mnf_patterns import _make_bars_from_closes
 
 SECRET = b"test-secret-key-at-least-32-bytes-long!"

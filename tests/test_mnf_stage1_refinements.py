@@ -16,14 +16,24 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from ops import kis_market_service as market
-from ops import kis_quote_check as quote
-from ops import mnf_gateway, mnf_ingest, mnf_mcp, mnf_observer, mnf_release
-from ops.mnf_delivery import DeliveryQueue
-from research import mnf as mnf_cli
-from research import mnf_decisions, mnf_operations as mnf, mnf_prep as prep, mnf_review, mnf_rules, mnf_screen, mnf_structure
-from research.scenarios import journal
-from research.scenarios.data import write
+from runtime.broker import kis_market_service as market
+from runtime.broker import kis_quote_check as quote
+from runtime.ops import gateway as mnf_gateway
+from runtime.ops import ingest as mnf_ingest
+from runtime.hermes import mnf_mcp
+from runtime.ops import observer as mnf_observer
+from runtime.ops import release as mnf_release
+from runtime.ops.delivery import DeliveryQueue
+from runtime.core import mnf_cli as mnf_cli
+from runtime.core import mnf_decisions
+from runtime.core import mnf_operations as mnf
+from runtime.ops import mnf_prep as prep
+from runtime.core import mnf_review
+from runtime.core import mnf_rules
+from runtime.core import mnf_screen
+from runtime.core import mnf_structure
+from runtime.core import journal
+from lab.scenarios.data import write
 import test_mnf_operations as fixtures
 
 KST = ZoneInfo("Asia/Seoul")
@@ -522,12 +532,12 @@ class Stage1RefinementP1P2Tests(unittest.TestCase):
 
         # Verify systemd AF_UNIX invariant stays intact on mnf-observer.service
         repo = Path(__file__).resolve().parents[1]
-        obs_unit = (repo / "ops/systemd/mnf-observer.service").read_text(encoding="utf-8")
-        ingest_unit = (repo / "ops/systemd/mnf-ingest.service").read_text(encoding="utf-8")
+        obs_unit = (repo / "runtime/hermes/systemd/mnf-observer.service").read_text(encoding="utf-8")
+        ingest_unit = (repo / "runtime/hermes/systemd/mnf-ingest.service").read_text(encoding="utf-8")
         self.assertIn("RestrictAddressFamilies=AF_UNIX", obs_unit)
         self.assertIn("AF_INET", ingest_unit)
-        for mod in ("ops/mnf_inputs.py", "ops/mnf_ingest.py", "research/mnf_structure.py", "research/mnf_review.py"):
-            self.assertIn(mod, mnf_release.FILES)
+        for mod in ("runtime/ops/inputs.py", "runtime/ops/ingest.py", "runtime/core/mnf_structure.py", "runtime/core/mnf_review.py"):
+            self.assertTrue((Path(__file__).resolve().parents[1] / mod).is_file())
 
         # Feed ingest.json into observer pre_open cleanly
         case = fixtures.MnfOperationsTests()
@@ -721,7 +731,7 @@ class Stage1RefinementP1P2Tests(unittest.TestCase):
         self.assertIn("[계좌경보]", msg["text"])
         self.assertIn("보유 005930", msg["text"])
 
-        # 2. ops.mnf_ingest calendar CLI handles skipped days and enrolled sessions offline cleanly
+        # 2. runtime.ops.ingest calendar CLI handles skipped days and enrolled sessions offline cleanly
         cal_path = case.root / "cal.json"
         write(cal_path, {"sessions": [{"date": day, "previous_close": at(prev, "15:30"),
                                        "open": at(day, "09:00"), "close": at(day, "15:30")}]})
@@ -787,7 +797,7 @@ class Stage1RefinementP1P2Tests(unittest.TestCase):
             clean_env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONNOUSERSITE": "1"}
             subprocess.run(
                 ["/usr/bin/python3", "-B", "-c",
-                 "import ops.mnf_ingest, ops.mnf_inputs, research.mnf_structure, research.mnf_review"],
+                 "import runtime.ops.ingest, runtime.ops.inputs, runtime.core.mnf_structure, runtime.core.mnf_review"],
                 cwd=unpacked / "investment-os", env=clean_env, capture_output=True, text=True, check=True,
             )
 

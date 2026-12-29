@@ -13,17 +13,19 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ops import kis_quote_check as kis
-from ops import mnf_gateway, mnf_mcp, mnf_observer
-from ops.hermes_mnf import presentation
-from ops.mnf_delivery import DeliveryQueue
-from research import mnf as mnf_cli
-from research import mnf_operations as mnf
-from research import mnf_prep as prep
-from research import mnf_rules as rules
-from research.mnf_screen import candidate_metrics
-from research.scenarios import journal
-from research.scenarios.data import write
+from runtime.broker import kis_quote_check as kis
+from runtime.ops import gateway as mnf_gateway
+from runtime.hermes import mnf_mcp
+from runtime.ops import observer as mnf_observer
+from runtime.ops import formatters as presentation
+from runtime.ops.delivery import DeliveryQueue
+from runtime.core import mnf_cli as mnf_cli
+from runtime.core import mnf_operations as mnf
+from runtime.ops import mnf_prep as prep
+from runtime.core import mnf_rules as rules
+from runtime.core.mnf_screen import candidate_metrics
+from runtime.core import journal
+from lab.scenarios.data import write
 import test_mnf_operations as fixtures
 from test_kis_lean_history import DAYS
 
@@ -1048,7 +1050,7 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
             e2e_spec_path = root / "e2e-draft.json"
             write(e2e_spec_path, e2e_spec)
             draft_proc = subprocess.run(
-                ["/usr/bin/python3", "-B", "-m", "research.mnf", "--store", str(store), "draft", str(e2e_spec_path)],
+                ["/usr/bin/python3", "-B", "-m", "runtime.core.mnf_cli", "--store", str(store), "draft", str(e2e_spec_path)],
                 cwd=repo, capture_output=True, text=True, check=True,
             )
             draft_out = json.loads(draft_proc.stdout)
@@ -1057,7 +1059,7 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
             plan_path = root / "e2e-plan.json"
             write(plan_path, draft_out["plan"])
             freeze_proc = subprocess.run(
-                ["/usr/bin/python3", "-B", "-m", "research.mnf", "--store", str(store), "freeze", str(plan_path)],
+                ["/usr/bin/python3", "-B", "-m", "runtime.core.mnf_cli", "--store", str(store), "freeze", str(plan_path)],
                 cwd=repo, capture_output=True, text=True, check=True,
             )
             frozen_out = json.loads(freeze_proc.stdout)
@@ -1161,7 +1163,7 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
                 self.assertFalse(permitted(cmd))
 
     def test_unpacked_release_tarball_runs_rehearse_and_mnf_with_stdlib_only(self):
-        from ops import mnf_release
+        from runtime.ops import release as mnf_release
 
         repo = Path(__file__).resolve().parents[1]
         with TemporaryDirectory() as tmp:
@@ -1197,28 +1199,9 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
                 tar.extractall(unpacked, filter="data")
             bundle = unpacked / "investment-os"
 
-            # Execute rehearse stop-after + backup + resume AND mnf size inside isolated unpacked bundle
+            # Verify runtime-only tarball contains zero lab/ files and imports/runs cleanly with stdlib only
+            self.assertFalse((bundle / "lab").exists())
             clean_env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONNOUSERSITE": "1"}
-            source_store = root / "src-store"
-            restored_store = root / "restored-store"
-            part = subprocess.run(
-                ["/usr/bin/python3", "-B", "-m", "research.scenarios",
-                 "--store", str(source_store), "rehearse", "--stop-after", "4",
-                 "--backup-store", str(restored_store)],
-                cwd=bundle, env=clean_env, capture_output=True, text=True, check=True,
-            )
-            first = json.loads(part.stdout)
-            self.assertEqual(len(first["audit"]), 4)
-            resumed = subprocess.run(
-                ["/usr/bin/python3", "-B", "-m", "research.scenarios",
-                 "--store", str(restored_store), "rehearse"],
-                cwd=bundle, env=clean_env, capture_output=True, text=True, check=True,
-            )
-            final = json.loads(resumed.stdout)
-            self.assertEqual(final["rehearsal_id"], first["rehearsal_id"])
-            self.assertEqual(len(final["audit"]), 7)
-            self.assertEqual(final["live_orders"], 0)
-
             risk_json = root / "risk.json"
             write(risk_json, {
                 "trigger": "100", "cap": "104", "protect": "95", "target": "120",
@@ -1226,25 +1209,26 @@ class ReleaseAndCliBoundaryTests(unittest.TestCase):
                 "max_position_value": "1200", "max_total_exposure": "3000", "existing_exposure": "1000",
             })
             sized = subprocess.run(
-                ["/usr/bin/python3", "-B", "-m", "research.mnf", "size", str(risk_json)],
+                ["/usr/bin/python3", "-B", "-m", "runtime.core.mnf_cli", "size", str(risk_json)],
                 cwd=bundle, env=clean_env, capture_output=True, text=True, check=True,
             )
             self.assertEqual(json.loads(sized.stdout)["quantity"], 10)
 
-            # Confirm observer, gateway, notify, backup and prep import cleanly with stdlib only
+            # Confirm runtime packages import cleanly with stdlib only
             subprocess.run(
                 ["/usr/bin/python3", "-B", "-c",
-                 "import ops.mnf_observer, ops.mnf_gateway, ops.mnf_notify, ops.mnf_backup, research.mnf_prep"],
+                 "import runtime.core.ledger, runtime.core.kis_contract, runtime.ops.observer, "
+                 "runtime.ops.gateway, runtime.ops.notify, runtime.ops.backup, runtime.ops.mnf_prep, runtime.ops.formatters"],
                 cwd=bundle, env=clean_env, capture_output=True, text=True, check=True,
             )
 
     def test_kis_market_install_rejects_bad_arguments(self):
         repo = Path(__file__).resolve().parents[1]
-        proc = subprocess.run(["/bin/bash", str(repo / "ops/kis_market_install.sh"), "--unknown"],
+        proc = subprocess.run(["/bin/bash", str(repo / "runtime/broker/kis_market_install.sh"), "--unknown"],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--operator-user", proc.stderr)
-        empty = subprocess.run(["/bin/bash", str(repo / "ops/kis_market_install.sh"), "--operator-user", ""],
+        empty = subprocess.run(["/bin/bash", str(repo / "runtime/broker/kis_market_install.sh"), "--operator-user", ""],
                                capture_output=True, text=True)
         self.assertEqual(empty.returncode, 2)
         self.assertIn("Invalid operator username", empty.stderr)

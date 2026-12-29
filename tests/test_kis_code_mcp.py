@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 
-from ops import kis_code_mcp as bridge
+from lab.mcp import kis_code_mcp as bridge
 
 EXPECTED_TOOLS = {
     'search_auth_api',

@@ -1,6 +1,6 @@
 import unittest
 
-from research import swing_replay
+from runtime.core import swing_replay
 
 
 PLAN = dict(

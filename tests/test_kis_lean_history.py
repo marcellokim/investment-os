@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from ops.kis_lean_history import load_dataset, verify_result
+from lab.scenarios.kis_lean_history import load_dataset, verify_result
 
 
 CALENDAR = [date(2025, 1, 2) + timedelta(days=i) for i in range(89)]
@@ -182,7 +182,7 @@ class HistoryTest(unittest.TestCase):
                    'PATH': f'{bins}:/usr/bin:/bin', 'DOCKER_HOST': 'tcp://bad.invalid',
                    'KIS_APP_KEY': 'fake', 'KIS_APP_SECRET': 'fake', 'PYTHONPATH': '/untrusted',
                    'DOCKER_CONFIG': '/untrusted'}
-            proc = subprocess.run(['/bin/bash', 'ops/kis_lean_runtime.sh', 'history', str(fake_dataset)],
+            proc = subprocess.run(['/bin/bash', 'lab/scenarios/kis_lean_runtime.sh', 'history', str(fake_dataset)],
                                   env=env, capture_output=True, text=True, check=True)
             output = json.loads(proc.stdout)
             self.assertEqual(set(output['env']), {'HOME', 'PATH', 'LANG', 'DOCKER_HOST'})

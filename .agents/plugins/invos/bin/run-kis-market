@@ -15,4 +15,4 @@ exec env -i \
     "PATH=/usr/bin:/bin" \
     "PYTHON_DOTENV_DISABLED=1" \
     "PYTHONDONTWRITEBYTECODE=1" \
-    "$python_bin" -I -B "$repo_root/ops/kis_market_mcp.py"
+    "$python_bin" -I -B "$repo_root/runtime/hermes/kis_market_mcp.py"

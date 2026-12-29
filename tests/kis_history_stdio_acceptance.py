@@ -22,7 +22,13 @@ DATASET_ID = re.compile(r'kis-history-[a-z0-9_]{8}')
 
 
 def server(module: str) -> StdioServerParameters:
-    path = ROOT / 'ops' / module
+    for rel_dir in ('lab/mcp', 'runtime/hermes', 'runtime/broker'):
+        candidate = ROOT / rel_dir / module
+        if candidate.is_file():
+            path = candidate
+            break
+    else:
+        raise FileNotFoundError(f'MCP module not found: {module}')
     return StdioServerParameters(command='/usr/bin/unshare',
                                  args=['-Urn', '/usr/bin/env', '-i', f'HOME={Path.home()}',
                                        'LANG=C.UTF-8', 'PATH=/usr/bin:/bin',

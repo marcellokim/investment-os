@@ -1,4 +1,4 @@
-"""Verification suite for MNF v1.0.0 spec & production `research.mnf_gate_engine`."""
+"""Verification suite for MNF v1.0.0 spec & production `runtime.core.mnf_gate_engine`."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import json
 import pathlib
 import unittest
 
-from research.mnf_gate_engine import evaluate_route, evaluate_route_detailed, load_canonical_rules
+from runtime.core.mnf_gate_engine import evaluate_route, evaluate_route_detailed, load_canonical_rules
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPEC_DIR = REPO_ROOT / "research/investor-methods/mnf-spec-v1"
+SPEC_DIR = REPO_ROOT / "lab/study/investor-methods/mnf-spec-v1"
 SOURCES_PATH = SPEC_DIR / "MNF_sources.jsonl"
 METHODOLOGY_PATH = SPEC_DIR / "MNF_methodology.md"
 

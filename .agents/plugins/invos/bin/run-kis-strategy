@@ -17,4 +17,4 @@ exec env -i \
     "PATH=/usr/bin:/bin" \
     "PYTHON_DOTENV_DISABLED=1" \
     "PYTHONDONTWRITEBYTECODE=1" \
-    "$python_bin" -I -B "$repo_root/ops/kis_strategy_mcp.py" "$vendor" "$work_dir"
+    "$python_bin" -I -B "$repo_root/lab/mcp/kis_strategy_mcp.py" "$vendor" "$work_dir"

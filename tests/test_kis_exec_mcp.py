@@ -7,8 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ops import kis_exec_mcp, kis_exec_service
-from research import approval_ledger, kis_contract, scenario_ir
+from runtime.broker import kis_exec_mcp
+from runtime.broker import kis_exec_service
+from runtime.core import ledger as approval_ledger
+from runtime.core import kis_contract
+from runtime.core import scenario_ir
 
 SECRET = b"test-narrow-mcp-secret-key-2026!"
 

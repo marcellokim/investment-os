@@ -1,6 +1,6 @@
 import unittest
 
-from ops import kis_strategy_mcp as bridge
+from lab.mcp import kis_strategy_mcp as bridge
 
 
 class StrategyBoundaryTests(unittest.TestCase):

@@ -5,7 +5,7 @@ from copy import deepcopy
 
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
-        from research import mnf_workflow
+        from runtime.core import mnf_workflow
 
         self.workflow = mnf_workflow
         self.fixture = json.loads(mnf_workflow.DEFAULT_FIXTURE.read_text(encoding="utf-8"))

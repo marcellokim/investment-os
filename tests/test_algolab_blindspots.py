@@ -6,9 +6,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from research import kis_contract
-from research.scenarios import fills
-from research.verify.ablation import run_l5_ablation
+from runtime.core import kis_contract
+from runtime.core import fills
+from lab.verify.ablation import run_l5_ablation
 
 
 def _ok_wire(req):
