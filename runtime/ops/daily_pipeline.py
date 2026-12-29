@@ -15,7 +15,7 @@ from runtime.broker import ipc as _ipc
 from runtime.broker.kis_exec_service import ADDRESS as EXEC_SOCKET
 from runtime.broker.kis_market_service import ADDRESS as MARKET_SOCKET
 from runtime.broker.kis_transport import redact_secrets_and_pii
-from runtime.core.common import SEOUL, is_vi_active, locked, now, read, session, write
+from runtime.core.common import SEOUL, is_vi_active, locked, now, read, session, timestamp, write
 from runtime.ops import ingest as mnf_ingest
 from runtime.ops import notify as mnf_notify
 
@@ -140,14 +140,31 @@ def _read_symbol_quotes(market_socket: str | Path, symbols: tuple[str, ...] | li
     return items
 
 
-def _read_ws_snapshot(ws_snapshot_path: Path | None) -> dict:
+WS_STALE_SECONDS = 300
+
+
+def _compute_snapshot_freshness(data: dict, *, reference_at: str | None = None) -> tuple[int | None, bool]:
+    raw_ts = data.get("updated_at") or data.get("last_seen_event_at")
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        return None, True
+    try:
+        ref_dt = timestamp(reference_at or now())
+        upd_dt = timestamp(raw_ts)
+    except ValueError:
+        return None, True
+    age = max(0, int((ref_dt - upd_dt).total_seconds()))
+    return age, age > WS_STALE_SECONDS
+
+
+def _read_ws_snapshot(ws_snapshot_path: Path | None, *, reference_at: str | None = None) -> dict:
     if ws_snapshot_path is None or not Path(ws_snapshot_path).is_file():
-        return {"status": "unavailable", "reason": "ws_snapshot_missing", "order_authorized": False}
+        return {"status": "unavailable", "reason": "ws_snapshot_missing", "age_seconds": None, "stale": True, "order_authorized": False}
     try:
         data = read(Path(ws_snapshot_path))
-        return {"status": "ok", **data, "order_authorized": False}
+        age_seconds, stale = _compute_snapshot_freshness(data, reference_at=reference_at)
+        return {"status": "ok", **data, "age_seconds": age_seconds, "stale": stale, "order_authorized": False}
     except (OSError, ValueError) as exc:
-        return {"status": "unavailable", "reason": str(exc)[:160], "order_authorized": False}
+        return {"status": "unavailable", "reason": str(exc)[:160], "age_seconds": None, "stale": True, "order_authorized": False}
 
 
 def _persist_daily(store: Path, day_iso: str, stem: str, payload: dict, markdown: str) -> dict[str, str]:
@@ -208,9 +225,21 @@ def _format_pre_open_md(report: dict) -> str:
 
 
 def _format_intraday_md(report: dict) -> str:
+    ws_snap = report.get("ws_snapshot") or {}
+    ws_status = ws_snap.get("status", "unavailable")
+    if ws_status == "ok":
+        age = ws_snap.get("age_seconds")
+        if age is None:
+            ws_label = "ok (시각 미확인 · stale)"
+        elif ws_snap.get("stale"):
+            ws_label = f"ok (지연 {age // 60}분 · stale)"
+        else:
+            ws_label = f"ok (실시간 · {age}초 전)"
+    else:
+        ws_label = ws_status
     lines = [
         f"# Investment OS · 장중 점검 · {report['day']} {report['observed_at'][11:16]} KST",
-        f"- WS 스냅샷: {(report.get('ws_snapshot') or {}).get('status', 'unavailable')}",
+        f"- WS 스냅샷: {ws_label}",
         "",
         "## 관심 종목 시세/VI",
     ]
@@ -350,7 +379,7 @@ def run_intraday_check(
     hhmm = datetime.fromisoformat(observed).astimezone(SEOUL).strftime("%H%M")
     yyyymmdd = target_day.replace("-", "")
 
-    ws_snap = _read_ws_snapshot(ws_snapshot_path)
+    ws_snap = _read_ws_snapshot(ws_snapshot_path, reference_at=observed)
     quotes = _read_symbol_quotes(market_socket, watch, caller=socket_caller)
     fills = _read_daily_fills(exec_socket, yyyymmdd, yyyymmdd, caller=socket_caller)
     report = {

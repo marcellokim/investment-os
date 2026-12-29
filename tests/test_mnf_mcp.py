@@ -19,7 +19,7 @@ from test_kis_lean_history import dataset, DAYS
 
 class MnfMcpTest(unittest.TestCase):
     def test_live_stream_state_does_not_use_offline_fixture_status(self):
-        result = monitor_health()
+        result = monitor_health(snapshot_path=Path('/nonexistent/kis-market-ws/snapshot.json'))
         self.assertEqual(result['state'], 'blocked')
         self.assertIsNone(result['last_event_at'])
         self.assertFalse(result['stream_active'])

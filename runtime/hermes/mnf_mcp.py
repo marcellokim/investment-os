@@ -459,17 +459,31 @@ def orderbook_tool(symbol: str, *, fetch=None) -> dict:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
-def monitor_health(snapshot_path: Path | None = None) -> dict:
-    target = snapshot_path if snapshot_path is not None else Path('/run/kis-market-ws/snapshot.json')
-    try:
-        if target.is_file():
-            data = json.loads(target.read_text(encoding='utf-8'))
-            if (isinstance(data, dict)
-                    and data.get('transport') == 'ws_plaintext_public_quote_only'
-                    and data.get('order_authorized') is False):
-                return data
-    except (OSError, ValueError, TypeError):
-        pass
+def monitor_health(snapshot_path: Path | None = None, *, reference_at: str | None = None) -> dict:
+    from runtime.ops import daily_pipeline
+
+    candidates = (
+        [snapshot_path]
+        if snapshot_path is not None
+        else [
+            Path('/run/kis-market-ws/snapshot.json'),
+            Path(__file__).resolve().parents[2] / '.local' / 'ws' / 'snapshot.json',
+        ]
+    )
+    for target in candidates:
+        try:
+            if target.is_file():
+                data = json.loads(target.read_text(encoding='utf-8'))
+                if (isinstance(data, dict)
+                        and data.get('transport') == 'ws_plaintext_public_quote_only'
+                        and data.get('order_authorized') is False):
+                    age_seconds, stale = daily_pipeline._compute_snapshot_freshness(data, reference_at=reference_at)
+                    enriched = {**data, 'age_seconds': age_seconds, 'stale': stale, 'snapshot_path': str(target)}
+                    if stale and enriched.get('state') == 'ok':
+                        enriched['state'] = 'stale'
+                    return enriched
+        except (OSError, ValueError, TypeError):
+            pass
     return {'state': 'blocked', 'scope': 'KRX public KIS WebSocket', 'stream_active': False,
             'reason': 'verified secure live transport not configured', 'last_event_at': None}
 

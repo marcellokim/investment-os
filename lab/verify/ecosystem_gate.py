@@ -155,7 +155,7 @@ def run_l8_ecosystem_integration(
             except kis_market_stream.ProtocolError:
                 bad_rejected = True
 
-            mon = mnf_mcp.monitor_health()
+            mon = mnf_mcp.monitor_health(snapshot_path=Path("/nonexistent/kis-market-ws/snapshot.json"))
             ws_ok = (
                 ack_msg is not None and ack_msg.kind == "ack"
                 and ping_msg.kind == "ping"

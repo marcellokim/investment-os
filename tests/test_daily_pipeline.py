@@ -235,6 +235,46 @@ class DailyPipelinePhase2Tests(unittest.TestCase):
             self.assertEqual(res["sector_leaders"]["source"], "cached")
             self.assertFalse(res["order_authorized"])
 
+    def test_ws_snapshot_freshness_and_monitor_health_enrichment(self):
+        with TemporaryDirectory() as tmp:
+            snap_path = Path(tmp) / "snapshot.json"
+            snap_path.write_text(
+                json.dumps({
+                    "state": "ok",
+                    "transport": "ws_plaintext_public_quote_only",
+                    "updated_at": "2026-12-29T10:00:00+09:00",
+                    "order_authorized": False,
+                }),
+                encoding="utf-8",
+            )
+            fresh = daily_pipeline._read_ws_snapshot(snap_path, reference_at="2026-12-29T10:00:45+09:00")
+            self.assertEqual(fresh["age_seconds"], 45)
+            self.assertFalse(fresh["stale"])
+
+            stale = daily_pipeline._read_ws_snapshot(snap_path, reference_at="2026-12-29T12:58:00+09:00")
+            self.assertEqual(stale["age_seconds"], 10680)
+            self.assertTrue(stale["stale"])
+
+            health_fresh = mnf_mcp.monitor_health(snapshot_path=snap_path, reference_at="2026-12-29T10:00:45+09:00")
+            self.assertEqual(health_fresh["state"], "ok")
+            self.assertFalse(health_fresh["stale"])
+            self.assertEqual(health_fresh["age_seconds"], 45)
+
+            health_stale = mnf_mcp.monitor_health(snapshot_path=snap_path, reference_at="2026-12-29T12:58:00+09:00")
+            self.assertEqual(health_stale["state"], "stale")
+            self.assertTrue(health_stale["stale"])
+            self.assertEqual(health_stale["age_seconds"], 10680)
+            self.assertFalse(health_stale["order_authorized"])
+
+            md = daily_pipeline._format_intraday_md({
+                "day": "2026-12-29",
+                "observed_at": "2026-12-29T12:58:00+09:00",
+                "ws_snapshot": stale,
+                "quotes": [],
+                "daily_fills": {"status": "ok", "tot_ord_qty": "0", "tot_ccld_qty": "0", "row_count": 0},
+            })
+            self.assertIn("지연 178분 · stale", md)
+
 
 if __name__ == "__main__":
     unittest.main()
