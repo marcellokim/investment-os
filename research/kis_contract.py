@@ -814,6 +814,18 @@ class KISContractExecutor:
             qty = int(row.get("ord_qty", row.get("ORD_QTY", 0)))
             filled = int(row.get("tot_ccld_qty", row.get("TOT_CCLD_QTY", 0)))
             canceled = int(row.get("cncl_cfrm_qty", row.get("CNCL_CFRM_QTY", 0)))
+            rmn_raw = row.get("rmn_qty", row.get("RMN_QTY"))
+            if rmn_raw is not None and str(rmn_raw).strip() != "":
+                rmn = _nonneg_int(int(rmn_raw), "rmn_qty")
+                # Live KIS TTTC0081R may keep cncl_cfrm_qty="0" on canceled parents while setting rmn_qty="0".
+                canceled = max(canceled, max(0, qty - filled - rmn))
+            orgn_odno = str(row.get("orgn_odno") or row.get("ORGN_ODNO") or "").strip()
+            dvsn_name = str(row.get("sll_buy_dvsn_cd_name") or "").strip()
+            is_cancel_order = bool(
+                orgn_odno and ("취소" in dvsn_name or str(row.get("cncl_yn") or "").strip().upper() == "Y")
+            )
+            if is_cancel_order:
+                canceled = max(canceled, max(0, qty - filled))
             side_code = str(row.get("sll_buy_dvsn_cd") or row.get("SLL_BUY_DVSN_CD") or "")
             side = "sell" if side_code == "01" else ("buy" if side_code == "02" else str(row.get("side", "")))
             client_id = row.get("client_id")
@@ -829,10 +841,10 @@ class KISContractExecutor:
                     )
 
             state = reconcile_exit(qty, qty, filled=filled, canceled=canceled)
-            if client_id is None and odno not in self.orders:
+            if client_id is None and odno not in self.orders and not is_cancel_order:
                 untracked_orders.append(odno)
 
-            self.orders[odno] = {
+            order_entry = {
                 "odno": odno,
                 "orgno": str(row.get("ord_gno_brno") or row.get("ORD_GNO_BRNO") or ""),
                 "client_id": client_id,
@@ -843,6 +855,10 @@ class KISContractExecutor:
                 "canceled": canceled,
                 "active": state["active"],
             }
+            if is_cancel_order:
+                order_entry["is_cancel_order"] = True
+                order_entry["orgn_odno"] = orgn_odno
+            self.orders[odno] = order_entry
             if client_id in self.uncertain_intents:
                 intent = self.uncertain_intents.pop(client_id)
                 matched_uncertain.append(client_id)

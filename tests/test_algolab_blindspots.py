@@ -136,6 +136,52 @@ class AlgoLabBlindspotsTest(unittest.TestCase):
         self.assertIn("ex_top2_return_pct", sample)
         self.assertIn("outlier_dependency_ratio", sample)
 
+    def test_live_kis_tttc0081r_cancel_semantics_rmn_qty(self) -> None:
+        """Replay real KIS TTTC0081R cancel shape: parent keeps cncl_cfrm_qty=0 with rmn_qty=0."""
+        def cancel_wire(req):
+            if req["path"] == kis_contract.ENDPOINT_DAILY_CCLD:
+                return {
+                    "rt_cd": "0",
+                    "tr_cont": "D",
+                    "output1": [
+                        {
+                            "odno": "0007432100",
+                            "orgn_odno": "0006621100",
+                            "ord_gno_brno": "91257",
+                            "sll_buy_dvsn_cd": "02",
+                            "sll_buy_dvsn_cd_name": "매수취소*",
+                            "pdno": "005880",
+                            "ord_qty": "1",
+                            "tot_ccld_qty": "0",
+                            "cncl_cfrm_qty": "0",
+                            "rmn_qty": "0",
+                        },
+                        {
+                            "odno": "0006621100",
+                            "orgn_odno": "",
+                            "ord_gno_brno": "91257",
+                            "sll_buy_dvsn_cd": "02",
+                            "sll_buy_dvsn_cd_name": "현금매수",
+                            "pdno": "005880",
+                            "ord_qty": "1",
+                            "tot_ccld_qty": "0",
+                            "cncl_cfrm_qty": "0",
+                            "rmn_qty": "0",
+                        },
+                    ],
+                }
+            return {"rt_cd": "0", "tr_cont": "D", "output1": []}
+
+        ex = kis_contract.KISContractExecutor(cancel_wire, "12345678", "01", require_approval_for_buy=False)
+        rec = ex.reconcile_account("20261229", "20261229", at="2026-12-29T10:42:00+09:00")
+        self.assertEqual(rec["orders"]["0006621100"]["active"], 0)
+        self.assertEqual(rec["orders"]["0006621100"]["canceled"], 1)
+        self.assertEqual(rec["orders"]["0007432100"]["active"], 0)
+        self.assertTrue(rec["orders"]["0007432100"]["is_cancel_order"])
+        self.assertEqual(ex.open_order_reserved_qty("005880"), 0)
+        self.assertTrue(ex.can_close_trade("005880")["allowed"])
+        self.assertEqual(rec["untracked_orders"], ["0006621100"])
+
 
 if __name__ == "__main__":
     unittest.main()

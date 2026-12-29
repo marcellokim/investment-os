@@ -354,7 +354,7 @@ class NarrowExecMcpAndServiceTest(unittest.TestCase):
                     "tr_cont": "M",
                     "ctx_area_fk100": "12345678^01^N^N^01^01^N^   ",
                     "ctx_area_nk100": "NEXTKEY999   ",
-                    "output1": [],
+                    "output1": [{"ctac_tlno": "01000001111", "inqr_ip_addr": "198.51.100.7"}],
                     "msg1": "ok for account 12345678 and key my-app-key",
                 }
 
@@ -367,10 +367,14 @@ class NarrowExecMcpAndServiceTest(unittest.TestCase):
             bal_json = json.dumps(bal)
             self.assertNotIn("12345678", bal_json)
             self.assertNotIn("my-app-key", bal_json)
+            self.assertNotIn("01000001111", bal_json)
+            self.assertNotIn("198.51.100.7", bal_json)
             self.assertNotIn("ctx_area_fk100", bal["response"])
             self.assertNotIn("ctx_area_nk100", bal["response"])
             self.assertIn("[REDACTED_CANO]", bal["response"]["msg1"])
             self.assertIn("[REDACTED]", bal["response"]["msg1"])
+            self.assertEqual(bal["response"]["output1"][0]["ctac_tlno"], "[REDACTED_PII]")
+            self.assertEqual(bal["response"]["output1"][0]["inqr_ip_addr"], "[REDACTED_PII]")
             cursor = bal["response"]["page_cursor"]
             self.assertTrue(isinstance(cursor, str) and cursor.startswith("cur-"))
 

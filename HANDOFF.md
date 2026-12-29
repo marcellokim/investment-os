@@ -6,6 +6,13 @@ Antigravity CLI (`agy`)는 WSL의 `/home/marce/investment-os`에서 개발·연�
 
 ## 현재 작업
 
+- **`Gate F-dev` 실전 풀 사이클 검증 완료 및 `TTTC0081R` 취소 대사/PII 마스킹 패치 · 2026-12-29 10:22–10:41 KST:**
+  - `ops/kis_exec_service.py`에 공식 `/uapi/hashkey` 헤더(`Bearer` 포함, TLS 구간 선택적 fallback)와 무재입력 모드 전환 `set-mode`를 반영해 실전 풀 사이클 통과(`order_authorized: False`, 손실 `0원`):
+    - `dev-order` (`TTTC0012U`, `005880` 대한해운 `1주` 지정가 `00` `1,800원`): `rt_cd: "0"` (`APBK0013`), `ODNO: 0006621100`, 즉시 자동 재잠금(`dev_live_locked: true`).
+    - `dev-cancel` (`TTTC0013U`, 원주문 `0006621100` `1주` 취소): `rt_cd: "0"` (`APBK0013`), 취소 주문번호 `0007432100`, 즉시 자동 재잠금.
+    - `daily-fills` 대사: 원주문·취소행 모두 `rmn_qty: "0"`, `tot_ord_qty: "0"`, `tot_ccld_qty: "0"`, `balance` 예수금 `50,000원`·보유 `0건`, 키 재입력 없이 `account-read-only` 원복 완료.
+  - 실전 응답에서 포착한 2건 즉시 패치(실계좌번호·전화번호·IP·토큰 미기록): ① [research/kis_contract.py](research/kis_contract.py) `reconcile_account()`가 `rmn_qty` 및 `orgn_odno` 취소행(`매수취소*`)으로 취소 완료를 `active=0`으로 대사하도록 보강 ② [ops/kis_exec_service.py](ops/kis_exec_service.py) `_redact_obj()`에 `ctac_tlno`·`inqr_ip_addr`·`ip_addr`·`phone_number` → `"[REDACTED_PII]"` 마스킹 추가.
+
 - **`Gate D` 실전 읽기 검증 및 `CANO` 마스킹 하드닝 (`account-read-only`) · 2026-12-28 23:40–23:41 KST:**
   - 소유자 터미널에서 `kis-investment-market` 갱신(`health: ok`, 기존 `market.cred` 보존) 및 `kis-investment-exec` 설치 완료.
   - 실전 조회 통과(`order_authorized: False`, 실주문 0건): `balance` (`TTTC8434R`, `rt_cd: "0"`, 예수금 `50,000원`, 보유 `0건`, 대출 `0원`), `daily-fills --start-date 20261228 --end-date 20261228` (`TTTC0081R`, `rt_cd: "0"`, 체결 `0건`).

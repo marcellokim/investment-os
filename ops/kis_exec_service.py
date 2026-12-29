@@ -6,7 +6,8 @@ Security model mirrors `ops/kis_market_service.py`:
 - Immutable dev-micro-live hard caps:
     * DEV_MAX_ORDER_KRW = 10_000
     * DEV_MAX_QTY = 1
-    * DEV_ALLOWED_ORDER_TYPE = "00" (limit only)
+    * DEV_ALLOWED_ORDER_TYPE = "00"
+SENSITIVE_PII_KEYS = frozenset({"ctac_tlno", "inqr_ip_addr", "ip_addr", "phone_number"}) (limit only)
     * Requires valid KRX tick, hashkey header, and one-time owner confirmation token.
     * Auto-relocks permanently (`dev-live-lock`) after 1 order/cancel cycle completes.
 - Full dependency injection (`transport`) allows 100% offline unit verification.
@@ -63,6 +64,7 @@ ALLOWED_MODES = frozenset({"account-read-only", "dev-micro-live"})
 DEV_MAX_ORDER_KRW = 10_000
 DEV_MAX_QTY = 1
 DEV_ALLOWED_ORDER_TYPE = "00"
+SENSITIVE_PII_KEYS = frozenset({"ctac_tlno", "inqr_ip_addr", "ip_addr", "phone_number"})
 
 
 class ExecServiceError(ValueError):
@@ -272,7 +274,13 @@ class ExecService:
         if isinstance(obj, list):
             return [self._redact_obj(item) for item in obj]
         if isinstance(obj, dict):
-            return {k: self._redact_obj(v) for k, v in obj.items()}
+            redacted_dict: dict = {}
+            for k, v in obj.items():
+                if isinstance(k, str) and k.lower() in SENSITIVE_PII_KEYS and isinstance(v, str) and v.strip():
+                    redacted_dict[k] = "[REDACTED_PII]"
+                else:
+                    redacted_dict[k] = self._redact_obj(v)
+            return redacted_dict
         return obj
 
     def _sanitize_response(self, op: str, resp: object) -> dict:
