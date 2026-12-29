@@ -21,7 +21,9 @@ Reference `docs/09_KIS_LOCAL_SETUP.md` and `docs/10_KIS_CAPABILITY_MATRIX.md` fo
 
 ## Prohibited Actions
 
-- Never register or invoke `kis-trading-mcp` or any account/order/amend/cancel endpoint.
+- Never register or invoke `read_account_balance`, `read_daily_fills`, `run_pre_open_brief`, `run_intraday_check`, `run_post_close_review` (`order_authorized: false`, read-only local sockets only).
+
+`kis-trading-mcp` or any account/order/amend/cancel endpoint.
 - Never request, read, print, or store KIS `APP KEY`, `APP SECRET`, or tokens in chat, Git, or logs.
 - Never treat retrieval timestamps (`fetched_at`) as exchange execution timestamps or mix intraday snapshots with confirmed daily closes.
 - Keep `tradingview` disabled unless the CIO explicitly re-approves it.

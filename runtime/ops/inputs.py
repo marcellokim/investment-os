@@ -212,6 +212,27 @@ def _krx_rows(market, day, key, *, master=False):
     return _krx_capture(market, day, key, master=master)[1]
 
 
+def krx_daily_rows(market, day, key):
+    """Fetch validated KRX daily trading rows for sector/leader ranking."""
+    return _krx_rows(market, day, key, master=False)
+
+
+def kis_industry_catalog(market):
+    """Return `(master_rows, industry_names)` from official KIS instrument & industry masters."""
+    name, width, _ = MARKETS[market]
+    rows = _master_rows(_master(name), width)
+    names = {}
+    try:
+        for line in _master('idxcode').splitlines():
+            code = line[1:5].decode('ascii')
+            label = line[5:45].decode('cp949').strip()
+            if CODE.fullmatch(code) and label:
+                names[code] = label
+    except UnicodeError as exc:
+        raise InputError('invalid_data', 'KIS industry catalog encoding is invalid') from exc
+    return rows, names
+
+
 def _integer(raw):
     if raw in (None, '', '-'):
         return None

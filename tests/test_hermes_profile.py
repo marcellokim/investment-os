@@ -29,6 +29,11 @@ EXPECTED_MNF_OBS_TOOLS = {
     "list_dev_backlog",
     "evaluate_event_gap_options",
     "compile_scenario_ir",
+    "read_account_balance",
+    "read_daily_fills",
+    "run_pre_open_brief",
+    "run_intraday_check",
+    "run_post_close_review",
 }
 EXPECTED_KIS_CODE_TOOLS = {
     "search_etfetn_api",
@@ -111,6 +116,7 @@ class HermesProfileTests(unittest.TestCase):
 
         mcp = cfg["mcp_servers"]
         self.assertNotIn("kis-trading-mcp", mcp)
+        self.assertIs(mcp["kis-exec"]["enabled"], False)
         self.assertIs(mcp["tradingview"]["enabled"], False)
 
         mnf_obs = mcp["mnf-observation"]

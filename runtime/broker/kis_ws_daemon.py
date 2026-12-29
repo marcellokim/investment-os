@@ -418,24 +418,53 @@ def stdlib_ws_connect(url: str) -> _StdlibWSClient:
     return _StdlibWSClient(url)
 
 
+DEFAULT_WATCH_SYMBOLS = ("005930", "000660", "005380", "035420")
+SEOUL = ZoneInfo("Asia/Seoul")
+
+
+def _seconds_until_kst(hhmm: str, *, now_dt: datetime | None = None) -> int:
+    """Return bounded seconds (1..28800) until the next HH:MM Asia/Seoul cutoff today."""
+    if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", hhmm):
+        raise ValueError("--until-kst requires HH:MM in 24h format")
+    current = (now_dt or datetime.now(SEOUL)).astimezone(SEOUL)
+    hh, mm = map(int, hhmm.split(":"))
+    target = current.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    delta = int((target - current).total_seconds())
+    return max(0, min(delta, 28800))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--symbols", nargs="+", required=True, help="1..20 six-digit KRX stock codes")
+    parser.add_argument("--symbols", nargs="*", default=None, help="1..20 six-digit KRX stock codes")
     parser.add_argument("--snapshot", type=Path, default=DEFAULT_SNAPSHOT_PATH)
     parser.add_argument("--write-initial-snapshot", action="store_true",
                         help="write an offline status snapshot and exit without opening a socket")
-    parser.add_argument("--live-seconds", type=int, default=15, help="bounded live listen duration (1..300)")
+    parser.add_argument("--live-seconds", type=int, default=15, help="bounded live listen duration (1..28800)")
+    parser.add_argument("--until-kst", default="", help="stop cleanly at HH:MM Asia/Seoul (e.g. 15:35)")
     parser.add_argument("--attempts", type=int, default=1, help="bounded reconnect attempts (1..5)")
     args = parser.parse_args(argv)
-    if not (1 <= args.live_seconds <= 300 and 1 <= args.attempts <= 5):
-        parser.error("--live-seconds must be 1..300 and --attempts must be 1..5")
-    daemon = PublicQuoteDaemon(args.symbols, snapshot_path=args.snapshot)
+    symbols = list(args.symbols) if args.symbols else list(DEFAULT_WATCH_SYMBOLS)
+    if not (1 <= args.live_seconds <= 28800 and 1 <= args.attempts <= 5):
+        parser.error("--live-seconds must be 1..28800 and --attempts must be 1..5")
+    listen_seconds = args.live_seconds
+    if args.until_kst:
+        try:
+            remaining = _seconds_until_kst(args.until_kst)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if remaining == 0:
+            daemon = PublicQuoteDaemon(symbols, snapshot_path=args.snapshot)
+            daemon.write_snapshot()
+            print(json.dumps({"status": "after_cutoff_stopped", "until_kst": args.until_kst, "order_authorized": False}, ensure_ascii=False))
+            return 0
+        listen_seconds = remaining
+    daemon = PublicQuoteDaemon(symbols, snapshot_path=args.snapshot)
     if args.write_initial_snapshot:
         path = daemon.write_snapshot()
         print(json.dumps({"status": "ok", "snapshot": str(path), "order_authorized": False}, ensure_ascii=False))
         return 0
     snap = asyncio.run(daemon.run_once(
-        stdlib_ws_connect, attempts=args.attempts, session_seconds=args.live_seconds
+        stdlib_ws_connect, attempts=args.attempts, session_seconds=listen_seconds
     ))
     print(json.dumps(snap, ensure_ascii=False))
     return 0

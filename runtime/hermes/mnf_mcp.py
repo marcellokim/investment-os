@@ -746,7 +746,90 @@ def main() -> None:
         """Validate an Executable Scenario IR and emit its quant compiler config."""
         return compile_scenario_ir_tool(ir_doc)
 
+    @mcp.tool()
+    def read_account_balance() -> dict:
+        """Read Gate D read-only account balance via local AF_UNIX socket (never orders)."""
+        return read_account_balance_tool()
+
+    @mcp.tool()
+    def read_daily_fills(start_date: str, end_date: str) -> dict:
+        """Read Gate D read-only daily orders/fills via local AF_UNIX socket (YYYYMMDD)."""
+        return read_daily_fills_tool(start_date, end_date)
+
+    @mcp.tool()
+    def run_pre_open_brief(day: str = '', symbols: str = '', store: str = '') -> dict:
+        """Run one-stop read-only pre-open briefing (KRX sectors, DART, ECB, KIS, Gate D)."""
+        return pre_open_brief_tool(day=day, symbols=symbols, store=store)
+
+    @mcp.tool()
+    def run_intraday_check(day: str = '', symbols: str = '', store: str = '') -> dict:
+        """Run one-stop read-only intraday check (WS snapshot, quotes/VI, Gate D fills)."""
+        return intraday_check_tool(day=day, symbols=symbols, store=store)
+
+    @mcp.tool()
+    def run_post_close_review(day: str = '', symbols: str = '', store: str = '') -> dict:
+        """Run one-stop read-only post-close review draft (indices, Gate D reconciliation)."""
+        return post_close_review_tool(day=day, symbols=symbols, store=store)
+
     mcp.run(transport='stdio')
+
+
+def _parse_symbols_csv(raw: str) -> list[str] | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    parts = [p.strip() for p in raw.replace(',', ' ').split() if p.strip()]
+    if not parts or any(not re.fullmatch(r'[0-9]{6}', s) for s in parts) or len(parts) > 20:
+        raise ValueError('symbols must be 1..20 six-digit KRX codes')
+    return parts
+
+
+def read_account_balance_tool(*, exec_socket: str | Path | None = None, socket_caller=None) -> dict:
+    """Read Gate D read-only account balance via local AF_UNIX socket (zero order capability)."""
+    from runtime.ops import daily_pipeline
+
+    return daily_pipeline._read_account_balance(
+        exec_socket or daily_pipeline.EXEC_SOCKET, caller=socket_caller
+    )
+
+
+def read_daily_fills_tool(
+    start_date: str, end_date: str, *, exec_socket: str | Path | None = None, socket_caller=None
+) -> dict:
+    """Read Gate D read-only daily orders/fills via local AF_UNIX socket."""
+    from runtime.ops import daily_pipeline
+
+    if not (re.fullmatch(r'[0-9]{8}', start_date) and re.fullmatch(r'[0-9]{8}', end_date) and start_date <= end_date):
+        return {'status': 'invalid_request', 'reason': 'dates must be YYYYMMDD with start <= end', 'order_authorized': False}
+    return daily_pipeline._read_daily_fills(
+        exec_socket or daily_pipeline.EXEC_SOCKET, start_date, end_date, caller=socket_caller
+    )
+
+
+def pre_open_brief_tool(day: str = '', symbols: str = '', store: str = '') -> dict:
+    """Run one-stop read-only pre-open briefing pipeline."""
+    from runtime.ops import daily_pipeline
+
+    target_store = Path(store).resolve() if store.strip() else daily_pipeline.DEFAULT_DAILY_STORE
+    parsed_syms = _parse_symbols_csv(symbols)
+    return daily_pipeline.run_pre_open_brief(target_store, day.strip() or None, symbols=parsed_syms, notify=False)
+
+
+def intraday_check_tool(day: str = '', symbols: str = '', store: str = '') -> dict:
+    """Run one-stop read-only intraday check pipeline."""
+    from runtime.ops import daily_pipeline
+
+    target_store = Path(store).resolve() if store.strip() else daily_pipeline.DEFAULT_DAILY_STORE
+    parsed_syms = _parse_symbols_csv(symbols)
+    return daily_pipeline.run_intraday_check(target_store, day.strip() or None, symbols=parsed_syms)
+
+
+def post_close_review_tool(day: str = '', symbols: str = '', store: str = '') -> dict:
+    """Run one-stop read-only post-close review draft pipeline."""
+    from runtime.ops import daily_pipeline
+
+    target_store = Path(store).resolve() if store.strip() else daily_pipeline.DEFAULT_DAILY_STORE
+    parsed_syms = _parse_symbols_csv(symbols)
+    return daily_pipeline.run_post_close_review(target_store, day.strip() or None, symbols=parsed_syms, notify=False)
 
 
 if __name__ == '__main__':

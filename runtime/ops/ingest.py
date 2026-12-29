@@ -306,6 +306,108 @@ def _resolve_session_args(args) -> tuple[str, str, list[str]] | None:
     return session(args.day), session(args.prior_session), symbols
 
 
+def collect_sector_leaders(
+    prior_date: date,
+    krx_key: str,
+    *,
+    inputs_mod=None,
+    markets: tuple[str, ...] = ("KOSPI", "KOSDAQ"),
+    min_turnover_krw: int = 0,
+) -> dict:
+    """Fetch KIS industry catalog + KRX daily rows and rank top sectors/leaders."""
+    mod = inputs_mod or mnf_inputs
+    if not krx_key:
+        return {"status": "unavailable", "reason": "missing_krx_api_key", "order_authorized": False}
+    result: dict[str, object] = {}
+    ok_count = 0
+    for market in markets:
+        try:
+            master_rows, industry_names = mod.kis_industry_catalog(market)
+            krx_rows = mod.krx_daily_rows(market, prior_date, krx_key)
+            ranked = rank_krx_sectors_and_leaders(
+                master_rows,
+                krx_rows,
+                industry_names,
+                market=market,
+                min_turnover_krw=min_turnover_krw,
+            )
+            result[market] = {"status": "ok", **ranked}
+            ok_count += 1
+        except (mod.InputError, ValueError, OSError) as exc:
+            result[market] = {"status": "unavailable", "reason": str(exc)[:160], "order_authorized": False}
+    status = "ok" if ok_count == len(markets) else ("partial" if ok_count > 0 else "unavailable")
+    return {"status": status, "observed_date": prior_date.isoformat(), **result, "order_authorized": False}
+
+
+def run_ingest(
+    store: Path,
+    day_iso: str,
+    prior_iso: str,
+    *,
+    symbols: list[str] | tuple[str, ...] = (),
+    fx: list[str] | tuple[str, ...] = ("USD",),
+    env_file: Path | None = DEFAULT_USER_ENV,
+    inputs_mod=None,
+    fetched_at: str | None = None,
+) -> tuple[Path, dict]:
+    """Execute isolated read-only external ingest (KRX breadth + sector_leaders + DART + ECB)."""
+    mod = inputs_mod or mnf_inputs
+    day_iso = session(day_iso)
+    prior_iso = session(prior_iso)
+    prior_date = date.fromisoformat(prior_iso)
+    target_symbols = list(symbols)
+    file_env = load_private_env_file(env_file) if env_file else {}
+    fetched = fetched_at or now()
+
+    krx_res = None
+    sector_leaders = None
+    krx_key = os.environ.get("KRX_API_KEY") or file_env.get("KRX_API_KEY", "")
+    if krx_key:
+        try:
+            krx_res = mod.krx_verify(prior_date, krx_key)
+        except mod.InputError as exc:
+            krx_res = exc.result()
+        sector_leaders = collect_sector_leaders(prior_date, krx_key, inputs_mod=mod)
+    else:
+        sector_leaders = {"status": "unavailable", "reason": "missing_krx_api_key", "order_authorized": False}
+
+    dart_excs: list[dict] = []
+    dart_key = os.environ.get("OPENDART_API_KEY") or file_env.get("OPENDART_API_KEY", "")
+    if target_symbols and dart_key:
+        corp_map = {}
+        for sym in target_symbols:
+            try:
+                corp_map[sym] = mod.dart_corp(sym, dart_key)["corp_code"]
+            except mod.InputError:
+                continue
+        dart_excs = collect_dart_exceptions(
+            target_symbols,
+            prior_date - timedelta(days=3),
+            date.fromisoformat(day_iso),
+            corp_map=corp_map,
+            fetch_filings=lambda corp, s, e: mod.dart_filings(corp, s, e, dart_key),
+            fetched_at=fetched,
+        )
+
+    fx_map = {}
+    for ccy in fx:
+        try:
+            fx_map[ccy] = mod.ecb_fx(ccy, prior_date)
+        except mod.InputError as exc:
+            fx_map[ccy] = exc.result()
+
+    snap = build_ingest_snapshot(
+        day_iso,
+        krx_breadth=krx_res,
+        sector_leaders=sector_leaders,
+        dart_exceptions=dart_excs,
+        ecb_fx=fx_map,
+        fetched_at=fetched,
+    )
+    out_path = save_ingest_snapshot(store.resolve(), day_iso, snap)
+    return out_path, snap
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", required=True, type=Path)
@@ -319,59 +421,27 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        file_env = load_private_env_file(args.env_file) if args.env_file else {}
         resolved = _resolve_session_args(args)
+        if resolved is None:
+            return 0
+        day_iso, prior_iso, target_symbols = resolved
+        out_path, snap = run_ingest(
+            args.store.resolve(),
+            day_iso,
+            prior_iso,
+            symbols=target_symbols,
+            fx=args.fx,
+            env_file=args.env_file,
+        )
     except ValueError as exc:
         parser.error(str(exc))
-    if resolved is None:
-        return 0
-    day_iso, prior_iso, target_symbols = resolved
-    prior_date = date.fromisoformat(prior_iso)
-    fetched = now()
-
-    krx_res = None
-    krx_key = os.environ.get("KRX_API_KEY") or file_env.get("KRX_API_KEY", "")
-    if krx_key:
-        try:
-            krx_res = mnf_inputs.krx_verify(prior_date, krx_key)
-        except mnf_inputs.InputError as exc:
-            krx_res = exc.result()
-
-    dart_excs: list[dict] = []
-    dart_key = os.environ.get("OPENDART_API_KEY") or file_env.get("OPENDART_API_KEY", "")
-    if target_symbols and dart_key:
-        corp_map = {}
-        for sym in target_symbols:
-            try:
-                corp_map[sym] = mnf_inputs.dart_corp(sym, dart_key)["corp_code"]
-            except mnf_inputs.InputError:
-                continue
-        dart_excs = collect_dart_exceptions(
-            target_symbols,
-            prior_date - timedelta(days=3),
-            date.fromisoformat(day_iso),
-            corp_map=corp_map,
-            fetch_filings=lambda corp, s, e: mnf_inputs.dart_filings(corp, s, e, dart_key),
-            fetched_at=fetched,
-        )
-
-    fx_map = {}
-    for ccy in args.fx:
-        try:
-            fx_map[ccy] = mnf_inputs.ecb_fx(ccy, prior_date)
-        except mnf_inputs.InputError as exc:
-            fx_map[ccy] = exc.result()
-
-    snap = build_ingest_snapshot(
-        day_iso,
-        krx_breadth=krx_res,
-        dart_exceptions=dart_excs,
-        ecb_fx=fx_map,
-        fetched_at=fetched,
-    )
-    out_path = save_ingest_snapshot(args.store.resolve(), day_iso, snap)
-    print(json.dumps({"status": "ok", "path": str(out_path), "exceptions": len(dart_excs), "order_authorized": False},
-                     ensure_ascii=False))
+    print(json.dumps({
+        "status": "ok",
+        "path": str(out_path),
+        "exceptions": len(snap.get("exceptions") or ()),
+        "sector_leaders_status": (snap.get("sector_leaders") or {}).get("status"),
+        "order_authorized": False,
+    }, ensure_ascii=False))
     return 0
 
 

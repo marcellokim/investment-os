@@ -1,0 +1,12 @@
+[Unit]
+Description=Investment OS intraday public-quote KIS WebSocket collector (08:55-15:35 KST)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=${repoRoot}
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -B -m runtime.broker.kis_ws_daemon --until-kst 15:35 --snapshot ${repoRoot}/.local/ws/snapshot.json --attempts 5
+Restart=on-failure
+RestartSec=15

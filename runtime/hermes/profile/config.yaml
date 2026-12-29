@@ -142,6 +142,11 @@ mcp_servers:
         - list_dev_backlog
         - evaluate_event_gap_options
         - compile_scenario_ir
+        - read_account_balance
+        - read_daily_fills
+        - run_pre_open_brief
+        - run_intraday_check
+        - run_post_close_review
       resources: false
       prompts: false
     sampling:
@@ -255,6 +260,32 @@ mcp_servers:
         - search_domestic_stock_api
         - search_overseas_stock_api
         - search_auth_api
+      resources: false
+      prompts: false
+    sampling:
+      enabled: false
+
+  kis-exec:
+    enabled: false
+    command: /usr/bin/env
+    args:
+      - -i
+      - "HOME=${userHome}"
+      - PATH=/usr/bin:/bin
+      - LANG=C.UTF-8
+      - PYTHON_DOTENV_DISABLED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - "${userHome}/.local/share/investment-os/kis-research-mcp-f098dc7/.venv/bin/python"
+      - -I
+      - -B
+      - "${repoRoot}/runtime/broker/kis_exec_mcp.py"
+    tools:
+      include:
+        - submit_approved_intent
+        - reconcile_account_status
+        - cancel_open_order
+        - trigger_kill_switch
+        - read_account_snapshot
       resources: false
       prompts: false
     sampling:

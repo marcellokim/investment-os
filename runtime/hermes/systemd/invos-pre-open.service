@@ -1,0 +1,10 @@
+[Unit]
+Description=Investment OS weekday pre-open brief (read-only, Telegram DM summary)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=${repoRoot}
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -B -m runtime.ops.daily_pipeline pre-open --store ${repoRoot}/.local/daily --notify

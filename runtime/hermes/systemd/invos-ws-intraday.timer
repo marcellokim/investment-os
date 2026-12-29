@@ -1,0 +1,10 @@
+[Unit]
+Description=Start Investment OS public-quote WebSocket weekdays at 08:55 KST
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:55:00 Asia/Seoul
+AccuracySec=15s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

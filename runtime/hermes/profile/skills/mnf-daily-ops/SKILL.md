@@ -29,6 +29,12 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
    - Use `evaluate_event_gap_options(...)` for 2-option earnings/disclosure gap analysis (no forced auto-liquidation) and `compile_scenario_ir(ir_doc)` to validate and compile Executable Scenario IR configs.
    - Use `record_lesson_learned(spec)` (4 mandatory filters: `root_cause_tag`, `traceability`, `applicability`, `disposition`), `propose_dev_backlog(spec)`, and `list_dev_backlog(status=...)` to queue structured improvements for `agy`. Hermes has zero code-edit permissions (`code_edit_authorized: false`).
 
+7. **One-Stop Daily Pipeline & Read-Only Gate D Account Tools (`order_authorized: false`):**
+   - `run_pre_open_brief(day, symbols, store)`: KRX sectors/leaders + ECB FX + OpenDART disclosures + KIS indices + Gate D read-only balance in one call.
+   - `run_intraday_check(day, symbols, store)`: Public WS snapshot + REST quotes/VI + Gate D daily fills in one call.
+   - `run_post_close_review(day, symbols, store)`: Closing indices + Gate D balance/fills reconciliation review draft.
+   - `read_account_balance()` / `read_daily_fills(start_date, end_date)`: Direct `account-read-only` socket reads (CANO/PII scrubbed, zero order capability).
+
 ## Mandatory Guardrails
 
 1. Distinguish **facts, retrieval/observation timestamp (KST), source, finality (`final`/`provisional`/`missing`/`conflicting`), inference, and counter-evidence** in every report.
