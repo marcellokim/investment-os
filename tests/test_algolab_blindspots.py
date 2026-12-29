@@ -41,6 +41,14 @@ class AlgoLabBlindspotsTest(unittest.TestCase):
             market_context={"vi_cls_code": "01"},
         )
         self.assertEqual(vi["reason"], "vi_active")
+        # Live KIS returns vi_cls_code="N" when VI is inactive
+        vi_inactive = ex.submit_order(
+            {"client_id": "vi-n-ok", "symbol": "005930", "side": "buy", "quantity": 1, "price_krw": 50000},
+            at="2026-12-28T10:00:00+09:00",
+            market_context={"vi_cls_code": "N"},
+        )
+        self.assertEqual(vi_inactive["status"], "accepted")
+        ex.transport_log.clear()
         over = ex.submit_order(
             {"client_id": "lim-1", "symbol": "005930", "side": "buy", "quantity": 1, "price_krw": 70000},
             at="2026-12-28T10:00:00+09:00",

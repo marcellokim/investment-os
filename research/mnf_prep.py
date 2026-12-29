@@ -473,7 +473,7 @@ def screen_symbols(
                 if quote.get("trading_state") == "halted" and "trading_halt" not in exclusions:
                     exclusions.append("trading_halt")
                 vi_code = quote.get("vi_cls_code")
-                if isinstance(vi_code, str) and vi_code.strip() not in ("", "0", "00") and "vi_active" not in exclusions:
+                if isinstance(vi_code, str) and vi_code.strip().upper() not in ("", "0", "00", "N") and "vi_active" not in exclusions:
                     exclusions.append("vi_active")
             else:
                 exclusion_status = "unavailable"
@@ -490,7 +490,7 @@ def screen_symbols(
                     if k in ob_reply
                 }
                 ob_vi = ob_reply.get("vi_cls_code")
-                if isinstance(ob_vi, str) and ob_vi.strip() not in ("", "0", "00") and "vi_active" not in exclusions:
+                if isinstance(ob_vi, str) and ob_vi.strip().upper() not in ("", "0", "00", "N") and "vi_active" not in exclusions:
                     exclusions.append("vi_active")
                     if exclusion_status == "not_requested":
                         exclusion_status = "checked"

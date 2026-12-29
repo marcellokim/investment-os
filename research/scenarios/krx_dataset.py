@@ -195,7 +195,9 @@ def evaluate_patterns_oos(
             if entry_px <= 0:
                 continue
             net_ret_pct = (exit_px / entry_px - Decimal("1")) * Decimal("100") - cost_pct
-            res = mnf_patterns.evaluate_all_patterns(bars, end=i)
+            win_start = max(0, i - 140)
+            win = bars[win_start:i + 1]
+            res = mnf_patterns.evaluate_all_patterns(win, end=len(win) - 1)
             bucket = is_returns if signal_day <= is_end_day else oos_returns
             for pid, detail in res["patterns"].items():
                 if pid in bucket and detail.get("matched") is True:
@@ -255,3 +257,140 @@ def save_krx_dataset_bundle(
         "oos_report_path": str(report_path) if report_path else None,
         "order_authorized": False,
     }
+
+
+DEFAULT_KRX_30_UNIVERSE: tuple[tuple[str, str], ...] = (
+    ("005930", "KOSPI"), ("000660", "KOSPI"), ("005380", "KOSPI"), ("000270", "KOSPI"),
+    ("035420", "KOSPI"), ("035720", "KOSPI"), ("051910", "KOSPI"), ("006400", "KOSPI"),
+    ("068270", "KOSPI"), ("207940", "KOSPI"), ("105560", "KOSPI"), ("055550", "KOSPI"),
+    ("086790", "KOSPI"), ("005490", "KOSPI"), ("012330", "KOSPI"), ("012450", "KOSPI"),
+    ("009540", "KOSPI"), ("329180", "KOSPI"), ("042660", "KOSPI"), ("034020", "KOSPI"),
+    ("010140", "KOSPI"), ("066570", "KOSPI"), ("003550", "KOSPI"), ("032830", "KOSPI"),
+    ("015760", "KOSPI"), ("017670", "KOSPI"), ("030200", "KOSPI"), ("096770", "KOSPI"),
+    ("247540", "KOSDAQ"), ("086520", "KOSDAQ"),
+)
+
+
+def _df_to_bars(df) -> tuple[list[dict], int]:
+    bars: list[dict] = []
+    skipped = 0
+    for idx, row in df.iterrows():
+        try:
+            d_iso = idx.date().isoformat()
+            o = float(row["Open"])
+            h = float(row["High"])
+            low = float(row["Low"])
+            c = float(row["Close"])
+            v = float(row["Volume"])
+            if not (all(scenario_data.numeric(x) and x > 0 for x in (o, h, low, c))
+                    and scenario_data.numeric(v) and v >= 0):
+                skipped += 1
+                continue
+            if not (low <= min(o, c) <= max(o, c) <= h):
+                skipped += 1
+                continue
+            bars.append({"date": d_iso, "open": o, "high": h, "low": low, "close": c, "volume": v})
+        except (KeyError, TypeError, ValueError, AttributeError):
+            skipped += 1
+    bars.sort(key=lambda r: r["date"])
+    return bars, skipped
+
+
+def fetch_fdr_krx_dataset(
+    universe: list[tuple[str, str]] | tuple[tuple[str, str], ...] = DEFAULT_KRX_30_UNIVERSE,
+    *,
+    start: str = "2024-01-02",
+    end: str = "2026-12-28",
+) -> tuple[dict[str, list[dict]], dict[str, list[dict]], dict[str, str], dict]:
+    """Lazy-import FinanceDataReader to fetch multi-year KRX OHLCV bars and KS11/KQ11 indices."""
+    import FinanceDataReader as fdr  # noqa: PLC0415
+
+    bars_by_symbol: dict[str, list[dict]] = {}
+    market_by_symbol: dict[str, str] = {}
+    skipped_rows = 0
+    failed_symbols: list[str] = []
+
+    for sym, mkt in universe:
+        try:
+            df = fdr.DataReader(sym, start, end)
+            if df is None or len(df) == 0:
+                failed_symbols.append(sym)
+                continue
+            bars, sk = _df_to_bars(df)
+            skipped_rows += sk
+            if bars:
+                bars_by_symbol[sym] = bars
+                market_by_symbol[sym] = mkt
+            else:
+                failed_symbols.append(sym)
+        except Exception:
+            failed_symbols.append(sym)
+
+    index_bars: dict[str, list[dict]] = {}
+    for code, name in (("KS11", "KOSPI"), ("KQ11", "KOSDAQ")):
+        df = fdr.DataReader(code, start, end)
+        bars, sk = _df_to_bars(df)
+        skipped_rows += sk
+        if bars:
+            index_bars[name] = bars
+
+    stats = {
+        "requested_symbols": len(universe),
+        "fetched_symbols": len(bars_by_symbol),
+        "failed_symbols": failed_symbols,
+        "skipped_anomalous_rows": skipped_rows,
+        "index_codes": sorted(index_bars),
+    }
+    return bars_by_symbol, index_bars, market_by_symbol, stats
+
+
+def main(argv=None) -> int:
+    import argparse  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="fetch 1-3y KRX dataset via FDR and run purged P01-P08 OOS selection")
+    b.add_argument("--store", type=Path, required=True)
+    b.add_argument("--start", default="2024-01-02")
+    b.add_argument("--end", default="2026-12-28")
+    b.add_argument("--split-ratio", type=float, default=0.7)
+    b.add_argument("--hold-bars", type=int, default=5)
+    b.add_argument("--cost-bps", default="25")
+    b.add_argument("--min-oos-trades", type=int, default=10)
+    args = parser.parse_args(argv)
+
+    if args.cmd == "build":
+        bars_map, idx_map, mkt_map, fetch_stats = fetch_fdr_krx_dataset(start=args.start, end=args.end)
+        if not bars_map or "KOSPI" not in idx_map:
+            print(json.dumps({"status": "error", "reason": "insufficient_fdr_data", "fetch": fetch_stats}, ensure_ascii=False))
+            return 1
+        retrieved = scenario_data.now()
+        snaps = build_krx_pit_snapshots(
+            bars_map,
+            index_bars=idx_map,
+            market_by_symbol=mkt_map,
+            retrieved_at=retrieved,
+            kind="korean",
+        )
+        oos = evaluate_patterns_oos(
+            bars_map,
+            split_ratio=args.split_ratio,
+            hold_bars=args.hold_bars,
+            cost_bps=Decimal(str(args.cost_bps)),
+            min_oos_trades=args.min_oos_trades,
+        )
+        oos["fetch_stats"] = fetch_stats
+        oos["retrieved_at_kst"] = retrieved
+        coverage = {
+            "calendar": f"FDR-KRX-{args.start}-to-{args.end}",
+            "price_basis": "FDR adjusted daily OHLCV (current 30 large-cap universe; price-only)",
+        }
+        bundle = save_krx_dataset_bundle(args.store.resolve(), snaps, coverage=coverage, oos_report=oos)
+        print(json.dumps({**bundle, "fetch": fetch_stats, "oos": oos}, ensure_ascii=False, indent=2))
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

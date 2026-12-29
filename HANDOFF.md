@@ -6,6 +6,13 @@ Antigravity CLI (`agy`)는 WSL의 `/home/marce/investment-os`에서 개발·연�
 
 ## 현재 작업
 
+- **로컬 100% 완주 (순수 stdlib RFC 6455 `KIS WS` 실전 수신 · 3년 KRX `P01~P08` OOS 선별 · Hermes 38도구 · 실전 `vi_cls_code="N"` 버그 수정 · 실 `Lessons Ledger`) · 2026-12-29 10:56–11:02 KST:**
+  - **실전 공개 시세 `KIS WS` (`H0STCNT0` + `H0STASP0`):** [ops/kis_ws_daemon.py](ops/kis_ws_daemon.py)에 외부 의존성 0개 순수 stdlib RFC 6455 클라이언트를 구현하고 정규장 실전 수신 통과(`2026-12-29T10:57:54+09:00 KST`: `005930` 체결 `29`건/호가 `35`건 `180,700원`, `000660` 체결 `8`건/호가 `35`건 `1,167,000원`, 자격증명 `0`건, `order_authorized: False`; 기본 `monitor_health()`는 `blocked` 유지).
+  - **3년 KRX 실데이터셋 + `P01~P08` Purged OOS ([research/scenarios/krx_dataset.py](research/scenarios/krx_dataset.py), [research/scenarios/krx-3y-oos-report-2026-12-29.md](research/scenarios/krx-3y-oos-report-2026-12-29.md)):** `FinanceDataReader 0.9.202`로 `2024-01-02..2026-12-28` `30/30`종목(`728`거래일, `dataset_id: e2a9d5d3...`, 이상치 `32`행 제외, Qlib `.bin` `32`심볼/`3,840`행 실측 호환) 구축. `140`봉 인과 윈도우 최적화(`005930` 702봉 불일치 `0`건) 후 5봉 엠바고·25bps 기준 **`P08` 단독 `enabled`**(IS `311`건 `+0.5371%` → OOS `20`건 `+2.3319%`, 승률 `60.00%`, ex-top2 `+1.2763%`).
+  - **실전 장중 `screen` 버그 포착·수정 (`vi_cls_code="N"`):** 실전 KIS가 VI 미발동 시 `"N"`을 반환해 전 종목이 `vi_active`로 오차단되던 버그를 [research/mnf_prep.py](research/mnf_prep.py)·[research/kis_contract.py](research/kis_contract.py)에서 수정(`("", "0", "00", "N")` 비활성 처리). 재실행 후 `005380`/`000270`/`012450`/`329180` 정상 `scenario_draft_candidate` 확인.
+  - **Hermes 38도구 & 실 `Lessons Ledger`:** `invos` 프로필 5개 서버 **38/38** 도구 활성(`kis-trading-mcp` 미등록, Gateway `running`). [backlog/lessons.jsonl](backlog/lessons.jsonl)(실전 교훈 `4`건) 및 [backlog/items/](backlog/items/)(`implemented: 2`건, `commit: c5ab21b`, PII/CANO/토큰 `0`건) 기록 완료.
+  - **로컬 남은 항목(선택):** `~/.config/investment-os/ingest.env`(`KRX_API_KEY`/`OPENDART_API_KEY`) 등록 시 전종목/상폐 유니버스 + 공시 정정까지 확장, 원격 상시화(`M5` Lightsail → `M6` VPC)는 CIO 지시에 따라 보류.
+
 - **`Gate F-dev` 실전 풀 사이클 검증 완료 및 `TTTC0081R` 취소 대사/PII 마스킹 패치 · 2026-12-29 10:22–10:41 KST:**
   - `ops/kis_exec_service.py`에 공식 `/uapi/hashkey` 헤더(`Bearer` 포함, TLS 구간 선택적 fallback)와 무재입력 모드 전환 `set-mode`를 반영해 실전 풀 사이클 통과(`order_authorized: False`, 손실 `0원`):
     - `dev-order` (`TTTC0012U`, `005880` 대한해운 `1주` 지정가 `00` `1,800원`): `rt_cd: "0"` (`APBK0013`), `ODNO: 0006621100`, 즉시 자동 재잠금(`dev_live_locked: true`).

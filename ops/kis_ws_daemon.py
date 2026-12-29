@@ -14,13 +14,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from base64 import b64encode
 from datetime import datetime
+from hashlib import sha1
 import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
@@ -68,6 +72,10 @@ class PublicQuoteDaemon:
             s: stream.KrxSubscription(s) for s in self.symbols
         }
         self._stream_active = False
+        self._metrics: dict[str, dict] = {
+            s: {"ticks_received": 0, "orderbooks_received": 0, "last_seen_price_krw": None, "last_seen_event_at": None}
+            for s in self.symbols
+        }
 
     def _subscribe_message(self, approval_key: str, tr_id: str, symbol: str) -> str:
         if tr_id not in ALLOWED_TR_IDS:
@@ -135,8 +143,16 @@ class PublicQuoteDaemon:
         if len(parts) < 2 or parts[1] not in ALLOWED_TR_IDS:
             raise stream.ProtocolError("forbidden or malformed realtime frame")
         if parts[1] == stream.ORDERBOOK_TR_ID:
-            return sub.receive_orderbook(generation, frame, now_kst)
-        return sub.receive(generation, frame, now_kst)
+            msg = sub.receive_orderbook(generation, frame, now_kst)
+            if msg and msg.orderbooks:
+                self._metrics[symbol]["orderbooks_received"] += len(msg.orderbooks)
+            return msg
+        msg = sub.receive(generation, frame, now_kst)
+        if msg and msg.ticks:
+            self._metrics[symbol]["ticks_received"] += len(msg.ticks)
+            self._metrics[symbol]["last_seen_price_krw"] = msg.ticks[-1].price_krw
+            self._metrics[symbol]["last_seen_event_at"] = msg.ticks[-1].event_at.isoformat()
+        return msg
 
     def build_snapshot(self) -> dict:
         now_kst = self._clock().astimezone(KST)
@@ -158,6 +174,7 @@ class PublicQuoteDaemon:
                 "best_bid_krw": ob.bids[0][0] if ob else None,
                 "backfill_count": sub.backfill_count,
                 "last_backfill_at": sub.last_backfill_at.isoformat() if sub.last_backfill_at else None,
+                **self._metrics[sym],
             }
 
         if not open_flag:
@@ -262,25 +279,166 @@ class PublicQuoteDaemon:
             self._stream_active = False
 
 
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WS_MAX_HEADER = 16384
+
+
+class _StdlibWSClient:
+    """Minimal pure-stdlib RFC 6455 client strictly for public `ws://` quote streams."""
+
+    def __init__(self, url: str, *, connect_timeout: float = 10.0) -> None:
+        parsed = urlsplit(url)
+        if parsed.scheme != "ws" or not parsed.hostname:
+            raise ValueError("stdlib WS client accepts ws:// URLs only")
+        self.url = url
+        self.host = parsed.hostname
+        self.port = parsed.port or 80
+        self.path = parsed.path or "/"
+        if parsed.query:
+            self.path = f"{self.path}?{parsed.query}"
+        self._connect_timeout = connect_timeout
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+
+    async def __aenter__(self) -> _StdlibWSClient:
+        self._reader, self._writer = await asyncio.wait_for(
+            asyncio.open_connection(self.host, self.port),
+            timeout=self._connect_timeout,
+        )
+        raw_key = b64encode(os.urandom(16)).decode("ascii")
+        expected_accept = b64encode(sha1((raw_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+        host_hdr = f"{self.host}:{self.port}" if self.port != 80 else self.host
+        req = (
+            f"GET {self.path} HTTP/1.1\r\n"
+            f"Host: {host_hdr}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {raw_key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n"
+            f"\r\n"
+        ).encode("ascii")
+        self._writer.write(req)
+        await self._writer.drain()
+        header_bytes = await asyncio.wait_for(
+            self._reader.readuntil(b"\r\n\r\n"),
+            timeout=self._connect_timeout,
+        )
+        if len(header_bytes) > WS_MAX_HEADER:
+            raise stream.ProtocolError("WS handshake header too large")
+        lines = header_bytes.decode("iso-8859-1").split("\r\n")
+        if not lines or " 101 " not in lines[0]:
+            raise stream.ProtocolError("WS upgrade rejected")
+        hdrs: dict[str, str] = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                hdrs[k.strip().lower()] = v.strip()
+        if hdrs.get("sec-websocket-accept") != expected_accept:
+            raise stream.ProtocolError("WS Sec-WebSocket-Accept mismatch")
+        return self
+
+    async def __aexit__(self, *exc) -> bool:
+        if self._writer is not None:
+            try:
+                await self._write_frame(0x8, b"")
+            except OSError:
+                pass
+            self._writer.close()
+            try:
+                await self._writer.wait_closed()
+            except OSError:
+                pass
+        return False
+
+    async def _write_frame(self, opcode: int, payload: bytes) -> None:
+        if self._writer is None:
+            raise OSError("WS not connected")
+        mask = os.urandom(4)
+        length = len(payload)
+        head = bytearray([0x80 | (opcode & 0x0F)])
+        if length < 126:
+            head.append(0x80 | length)
+        elif length < 65536:
+            head.append(0x80 | 126)
+            head.extend(struct.pack("!H", length))
+        else:
+            head.append(0x80 | 127)
+            head.extend(struct.pack("!Q", length))
+        head.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        self._writer.write(bytes(head) + masked)
+        await self._writer.drain()
+
+    async def send(self, text: str) -> None:
+        await self._write_frame(0x1, text.encode("utf-8"))
+
+    async def pong(self, payload: bytes) -> None:
+        if len(payload) > 125:
+            raise stream.ProtocolError("pong payload exceeds 125 bytes")
+        await self._write_frame(0xA, payload)
+
+    async def recv(self) -> str | None:
+        if self._reader is None:
+            raise OSError("WS not connected")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            hdr = await self._reader.readexactly(2)
+            fin = bool(hdr[0] & 0x80)
+            opcode = hdr[0] & 0x0F
+            masked = bool(hdr[1] & 0x80)
+            length = hdr[1] & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", await self._reader.readexactly(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", await self._reader.readexactly(8))[0]
+            if length > stream.MAX_FRAME or total + length > stream.MAX_FRAME:
+                raise stream.ProtocolError("WS frame exceeds MAX_FRAME")
+            mask_key = await self._reader.readexactly(4) if masked else b""
+            data = await self._reader.readexactly(length) if length else b""
+            if masked:
+                data = bytes(b ^ mask_key[i & 3] for i, b in enumerate(data))
+            if opcode == 0x8:
+                return None
+            if opcode == 0x9:
+                await self.pong(data[:125])
+                continue
+            if opcode == 0xA:
+                continue
+            if opcode in (0x0, 0x1):
+                chunks.append(data)
+                total += length
+                if fin:
+                    return b"".join(chunks).decode("utf-8")
+            else:
+                raise stream.ProtocolError(f"unsupported WS opcode: {opcode}")
+
+
+def stdlib_ws_connect(url: str) -> _StdlibWSClient:
+    return _StdlibWSClient(url)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbols", nargs="+", required=True, help="1..20 six-digit KRX stock codes")
     parser.add_argument("--snapshot", type=Path, default=DEFAULT_SNAPSHOT_PATH)
     parser.add_argument("--write-initial-snapshot", action="store_true",
                         help="write an offline status snapshot and exit without opening a socket")
+    parser.add_argument("--live-seconds", type=int, default=15, help="bounded live listen duration (1..300)")
+    parser.add_argument("--attempts", type=int, default=1, help="bounded reconnect attempts (1..5)")
     args = parser.parse_args(argv)
+    if not (1 <= args.live_seconds <= 300 and 1 <= args.attempts <= 5):
+        parser.error("--live-seconds must be 1..300 and --attempts must be 1..5")
     daemon = PublicQuoteDaemon(args.symbols, snapshot_path=args.snapshot)
     if args.write_initial_snapshot:
         path = daemon.write_snapshot()
         print(json.dumps({"status": "ok", "snapshot": str(path), "order_authorized": False}, ensure_ascii=False))
         return 0
-    print(json.dumps({
-        "status": "blocked",
-        "reason": "no external websocket client library installed; run with injectable connect_factory or install websockets",
-        "tls_probe": TLS_PROBE_FACT,
-        "order_authorized": False,
-    }, ensure_ascii=False), file=sys.stderr)
-    return 1
+    snap = asyncio.run(daemon.run_once(
+        stdlib_ws_connect, attempts=args.attempts, session_seconds=args.live_seconds
+    ))
+    print(json.dumps(snap, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":

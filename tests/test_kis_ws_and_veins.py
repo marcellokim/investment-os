@@ -317,6 +317,75 @@ class KisVeinsAndWsTests(unittest.TestCase):
             self.assertTrue(Path(bundle["oos_report_path"]).is_file())
             self.assertFalse(bundle["order_authorized"])
 
+    def test_stdlib_rfc6455_ws_client_loopback(self) -> None:
+        from base64 import b64encode
+        from hashlib import sha1
+        import struct
+
+        received: list[str] = []
+        pongs: list[bytes] = []
+
+        async def _read_client_frame(reader):
+            hdr = await reader.readexactly(2)
+            opcode = hdr[0] & 0x0F
+            length = hdr[1] & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", await reader.readexactly(2))[0]
+            mask = await reader.readexactly(4)
+            data = await reader.readexactly(length)
+            return opcode, bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+
+        def _server_frame(opcode: int, payload: bytes) -> bytes:
+            head = bytearray([0x80 | opcode])
+            if len(payload) < 126:
+                head.append(len(payload))
+            else:
+                head.append(126)
+                head.extend(struct.pack("!H", len(payload)))
+            return bytes(head) + payload
+
+        async def _handle(reader, writer):
+            try:
+                raw_hdr = await reader.readuntil(b"\r\n\r\n")
+                key = ""
+                for line in raw_hdr.decode("iso-8859-1").split("\r\n"):
+                    if line.lower().startswith("sec-websocket-key:"):
+                        key = line.split(":", 1)[1].strip()
+                accept = b64encode(sha1((key + kis_ws_daemon.WS_GUID).encode("ascii")).digest()).decode("ascii")
+                writer.write(
+                    f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                    f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode("iso-8859-1")
+                )
+                await writer.drain()
+                op, data = await _read_client_frame(reader)
+                self.assertEqual(op, 0x1)
+                received.append(data.decode("utf-8"))
+                writer.write(_server_frame(0x9, b"hb"))
+                writer.write(_server_frame(0x1, b"server-ack"))
+                writer.write(_server_frame(0x8, b""))
+                await writer.drain()
+                op2, data2 = await _read_client_frame(reader)
+                if op2 == 0xA:
+                    pongs.append(data2)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async def _run():
+            srv = await asyncio.start_server(_handle, "127.0.0.1", 0)
+            port = srv.sockets[0].getsockname()[1]
+            async with srv:
+                async with kis_ws_daemon.stdlib_ws_connect(f"ws://127.0.0.1:{port}/tryitout/H0STCNT0") as ws:
+                    await ws.send("hello-kis")
+                    msg = await ws.recv()
+                    eof = await ws.recv()
+                self.assertEqual(msg, "server-ack")
+                self.assertIsNone(eof)
+
+        asyncio.run(_run())
+        self.assertEqual(received, ["hello-kis"])
+        self.assertEqual(pongs, [b"hb"])
+
 
 if __name__ == "__main__":
     unittest.main()

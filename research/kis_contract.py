@@ -530,7 +530,7 @@ class KISContractExecutor:
         if isinstance(market_context, dict):
             vi_code = market_context.get("vi_cls_code")
             vi_active = market_context.get("vi_active") is True or (
-                isinstance(vi_code, str) and vi_code.strip() not in ("", "0", "00")
+                isinstance(vi_code, str) and vi_code.strip().upper() not in ("", "0", "00", "N")
             )
             if vi_active and side == "buy":
                 return _deny("vi_active")
