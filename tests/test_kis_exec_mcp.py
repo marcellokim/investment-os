@@ -175,9 +175,31 @@ class NarrowExecMcpAndServiceTest(unittest.TestCase):
             })
             self.assertEqual(ok["status"], "ok")
             self.assertTrue(ok["dev_live_locked"])
+            self.assertTrue(ok["hashkey_used"])
             self.assertTrue(svc_dev.is_dev_live_locked())
             self.assertEqual(seen[-1]["headers"]["hashkey"], "FAKEHASHKEY123")
             self.assertFalse(ok["order_authorized"])
+
+            # Optional hashkey failure (HTTP 500) must not block order submission over TLS
+            def fake_http_no_hk(req):
+                if req["path"] == kis_exec_service.HASHKEY_PATH:
+                    raise kis_exec_service.ExecServiceError("hashkey: HTTP 500")
+                seen.append(req)
+                return {"rt_cd": "0", "output": {"ODNO": "0002"}}
+
+            svc_no_hk = kis_exec_service.ExecService(
+                "key", "sec", "12345678", "01", Path(tmp) / "dev_no_hk",
+                mode="dev-micro-live", transport=fake_http_no_hk, cio_confirmation_token_hash=tok_hash,
+            )
+            ok2 = svc_no_hk.dispatch({
+                "op": "dev_order_cash", "side": "buy", "symbol": "005880",
+                "quantity": 1, "price_krw": 1800, "instrument_type": "stock", "cio_confirmation_token": tok,
+            })
+            self.assertEqual(ok2["status"], "ok")
+            self.assertFalse(ok2["hashkey_used"])
+            self.assertNotIn("hashkey", seen[-1]["headers"])
+            self.assertTrue(ok2["dev_live_locked"])
+            self.assertFalse(ok2["order_authorized"])
 
             # Second attempt MUST be rejected by auto-relock!
             with self.assertRaisesRegex(kis_exec_service.ExecServiceError, "locked"):
@@ -256,8 +278,68 @@ class NarrowExecMcpAndServiceTest(unittest.TestCase):
             self.assertEqual(log[0][1], "/oauth2/tokenP")
             self.assertIn("CANO=12345678", log[1][1])
             self.assertEqual(log[1][3]["authorization"], "Bearer tok-abc")
+            # /uapi/hashkey MUST send official KIS base headers including Bearer token
+            self.assertEqual(log[2][1], kis_exec_service.HASHKEY_PATH)
+            self.assertEqual(log[2][3]["authorization"], "Bearer tok-abc")
+            self.assertEqual(log[2][3]["Content-Type"], "application/json")
+            self.assertEqual(log[2][3]["charset"], "UTF-8")
             # Token cached encrypted on disk
             self.assertNotIn(b"tok-abc", (Path(tmp) / "token.enc").read_bytes())
+
+    def test_set_mode_preserves_credentials_without_reentry(self) -> None:
+        import json
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as tmp:
+            cred = Path(tmp) / "exec.cred"
+            cred.write_bytes(b"encrypted-placeholder")
+            sdir = Path(tmp) / "state"
+            sdir.mkdir()
+            (sdir / "dev-live-lock").write_text("1\n", encoding="utf-8")
+            (sdir / "dev-token-used").write_text("1\n", encoding="utf-8")
+
+            store = {
+                "blob": json.dumps({
+                    "appkey": "ak-1",
+                    "appsecret": "as-1",
+                    "cano": "12345678",
+                    "acnt_prdt_cd": "01",
+                    "mode": "account-read-only",
+                }).encode("utf-8")
+            }
+
+            class _Done:
+                def __init__(self, returncode=0, stdout=b""):
+                    self.returncode = returncode
+                    self.stdout = stdout
+
+            def fake_run(cmd, input=None, **kwargs):
+                if "decrypt" in cmd:
+                    return _Done(0, store["blob"])
+                if "encrypt" in cmd:
+                    store["blob"] = input
+                    Path(cmd[-1]).write_bytes(b"re-encrypted")
+                    return _Done(0)
+                raise AssertionError(cmd)
+
+            with patch.object(kis_exec_service.os, "geteuid", return_value=0), \
+                 patch.object(kis_exec_service.subprocess, "run", side_effect=fake_run):
+                tok = kis_exec_service.set_mode("dev-micro-live", sealed_path=cred, state_dir=sdir)
+                self.assertTrue(isinstance(tok, str) and len(tok) >= 16)
+                self.assertFalse((sdir / "dev-live-lock").exists())
+                self.assertFalse((sdir / "dev-token-used").exists())
+                updated = json.loads(store["blob"])
+                self.assertEqual(updated["mode"], "dev-micro-live")
+                self.assertEqual(updated["appkey"], "ak-1")
+                self.assertEqual(updated["cano"], "12345678")
+                self.assertEqual(updated["cio_confirmation_token_hash"], sha256(tok.encode("utf-8")).hexdigest())
+
+                tok2 = kis_exec_service.set_mode("account-read-only", sealed_path=cred, state_dir=sdir)
+                self.assertIsNone(tok2)
+                reverted = json.loads(store["blob"])
+                self.assertEqual(reverted["mode"], "account-read-only")
+                self.assertNotIn("cio_confirmation_token_hash", reverted)
+                self.assertEqual(reverted["appsecret"], "as-1")
 
     def test_broker_echoed_cano_redacted_and_ctx_area_replaced_by_opaque_cursor(self) -> None:
         import json

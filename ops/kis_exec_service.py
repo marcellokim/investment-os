@@ -192,10 +192,13 @@ class _LiveKISHTTPTransport:
         if method not in {"GET", "POST"} or not isinstance(path, str) or not path.startswith("/"):
             raise ExecServiceError("invalid broker request descriptor")
         if path == HASHKEY_PATH:
+            token = self._ensure_token()
             raw_body = json.dumps(req.get("body", {})).encode("utf-8")
             headers = {
-                "Content-Type": "application/json; charset=utf-8",
-                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Accept": "text/plain",
+                "charset": "UTF-8",
+                "authorization": f"Bearer {token}",
                 "appkey": self.app_key,
                 "appsecret": self.app_secret,
             }
@@ -333,16 +336,20 @@ class ExecService:
             raise ExecServiceError("live HTTP transport is not armed in offline build; owner enrollment required")
         return self._transport(req)
 
-    def _fetch_hashkey(self, body: dict) -> str:
-        resp = self._call({
-            "method": "POST",
-            "path": HASHKEY_PATH,
-            "headers": {"appkey": self.app_key, "appsecret": self.app_secret},
-            "body": body,
-        })
+    def _fetch_hashkey(self, body: dict) -> str | None:
+        # Per official KIS XLSX 20261201 Sheet 20 & kis_auth.py, hashkey is optional over TLS.
+        try:
+            resp = self._call({
+                "method": "POST",
+                "path": HASHKEY_PATH,
+                "headers": {"appkey": self.app_key, "appsecret": self.app_secret},
+                "body": body,
+            })
+        except ExecServiceError:
+            return None
         hk = resp.get("HASH")
         if not isinstance(hk, str) or not hk.strip():
-            raise ExecServiceError("hashkey issuance failed")
+            return None
         return hk.strip()
 
     def _verify_one_time_token(self, token: object) -> None:
@@ -447,13 +454,16 @@ class ExecService:
                     enforce_limit_only=True,
                     instrument_type=inst_type,
                 )
-                req["headers"]["hashkey"] = self._fetch_hashkey(req["body"])
+                hk = self._fetch_hashkey(req["body"])
+                if hk is not None:
+                    req["headers"]["hashkey"] = hk
                 resp = self._call(req)
                 self._mark_token_used_and_relock()
                 return {
                     "status": "ok",
                     "op": op,
                     "dev_live_locked": True,
+                    "hashkey_used": hk is not None,
                     "response": self._sanitize_response(op, resp),
                     "order_authorized": False,
                 }
@@ -468,13 +478,16 @@ class ExecService:
                 org_order_no=str(payload.get("org_order_no", "")),
                 quantity=qty,
             )
-            req["headers"]["hashkey"] = self._fetch_hashkey(req["body"])
+            hk = self._fetch_hashkey(req["body"])
+            if hk is not None:
+                req["headers"]["hashkey"] = hk
             resp = self._call(req)
             self._mark_token_used_and_relock()
             return {
                 "status": "ok",
                 "op": op,
                 "dev_live_locked": True,
+                "hashkey_used": hk is not None,
                 "response": self._sanitize_response(op, resp),
                 "order_authorized": False,
             }
@@ -582,13 +595,80 @@ def enroll(mode: str) -> None:
         print(one_time_token)
 
 
+def set_mode(
+    mode: str,
+    *,
+    sealed_path: Path = SEALED_PATH,
+    state_dir: Path = Path("/var/lib/kis-investment-exec"),
+) -> str | None:
+    """Switch exec mode while preserving sealed KIS credentials (no re-entry)."""
+    if mode not in ALLOWED_MODES:
+        raise ExecServiceError(f"unsupported mode: {mode}")
+    if os.geteuid() != 0:
+        raise ExecServiceError("run set-mode from your private WSL terminal with sudo")
+    target_cred = Path(sealed_path)
+    if not target_cred.is_file():
+        raise ExecServiceError("no existing sealed exec credential found; run enroll first")
+    dec = subprocess.run(
+        ["/usr/bin/systemd-creds", "decrypt", f"--name={CREDENTIAL}", str(target_cred), "-"],
+        capture_output=True,
+        timeout=20,
+    )
+    if dec.returncode or not dec.stdout:
+        raise ExecServiceError("systemd credential decryption failed")
+    try:
+        data = json.loads(dec.stdout)
+    except (ValueError, TypeError):
+        raise ExecServiceError("existing exec credential payload is invalid") from None
+    if not isinstance(data, dict):
+        raise ExecServiceError("existing exec credential payload is invalid")
+    for req_key in ("appkey", "appsecret", "cano", "acnt_prdt_cd"):
+        if not isinstance(data.get(req_key), str) or not data[req_key]:
+            raise ExecServiceError("existing exec credential is incomplete")
+
+    data["mode"] = mode
+    one_time_token = None
+    if mode == "dev-micro-live":
+        one_time_token = secrets.token_urlsafe(18)
+        data["cio_confirmation_token_hash"] = sha256(one_time_token.encode("utf-8")).hexdigest()
+        sdir = Path(state_dir)
+        if sdir.is_dir():
+            for name in ("dev-live-lock", "dev-token-used"):
+                p = sdir / name
+                if p.exists() or p.is_symlink():
+                    p.unlink(missing_ok=True)
+    else:
+        data.pop("cio_confirmation_token_hash", None)
+
+    new_payload = json.dumps(data).encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="setmode-", dir=target_cred.parent) as d:
+        tmp_out = Path(d) / "exec.cred"
+        enc = subprocess.run(
+            ["/usr/bin/systemd-creds", "encrypt", "--with-key=host", f"--name={CREDENTIAL}", "-", str(tmp_out)],
+            input=new_payload,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+        )
+        if enc.returncode:
+            raise ExecServiceError("systemd credential encryption failed")
+        tmp_out.chmod(0o600)
+        tmp_out.replace(target_cred)
+
+    print(f"KIS exec mode updated to {mode} (credentials preserved); restart service to apply.")
+    if one_time_token is not None:
+        print("ONE-TIME CIO CONFIRMATION TOKEN (save securely; shown ONCE; auto-relocks after 1 cycle):")
+        print(one_time_token)
+    return one_time_token
+
+
 def main() -> int:
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "op",
-        choices=("serve", "enroll", "health", "balance", "daily-fills", "dev-order", "dev-cancel", "lock"),
+        choices=("serve", "enroll", "set-mode", "health", "balance", "daily-fills", "dev-order", "dev-cancel", "lock"),
     )
     p.add_argument("--mode", choices=sorted(ALLOWED_MODES), default="account-read-only")
     p.add_argument("--start-date", default="")
@@ -607,6 +687,8 @@ def main() -> int:
             serve()
         elif args.op == "enroll":
             enroll(args.mode)
+        elif args.op == "set-mode":
+            set_mode(args.mode)
         elif args.op == "health":
             print(json.dumps(request(ADDRESS, {"op": "health"}), ensure_ascii=False))
         elif args.op == "balance":
