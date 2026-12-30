@@ -1,0 +1,10 @@
+[Unit]
+Description=Investment OS weekday post-close top-200 1-minute bar archiver (read-only)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=${repoRoot}
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -B -m runtime.ops.minute_accumulator --store ${repoRoot}/.local/daily --out ${repoRoot}/.local/datasets/krx-minute-1m --top-n 200

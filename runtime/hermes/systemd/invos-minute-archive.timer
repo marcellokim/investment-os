@@ -1,0 +1,10 @@
+[Unit]
+Description=Archive top-200 liquid KRX 1-minute bars weekdays at 15:55 KST
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:55:00 Asia/Seoul
+AccuracySec=15s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

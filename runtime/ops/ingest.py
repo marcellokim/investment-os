@@ -19,7 +19,7 @@ from runtime.ops import inputs as mnf_inputs
 from runtime.core.common import locked, now, read, session, write
 
 _SYMBOL = re.compile(r"[0-9]{6}")
-ALLOWED_ENV_KEYS = frozenset({"KRX_API_KEY", "OPENDART_API_KEY"})
+ALLOWED_ENV_KEYS = frozenset({"KRX_API_KEY", "OPENDART_API_KEY", "ECOS_API_KEY", "FRED_API_KEY"})
 DEFAULT_USER_ENV = Path.home() / ".config" / "investment-os" / "ingest.env"
 
 
@@ -237,6 +237,71 @@ def collect_dart_exceptions(
     return exceptions
 
 
+def collect_macro_snapshot(
+    prior_date: date,
+    *,
+    ecos_key: str = "",
+    inputs_mod=None,
+    lookback_days: int = 45,
+) -> dict:
+    """Collect latest PIT-bounded FRED (keyless) and optional ECOS macro observations."""
+    mod = inputs_mod or mnf_inputs
+    start_date = prior_date - timedelta(days=lookback_days)
+    fred_out: dict[str, dict] = {}
+    ecos_out: dict[str, dict] = {}
+    missing_fields: list[str] = []
+
+    fred_fn = getattr(mod, "fred_series", None)
+    if fred_fn is not None:
+        for sid in getattr(mod, "FRED_DEFAULT_SERIES", mnf_inputs.FRED_DEFAULT_SERIES):
+            try:
+                res = fred_fn(sid, start_date, prior_date)
+                obs = [r for r in (res.get("observations") or []) if r.get("available_date", r["date"]) <= prior_date.isoformat()]
+                if obs:
+                    fred_out[sid] = obs[-1]
+                else:
+                    missing_fields.append(f"fred:{sid}")
+            except (mod.InputError, OSError, ValueError, KeyError) as exc:
+                missing_fields.append(f"fred:{sid}")
+                fred_out[sid] = {"status": "unavailable", "reason": str(exc)[:120]}
+
+    ecos_fn = getattr(mod, "ecos_series", None)
+    if not ecos_key:
+        ecos_status = "missing_ecos_api_key"
+        missing_fields.append("ecos:ECOS_API_KEY")
+    elif ecos_fn is None:
+        ecos_status = "unavailable"
+        missing_fields.append("ecos:provider_missing")
+    else:
+        ok_ecos = 0
+        specs = getattr(mod, "ECOS_DEFAULT_SERIES", mnf_inputs.ECOS_DEFAULT_SERIES)
+        for sid, (stat_code, cycle, item_code, _desc) in specs.items():
+            s_per = start_date.strftime("%Y%m%d" if cycle == "D" else "%Y%m")
+            e_per = prior_date.strftime("%Y%m%d" if cycle == "D" else "%Y%m")
+            try:
+                res = ecos_fn(stat_code, cycle, s_per, e_per, item_code, ecos_key, series_id=sid)
+                obs = [r for r in (res.get("observations") or []) if r.get("available_date", r["date"]) <= prior_date.isoformat()]
+                if obs:
+                    ecos_out[sid] = obs[-1]
+                    ok_ecos += 1
+                else:
+                    missing_fields.append(f"ecos:{sid}")
+            except (mod.InputError, OSError, ValueError, KeyError) as exc:
+                missing_fields.append(f"ecos:{sid}")
+                ecos_out[sid] = {"status": "unavailable", "reason": str(exc)[:120]}
+        ecos_status = "ok" if ok_ecos == len(specs) else ("partial" if ok_ecos > 0 else "unavailable")
+
+    return {
+        "status": "ok" if (fred_out and ecos_status == "ok") else ("partial" if fred_out or ecos_out else "unavailable"),
+        "as_of_date": prior_date.isoformat(),
+        "fred": fred_out,
+        "ecos_status": ecos_status,
+        "ecos": ecos_out,
+        "missing_fields": missing_fields,
+        "order_authorized": False,
+    }
+
+
 def build_ingest_snapshot(
     day: str,
     *,
@@ -244,6 +309,7 @@ def build_ingest_snapshot(
     sector_leaders: dict | None = None,
     dart_exceptions: list[dict] | tuple[dict, ...] = (),
     ecb_fx: dict | None = None,
+    macro: dict | None = None,
     fetched_at: str | None = None,
 ) -> dict:
     """Assemble an immutable read-only external ingest artifact."""
@@ -257,6 +323,7 @@ def build_ingest_snapshot(
         "sector_leaders": sector_leaders,
         "exceptions": list(dart_exceptions),
         "ecb_fx": ecb_fx,
+        "macro": macro,
         "order_authorized": False,
     }
     json.dumps(payload, allow_nan=False)
@@ -347,6 +414,7 @@ def run_ingest(
     symbols: list[str] | tuple[str, ...] = (),
     fx: list[str] | tuple[str, ...] = ("USD",),
     env_file: Path | None = DEFAULT_USER_ENV,
+    include_macro: bool = False,
     inputs_mod=None,
     fetched_at: str | None = None,
 ) -> tuple[Path, dict]:
@@ -396,12 +464,18 @@ def run_ingest(
         except mod.InputError as exc:
             fx_map[ccy] = exc.result()
 
+    macro_snap = None
+    if include_macro and (hasattr(mod, "fred_series") or hasattr(mod, "ecos_series")):
+        ecos_key = os.environ.get("ECOS_API_KEY") or file_env.get("ECOS_API_KEY", "")
+        macro_snap = collect_macro_snapshot(prior_date, ecos_key=ecos_key, inputs_mod=mod)
+
     snap = build_ingest_snapshot(
         day_iso,
         krx_breadth=krx_res,
         sector_leaders=sector_leaders,
         dart_exceptions=dart_excs,
         ecb_fx=fx_map,
+        macro=macro_snap,
         fetched_at=fetched,
     )
     out_path = save_ingest_snapshot(store.resolve(), day_iso, snap)
@@ -416,6 +490,7 @@ def main(argv=None) -> int:
     parser.add_argument("--prior-session", help="latest completed trading date YYYY-MM-DD")
     parser.add_argument("--symbols", nargs="*", default=[], help="six-digit KRX symbols for OpenDART checks")
     parser.add_argument("--fx", nargs="*", default=["USD"], help="ECB currency codes vs EUR")
+    parser.add_argument("--macro", action="store_true", help="include keyless FRED and optional ECOS macro snapshot")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_USER_ENV,
                         help="optional private 0600 env file with KRX_API_KEY / OPENDART_API_KEY")
     args = parser.parse_args(argv)
@@ -431,6 +506,7 @@ def main(argv=None) -> int:
             prior_iso,
             symbols=target_symbols,
             fx=args.fx,
+            include_macro=args.macro,
             env_file=args.env_file,
         )
     except ValueError as exc:

@@ -497,13 +497,43 @@ def record_lesson_tool(spec: dict, *, backlog_root: Path | None = None) -> dict:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
-def propose_backlog_tool(spec: dict, *, backlog_root: Path | None = None) -> dict:
+def propose_backlog_tool(
+    spec: dict,
+    *,
+    backlog_root: Path | None = None,
+    notify_store: Path | None = None,
+    notify_env_path: Path | None = None,
+    opener=None,
+) -> dict:
     """Propose a Hermes->agy backlog item backed by verified lesson IDs; propose-only."""
     try:
         root = backlog_root.resolve() if backlog_root is not None else lessons_backlog.DEFAULT_BACKLOG_ROOT.resolve()
-        return lessons_backlog.propose_backlog_item(root, spec)
+        item = lessons_backlog.propose_backlog_item(root, spec)
     except (OSError, ValueError, TypeError) as exc:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+    if notify_store is not None and os.environ.get('INVOS_DISABLE_TELEGRAM_ALERTS') != '1':
+        try:
+            from runtime.ops import notify as mnf_notify
+
+            item['alert_status'] = mnf_notify.send_backlog_alert(
+                notify_store, item, env_path=notify_env_path, opener=opener
+            )
+        except (OSError, ValueError, RuntimeError):
+            item['alert_status'] = 'unavailable'
+    return item
+
+
+def calibrated_analysis_registry_tool(*, registry_path: Path | None = None) -> dict:
+    """Read the calibrated MNF analysis feature registry (read-only, fails closed to REPORT_ONLY)."""
+    from runtime.analysis import load_calibrated_registry
+
+    reg = load_calibrated_registry(registry_path)
+    return {
+        **reg,
+        'registry_status': reg.get('status'),
+        'status': 'ok',
+        'order_authorized': False,
+    }
 
 
 def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None) -> dict:
@@ -738,7 +768,14 @@ def main() -> None:
     @mcp.tool()
     def propose_dev_backlog(spec: dict) -> dict:
         """Propose a development backlog item backed by verified lesson IDs for agy review."""
-        return propose_backlog_tool(spec)
+        from runtime.ops import daily_pipeline
+
+        return propose_backlog_tool(spec, notify_store=daily_pipeline.DEFAULT_DAILY_STORE)
+
+    @mcp.tool()
+    def get_calibrated_analysis_registry() -> dict:
+        """Read OOS-calibrated MNF analysis feature registry (REPORT_ONLY until promoted)."""
+        return calibrated_analysis_registry_tool()
 
     @mcp.tool()
     def list_dev_backlog(status: str | None = None) -> dict:

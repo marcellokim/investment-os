@@ -24,7 +24,41 @@ MASTER = 'new.real.download.dws.co.kr'
 KRX = 'data-dbg.krx.co.kr'
 DART = 'opendart.fss.or.kr'
 ECB = 'data-api.ecb.europa.eu'
+FRED = 'fred.stlouisfed.org'
+ECOS = 'ecos.bok.or.kr'
 FDR_CACHE = 'raw.githubusercontent.com'
+
+FRED_DEFAULT_SERIES: tuple[str, ...] = (
+    'DGS10',
+    'DGS2',
+    'T10Y2Y',
+    'DTWEXBGS',
+    'VIXCLS',
+    'DCOILWTICO',
+    'BAMLC0A0CM',
+    'FEDFUNDS',
+    'CPIAUCSL',
+    'UNRATE',
+    'SOFR',
+    'DGS3MO',
+)
+FRED_MONTHLY_SERIES = frozenset({'FEDFUNDS', 'CPIAUCSL', 'UNRATE'})
+
+ECOS_DEFAULT_SERIES: dict[str, tuple[str, str, str, str]] = {
+    'ECOS_BASE_RATE': ('722Y001', 'M', '0101000', '한국은행 기준금리'),
+    'ECOS_KTB3Y': ('817Y002', 'D', '010200000', '국고채 3년'),
+    'ECOS_KTB10Y': ('817Y002', 'D', '010210000', '국고채 10년'),
+    'ECOS_USDKRW': ('731Y001', 'D', '0000001', '원/달러 종가'),
+    'ECOS_CPI': ('901Y009', 'M', '0', '소비자물가지수'),
+    'ECOS_M2': ('101Y003', 'M', 'BBHA00', 'M2 평잔'),
+}
+
+DART_REPRT_CODES = frozenset({'11013', '11012', '11014', '11011'})
+DART_DILUTION_ENDPOINTS: tuple[tuple[str, str], ...] = (
+    ('piicDecsn', 'paid_in_capital_increase'),
+    ('cvbdIsDecsn', 'convertible_bond'),
+    ('bdwtIsDecsn', 'bond_with_warrant'),
+)
 MARKETS = {'KOSPI': ('kospi_code', 227, 'stk'), 'KOSDAQ': ('kosdaq_code', 221, 'ksq')}
 FDR_MARKETS = {'STK': 'KOSPI', 'KSQ': 'KOSDAQ'}
 FDR_MARKET_LABELS = {'KOSPI': 'STK', 'KOSDAQ': 'KSQ', 'KOSDAQ GLOBAL': 'KSQ', 'KONEX': 'KNX'}
@@ -463,6 +497,363 @@ def ecb_fx(currency, through):
             'unit': f'{currency} per EUR', 'through_date': through.isoformat(),
             'available_at': None, 'fetched_at_utc': _at(), 'vintage': 'current_provider_version',
             'observations': [observations[day] for day in sorted(observations)]}
+
+
+def _next_month_day(obs: date, *, months_ahead: int, day_of_month: int) -> date:
+    total = (obs.year * 12 + (obs.month - 1)) + months_ahead
+    year, month = divmod(total, 12)
+    return date(year, month + 1, day_of_month)
+
+
+def _finite_float(raw) -> float | None:
+    if raw in (None, '', '.', '-', 'NaN', 'nan', 'inf', '-inf'):
+        return None
+    try:
+        cleaned = str(raw).replace(',', '').strip()
+        if not cleaned or cleaned in {'.', '-'}:
+            return None
+        val = float(cleaned)
+    except ValueError:
+        return None
+    if val != val or val in (float('inf'), float('-inf')):
+        return None
+    return val
+
+
+def fred_series(series_id: str, start: date, end: date) -> dict:
+    """Fetch keyless FRED public CSV series with conservative PIT available_date."""
+    if not isinstance(series_id, str) or not re.fullmatch(r'[A-Z0-9_]{2,32}', series_id):
+        raise InputError('invalid_request', 'invalid FRED series_id')
+    if start > end:
+        raise InputError('invalid_request', 'FRED start date must be <= end date')
+    data = fetch(
+        FRED,
+        '/graph/fredgraph.csv',
+        params={'id': series_id, 'cosd': start.isoformat(), 'coed': end.isoformat()},
+        headers={
+            'User-Agent': 'InvestmentOS-FRED/1.0',
+            'Accept': '*/*',
+            'Connection': 'close',
+        },
+        limit=4 * 1024 * 1024,
+    )
+    observations: list[dict] = []
+    seen_dates: set[str] = set()
+    try:
+        reader = DictReader(StringIO(data.decode('utf-8-sig')))
+        if not reader.fieldnames or len(reader.fieldnames) < 2:
+            raise InputError('invalid_data', 'unexpected FRED CSV header')
+        date_col = reader.fieldnames[0]
+        val_col = series_id if series_id in reader.fieldnames else reader.fieldnames[1]
+        is_monthly = series_id in FRED_MONTHLY_SERIES
+        for row in reader:
+            raw_day = (row.get(date_col) or '').strip()
+            if not raw_day:
+                continue
+            obs = date.fromisoformat(raw_day)
+            if not (start <= obs <= end):
+                continue
+            obs_iso = obs.isoformat()
+            if obs_iso in seen_dates:
+                continue
+            val = _finite_float(row.get(val_col))
+            if val is None:
+                continue
+            seen_dates.add(obs_iso)
+            avail = _next_month_day(obs, months_ahead=1, day_of_month=15) if is_monthly else obs
+            observations.append({
+                'date': obs_iso,
+                'available_date': avail.isoformat(),
+                'value': val,
+            })
+    except (UnicodeError, CsvError, ValueError, KeyError) as exc:
+        raise InputError('invalid_data', f'invalid FRED CSV payload for {series_id}') from exc
+    observations.sort(key=lambda r: r['date'])
+    return {
+        'status': 'ok',
+        'source': 'FRED public CSV',
+        'series_id': series_id,
+        'from': start.isoformat(),
+        'through': end.isoformat(),
+        'observations': observations,
+        'fetched_at_utc': _at(),
+        'order_authorized': False,
+    }
+
+
+def ecos_series(
+    stat_code: str,
+    cycle: str,
+    start_period: str,
+    end_period: str,
+    item_code: str,
+    key: str,
+    *,
+    series_id: str = '',
+) -> dict:
+    """Fetch Bank of Korea ECOS StatisticSearch series without ever leaking the API key."""
+    if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9]{8,128}', key):
+        raise InputError('access_required', 'ECOS API key is missing or invalid')
+    if not re.fullmatch(r'[0-9A-Z]{4,16}', stat_code):
+        raise InputError('invalid_request', 'invalid ECOS stat_code')
+    if cycle not in {'D', 'M', 'Q', 'A'}:
+        raise InputError('invalid_request', 'ECOS cycle must be D, M, Q, or A')
+    if not re.fullmatch(r'[0-9A-Za-z_*]{1,32}', item_code):
+        raise InputError('invalid_request', 'invalid ECOS item_code')
+    if not re.fullmatch(r'[0-9]{4,8}', start_period) or not re.fullmatch(r'[0-9]{4,8}', end_period):
+        raise InputError('invalid_request', 'invalid ECOS period range')
+    label = series_id or f'ECOS_{stat_code}_{item_code}'
+    path = f'/api/StatisticSearch/{key}/json/kr/1/10000/{stat_code}/{cycle}/{start_period}/{end_period}/{item_code}'
+    try:
+        raw = fetch(ECOS, path, limit=8 * 1024 * 1024)
+    except InputError:
+        raise InputError('unavailable', f'ECOS request failed for {label}') from None
+    data = _json(raw)
+    result_info = data.get('RESULT')
+    if isinstance(result_info, dict):
+        code = str(result_info.get('CODE') or '')
+        if code == 'INFO-200':
+            return {
+                'status': 'ok',
+                'source': 'BOK ECOS API',
+                'series_id': label,
+                'stat_code': stat_code,
+                'cycle': cycle,
+                'item_code': item_code,
+                'unit': None,
+                'observations': [],
+                'fetched_at_utc': _at(),
+                'order_authorized': False,
+            }
+        if code in {'ERROR-100', 'ERROR-200', 'ERROR-290', 'ERROR-300', 'ERROR-301'}:
+            raise InputError('access_required', f'ECOS authentication or request error ({code})')
+        raise InputError('unavailable', f'ECOS returned error code {code or "unknown"}')
+
+    container = data.get('StatisticSearch')
+    rows = container.get('row') if isinstance(container, dict) else None
+    if not isinstance(rows, list):
+        raise InputError('invalid_data', f'unexpected ECOS response schema for {label}')
+
+    observations: list[dict] = []
+    seen_dates: set[str] = set()
+    unit_name = None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        t_raw = str(row.get('TIME') or '').strip()
+        val = _finite_float(row.get('DATA_VALUE'))
+        if val is None or not t_raw:
+            continue
+        try:
+            if cycle == 'D' and len(t_raw) == 8:
+                obs = date(int(t_raw[:4]), int(t_raw[4:6]), int(t_raw[6:8]))
+                avail = obs
+            elif cycle == 'M' and len(t_raw) == 6:
+                obs = date(int(t_raw[:4]), int(t_raw[4:6]), 1)
+                avail = _next_month_day(obs, months_ahead=2, day_of_month=1)
+            elif cycle == 'Q' and len(t_raw) == 6 and 'Q' in t_raw:
+                yr = int(t_raw[:4])
+                q = int(t_raw[5])
+                obs = date(yr, (q - 1) * 3 + 1, 1)
+                avail = _next_month_day(obs, months_ahead=4, day_of_month=1)
+            elif cycle == 'A' and len(t_raw) == 4:
+                obs = date(int(t_raw), 1, 1)
+                avail = date(int(t_raw) + 1, 4, 1)
+            else:
+                continue
+        except ValueError:
+            continue
+        obs_iso = obs.isoformat()
+        if obs_iso in seen_dates:
+            continue
+        seen_dates.add(obs_iso)
+        if unit_name is None and isinstance(row.get('UNIT_NAME'), str):
+            unit_name = row['UNIT_NAME'].strip() or None
+        observations.append({
+            'date': obs_iso,
+            'available_date': avail.isoformat(),
+            'value': val,
+        })
+    observations.sort(key=lambda r: r['date'])
+    return {
+        'status': 'ok',
+        'source': 'BOK ECOS API',
+        'series_id': label,
+        'stat_code': stat_code,
+        'cycle': cycle,
+        'item_code': item_code,
+        'unit': unit_name,
+        'observations': observations,
+        'fetched_at_utc': _at(),
+        'order_authorized': False,
+    }
+
+
+def krx_market_master(market: str, day: date, key: str) -> list[dict]:
+    """Fetch KRX official instrument base info rows for a market and date."""
+    return _krx_rows(market, day, key, master=True)
+
+
+def dart_corp_table(key: str) -> dict[str, dict]:
+    """Fetch full OpenDART corpCode.xml mapping indexed by 6-digit stock_code."""
+    data = fetch(DART, '/api/corpCode.xml', params={'crtfc_key': key})
+    _require_dart_archive(data, 'corporate-code archive')
+    table: dict[str, dict] = {}
+    try:
+        root = ElementTree.fromstring(_archive(data, 'CORPCODE.xml'))
+        for row in root.findall('list'):
+            stock_code = (row.findtext('stock_code') or '').strip()
+            corp_code = (row.findtext('corp_code') or '').strip()
+            if not SYMBOL.fullmatch(stock_code) or not DAY.fullmatch(corp_code):
+                continue
+            mod_dt = (row.findtext('modify_date') or '').strip()
+            prev = table.get(stock_code)
+            if prev is None or mod_dt >= prev.get('modify_date', ''):
+                table[stock_code] = {
+                    'corp_code': corp_code,
+                    'corp_name': (row.findtext('corp_name') or '').strip(),
+                    'modify_date': mod_dt,
+                }
+    except ElementTree.ParseError as exc:
+        raise InputError('invalid_data', 'invalid OpenDART corporate-code XML') from exc
+    return table
+
+
+def _rcept_dt_from_no(rcept_no: str) -> str | None:
+    if isinstance(rcept_no, str) and RECEIPT.fullmatch(rcept_no):
+        raw = rcept_no[:8]
+        try:
+            return date(int(raw[:4]), int(raw[4:6]), int(raw[6:8])).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+def _normalize_dart_account_rows(rows: list[dict], *, endpoint: str) -> list[dict]:
+    out: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        rcept_no = str(row.get('rcept_no') or '').strip()
+        rcept_dt = _rcept_dt_from_no(rcept_no)
+        if not rcept_dt:
+            continue
+        out.append({
+            'corp_code': str(row.get('corp_code') or '').strip(),
+            'stock_code': str(row.get('stock_code') or '').strip(),
+            'bsns_year': str(row.get('bsns_year') or '').strip(),
+            'reprt_code': str(row.get('reprt_code') or '').strip(),
+            'fs_div': str(row.get('fs_div') or '').strip(),
+            'sj_div': str(row.get('sj_div') or '').strip(),
+            'account_nm': str(row.get('account_nm') or '').strip(),
+            'thstrm_amount': str(row.get('thstrm_amount') or '').strip(),
+            'frmtrm_amount': str(row.get('frmtrm_amount') or '').strip(),
+            'rcept_no': rcept_no,
+            'rcept_dt': rcept_dt,
+            'currency': str(row.get('currency') or 'KRW').strip(),
+            'source_endpoint': endpoint,
+        })
+    return out
+
+
+def dart_multi_account(corp_codes: list[str], bsns_year: int, reprt_code: str, key: str) -> list[dict]:
+    """Batch-fetch OpenDART fnlttMultiAcnt.json (up to 100 corps) keyed by rcept_dt."""
+    clean_codes = [c.strip() for c in corp_codes if isinstance(c, str) and DAY.fullmatch(c.strip())]
+    if not clean_codes or len(clean_codes) > 100:
+        raise InputError('invalid_request', 'corp_codes must contain 1..100 eight-digit OpenDART codes')
+    if reprt_code not in DART_REPRT_CODES:
+        raise InputError('invalid_request', f'invalid reprt_code: {reprt_code}')
+    data = _json(fetch(
+        DART,
+        '/api/fnlttMultiAcnt.json',
+        params={
+            'crtfc_key': key,
+            'corp_code': ','.join(clean_codes),
+            'bsns_year': str(int(bsns_year)),
+            'reprt_code': reprt_code,
+        },
+        limit=16 * 1024 * 1024,
+    ))
+    status = data.get('status')
+    if status == '013':
+        return []
+    if status != '000':
+        raise _dart_error(status, 'multi-account financials')
+    rows = data.get('list')
+    if not isinstance(rows, list):
+        raise InputError('invalid_data', 'unexpected OpenDART multi-account schema')
+    return _normalize_dart_account_rows(rows, endpoint='fnlttMultiAcnt')
+
+
+def dart_single_account_all(corp_code: str, bsns_year: int, reprt_code: str, fs_div: str, key: str) -> list[dict]:
+    """Fetch full OpenDART fnlttSinglAcntAll.json rows (including CF/OCF, AR, inventory)."""
+    if not isinstance(corp_code, str) or not DAY.fullmatch(corp_code):
+        raise InputError('invalid_request', 'expected an eight-digit OpenDART corp_code')
+    if reprt_code not in DART_REPRT_CODES:
+        raise InputError('invalid_request', f'invalid reprt_code: {reprt_code}')
+    if fs_div not in {'CFS', 'OFS'}:
+        raise InputError('invalid_request', "fs_div must be 'CFS' or 'OFS'")
+    data = _json(fetch(
+        DART,
+        '/api/fnlttSinglAcntAll.json',
+        params={
+            'crtfc_key': key,
+            'corp_code': corp_code,
+            'bsns_year': str(int(bsns_year)),
+            'reprt_code': reprt_code,
+            'fs_div': fs_div,
+        },
+        limit=16 * 1024 * 1024,
+    ))
+    status = data.get('status')
+    if status == '013':
+        return []
+    if status != '000':
+        raise _dart_error(status, 'single-account all financials')
+    rows = data.get('list')
+    if not isinstance(rows, list):
+        raise InputError('invalid_data', 'unexpected OpenDART single-account-all schema')
+    return _normalize_dart_account_rows(rows, endpoint='fnlttSinglAcntAll')
+
+
+def dart_dilution_events(corp_code: str, start: date, end: date, key: str) -> list[dict]:
+    """Fetch OpenDART dilution decisions (paid-in capital increase, CB, BW) keyed by rcept_dt."""
+    if not isinstance(corp_code, str) or not DAY.fullmatch(corp_code):
+        raise InputError('invalid_request', 'expected an eight-digit OpenDART corp_code')
+    if start > end:
+        raise InputError('invalid_request', 'start date must be <= end date')
+    events: list[dict] = []
+    params = {
+        'crtfc_key': key,
+        'corp_code': corp_code,
+        'bgn_de': start.strftime('%Y%m%d'),
+        'end_de': end.strftime('%Y%m%d'),
+    }
+    for ep, ev_type in DART_DILUTION_ENDPOINTS:
+        data = _json(fetch(DART, f'/api/{ep}.json', params=params, limit=8 * 1024 * 1024))
+        status = data.get('status')
+        if status == '013':
+            continue
+        if status != '000':
+            raise _dart_error(status, ep)
+        rows = data.get('list')
+        if not isinstance(rows, list):
+            raise InputError('invalid_data', f'unexpected OpenDART {ep} schema')
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            rcept_no = str(row.get('rcept_no') or '').strip()
+            rcept_dt = _rcept_dt_from_no(rcept_no)
+            if not rcept_dt:
+                continue
+            events.append({
+                'rcept_no': rcept_no,
+                'rcept_dt': rcept_dt,
+                'corp_code': corp_code,
+                'event_type': ev_type,
+                'raw': row,
+            })
+    return events
 
 
 def _key(provider, prompt):

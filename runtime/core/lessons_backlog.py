@@ -20,7 +20,8 @@ DEFAULT_BACKLOG_ROOT = Path(__file__).resolve().parents[2] / "backlog"
 ROOT_CAUSE_TAGS = frozenset({"M", "S", "E", "R", "X", "D", "O"})
 DISPOSITIONS = frozenset({"keep_as_note", "propose_prohibition", "spawn_dev_backlog"})
 BACKLOG_STATUSES = frozenset({"proposed", "accepted", "implemented", "rejected"})
-TARGET_AREAS = frozenset({"research", "ops", "strategy", "data", "verification", "docs"})
+TARGET_AREAS = frozenset({"research", "ops", "strategy", "data", "verification", "docs", "analysis"})
+SEVERITIES = frozenset({"low", "medium", "high", "critical"})
 TRACE_KEYS = frozenset({"scenario_id", "day", "decision_id", "run_id", "commit"})
 
 VALID_TRANSITIONS = {
@@ -167,6 +168,36 @@ def propose_backlog_item(
     criteria_clean = [c.strip() for c in criteria]
 
     proposed_by = str(spec.get("proposed_by", "hermes")).strip() or "hermes"
+
+    severity = spec.get("severity", "medium")
+    if not isinstance(severity, str) or severity not in SEVERITIES:
+        raise ValueError(f"severity must be one of {sorted(SEVERITIES)}")
+
+    affected_files_clean: list[str] = []
+    if "affected_files" in spec and spec["affected_files"] is not None:
+        raw_files = spec["affected_files"]
+        if not isinstance(raw_files, list) or not all(isinstance(p, str) and p.strip() for p in raw_files):
+            raise ValueError("affected_files must be a list of non-empty relative paths")
+        for p in raw_files:
+            rel = p.strip()
+            if rel.startswith("/") or ".." in Path(rel).parts:
+                raise ValueError(f"affected_files entry must be a safe relative path: {rel}")
+            affected_files_clean.append(rel)
+
+    proposed_patch_spec = None
+    if "proposed_patch_spec" in spec and spec["proposed_patch_spec"] is not None:
+        val = spec["proposed_patch_spec"]
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError("proposed_patch_spec must be a non-empty string")
+        proposed_patch_spec = val.strip()
+
+    reproduction_ref = None
+    if "reproduction_ref" in spec and spec["reproduction_ref"] is not None:
+        val = spec["reproduction_ref"]
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError("reproduction_ref must be a non-empty string")
+        reproduction_ref = val.strip()
+
     ts = created_at or now()
 
     with locked(root):
@@ -186,6 +217,7 @@ def propose_backlog_item(
             "evidence_lesson_ids": ev_ids_clean,
             "target_area": target_area,
             "acceptance_criteria": criteria_clean,
+            "severity": severity,
             "proposed_by": proposed_by,
             "status": "proposed",
             "implemented_commit": None,
@@ -195,8 +227,60 @@ def propose_backlog_item(
             "updated_at": ts,
             "history": [{"at": ts, "actor": proposed_by, "from": None, "to": "proposed", "reason": "initial proposal"}],
         }
+        if affected_files_clean:
+            item["affected_files"] = affected_files_clean
+        if proposed_patch_spec is not None:
+            item["proposed_patch_spec"] = proposed_patch_spec
+        if reproduction_ref is not None:
+            item["reproduction_ref"] = reproduction_ref
         write(root / "items" / f"{backlog_id}.json", item)
     return item
+
+
+def should_auto_spawn_backlog(event: dict) -> dict:
+    """Deterministically decide whether an operational/analysis anomaly warrants a backlog ticket."""
+    if not isinstance(event, dict):
+        raise ValueError("event must be an object")
+    kind = str(event.get("kind") or "").strip()
+    repeat_count = event.get("repeat_count", 1)
+    if type(repeat_count) is not int or repeat_count < 0:
+        repeat_count = 1
+    severity = str(event.get("severity") or "low").strip().lower()
+    if severity not in SEVERITIES:
+        severity = "medium"
+    module = str(event.get("module") or "").strip()
+
+    target_area = "analysis" if module.startswith("analysis") or kind in {"pit_violation", "hard_gate_exception"} else "ops"
+    if kind == "parity_failure":
+        target_area = "verification"
+
+    spawn = False
+    reason = "below_auto_spawn_threshold"
+    suggested_severity = severity
+
+    if kind in {"parity_failure", "pit_violation", "hard_gate_exception"}:
+        spawn = True
+        reason = f"critical_invariant_event:{kind}"
+        suggested_severity = "critical" if kind == "pit_violation" else ("high" if severity in {"low", "medium"} else severity)
+    elif kind == "ws_stale_repeated" and repeat_count >= 2:
+        spawn = True
+        reason = f"ws_stale_repeated:{repeat_count}"
+        suggested_severity = "high" if repeat_count >= 4 else "medium"
+    elif kind == "data_missing_repeated" and repeat_count >= 3:
+        spawn = True
+        reason = f"data_missing_repeated:{repeat_count}"
+        suggested_severity = "medium"
+    elif severity in {"high", "critical"}:
+        spawn = True
+        reason = f"severity_threshold:{severity}"
+
+    return {
+        "spawn": spawn,
+        "reason": reason,
+        "suggested_target_area": target_area,
+        "suggested_severity": suggested_severity,
+        "order_authorized": False,
+    }
 
 
 def list_backlog_items(backlog_root: Path, *, status: str | None = None) -> dict:

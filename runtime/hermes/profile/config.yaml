@@ -147,6 +147,7 @@ mcp_servers:
         - run_pre_open_brief
         - run_intraday_check
         - run_post_close_review
+        - get_calibrated_analysis_registry
       resources: false
       prompts: false
     sampling:

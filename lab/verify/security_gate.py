@@ -234,6 +234,30 @@ def run_l6_security_gate(repo_root: Path | None = None) -> dict:
         f"reverse={reverse_imports}",
     )
 
+    # 7. Pure Python stdlib boundary for runtime/analysis/
+    import sys as _sys
+    non_stdlib_analysis: list[str] = []
+    analysis_dir = root / "runtime" / "analysis"
+    if analysis_dir.is_dir():
+        stdlib_names = set(_sys.stdlib_module_names)
+        for p in sorted(analysis_dir.rglob("*.py")):
+            tree = _ast.parse(p.read_text(encoding="utf-8"))
+            for node in _ast.walk(tree):
+                if isinstance(node, _ast.ImportFrom) and node.level == 0 and node.module:
+                    top = node.module.split(".", 1)[0]
+                    if top != "runtime" and top not in stdlib_names:
+                        non_stdlib_analysis.append(f"{p.relative_to(root)}:{node.lineno}:{node.module}")
+                elif isinstance(node, _ast.Import):
+                    for alias in node.names:
+                        top = alias.name.split(".", 1)[0]
+                        if top != "runtime" and top not in stdlib_names:
+                            non_stdlib_analysis.append(f"{p.relative_to(root)}:{node.lineno}:{alias.name}")
+    _record(
+        "runtime_analysis_pure_stdlib_only",
+        not non_stdlib_analysis,
+        f"non_stdlib={non_stdlib_analysis}",
+    )
+
     _ = mnf.METRICS  # anchor reference
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     return {
