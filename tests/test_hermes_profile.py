@@ -89,19 +89,19 @@ class HermesProfileTests(unittest.TestCase):
 
         cfg = yaml.safe_load((BLUEPRINT_DIR / "config.yaml").read_text(encoding="utf-8"))
         self.assertEqual(cfg["model"]["provider"], "gemini")
-        self.assertEqual(cfg["model"]["default"], "gemini-helium")
+        self.assertEqual(cfg["model"]["default"], "gemini-4-neon")
         self.assertEqual(cfg["model"]["base_url"], "https://generativelanguage.googleapis.com/v1beta")
         self.assertEqual(
             cfg["fallback_providers"],
             [
                 {
                     "provider": "gemini",
-                    "model": "gemini-3.8-flash",
+                    "model": "gemini-4-hydrogen",
                     "base_url": "https://generativelanguage.googleapis.com/v1beta",
                 },
                 {
                     "provider": "gemini",
-                    "model": "gemini-4-hydrogen",
+                    "model": "gemini-3.8-flash",
                     "base_url": "https://generativelanguage.googleapis.com/v1beta",
                 },
             ],
@@ -112,7 +112,7 @@ class HermesProfileTests(unittest.TestCase):
         self.assertIs(cfg["auxiliary"]["title_generation"]["model_upgrade_enabled"], False)
         self.assertIs(cfg["auxiliary"]["background_review"]["enabled"], False)
         self.assertIs(cfg["curator"]["consolidate"], False)
-        self.assertEqual(cfg["auxiliary"]["compression"]["model"], "gemini-3.6-flash")
+        self.assertEqual(cfg["auxiliary"]["compression"]["model"], "gemini-3.1-flash-lite")
         self.assertEqual(cfg["plugins"]["enabled"], ["google", "invos-ux"])
         self.assertEqual(cfg["approvals"]["unattended_mode"], "deny")
         self.assertIs(cfg["cron"]["catch_up_missed"], False)

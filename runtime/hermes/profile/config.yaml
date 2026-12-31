@@ -11,15 +11,15 @@ plugins:
 
 model:
   provider: gemini
-  default: gemini-helium
+  default: gemini-4-neon
   base_url: https://generativelanguage.googleapis.com/v1beta
 
 fallback_providers:
   - provider: gemini
-    model: gemini-3.8-flash
+    model: gemini-4-hydrogen
     base_url: https://generativelanguage.googleapis.com/v1beta
   - provider: gemini
-    model: gemini-4-hydrogen
+    model: gemini-3.8-flash
     base_url: https://generativelanguage.googleapis.com/v1beta
 
 providers:
@@ -50,16 +50,16 @@ auxiliary:
     enabled: false
   compression:
     provider: gemini
-    model: gemini-3.6-flash
+    model: gemini-3.1-flash-lite
   approval:
     provider: gemini
-    model: gemini-3.6-flash
+    model: gemini-3.1-flash-lite
   mcp:
     provider: gemini
-    model: gemini-3.6-flash
+    model: gemini-3.1-flash-lite
   memory_query_rewrite:
     provider: gemini
-    model: gemini-3.6-flash
+    model: gemini-3.1-flash-lite
 
 curator:
   enabled: true

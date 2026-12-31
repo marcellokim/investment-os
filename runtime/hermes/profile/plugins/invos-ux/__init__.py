@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 _PLUGIN_DIR = Path(__file__).resolve().parent
 _PATHS_FILE = _PLUGIN_DIR / "paths.json"
 _CALLBACK_PATTERN = r"^invos:"
-_GEMINI_MODELS = ("gemini-3.6-flash", "gemini-3.8-flash")
+_GEMINI_MODELS = ("gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash")
 
 
 def _load_gemini_key(env_path: Path) -> str:
@@ -189,8 +189,8 @@ def _explain_detail_with_llm(
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.2,
-                "maxOutputTokens": 2048,
-                "thinkingConfig": {"thinkingBudget": 0},
+                "maxOutputTokens": 4096,
+                "thinkingConfig": {"thinkingLevel": "LOW"},
             },
         },
         ensure_ascii=False,
@@ -201,7 +201,7 @@ def _explain_detail_with_llm(
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with do_open(req, timeout=12) as resp:
+            with do_open(req, timeout=20) as resp:
                 data = json.loads(resp.read(131072).decode("utf-8"))
             cands = data.get("candidates") or []
             if not cands:
