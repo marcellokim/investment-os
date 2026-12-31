@@ -662,7 +662,7 @@ def evaluate_all_33_techniques(
         entry_within_cap=bool(ctx.get("entry_within_cap", True)),
         invalidation_defined=True,
         sizing_within_budget=bool(ctx.get("sizing_within_budget", True)),
-        mtf_aligned=mtf["status"] != "MTF_CONFLICT_WAIT",
+        mtf_aligned=(mtf["status"] == "ALIGNED" and mtf["higher_tf_weekly"] == "UP"),
     )
     pb12 = evaluate_pullback_12_checklist(
         market_ok=market_ok,

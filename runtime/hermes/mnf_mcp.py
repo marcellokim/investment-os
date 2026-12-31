@@ -1195,7 +1195,7 @@ def inspect_symbol_card_tool(
     from runtime.analysis.daily_scanner import compute_structural_levels
     from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
-    from runtime.analysis.report_builder import _MTF_KO, _TECH_KO, _VETO_KO, build_symbol_inspect_card
+    from runtime.analysis.report_builder import _TECH_KO, _VETO_KO, build_symbol_inspect_card, format_mtf_korean
     from runtime.analysis.technical import analyze_symbol_technicals_from_pit
     from runtime.ops import chart_renderer, daily_pipeline, ux_state
 
@@ -1242,7 +1242,7 @@ def inspect_symbol_card_tool(
 
     t_ev = tec.get('evidence') or {}
     mtf_raw = str((t_ev.get('mtf_3role') or {}).get('status') or 'UNCONFIRMED')
-    mtf_ko = _MTF_KO.get(mtf_raw, '주봉 확인 중')
+    mtf_ko = format_mtf_korean(t_ev.get('mtf_3role'))
     fnd_ko = '통과' if fnd.get('verdict') != 'HARD_VETO' else '주의(재무 차단)'
     veto_list = [_VETO_KO.get(str(v), str(v)) for v in (*(fnd.get('hard_veto_reasons') or []), *(tec.get('hard_veto_reasons') or []))]
     promoted_ids = list(t_ev.get('routing_promoted_ids') or [])

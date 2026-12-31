@@ -124,6 +124,13 @@ def _evaluate_candidate_row(
     chg_pct = round((close_krw / prev_close - 1.0) * 100.0, 2) if prev_close > 0 else 0.0
     levels = compute_structural_levels(bars, close_krw)
     ev_t = tec.get("evidence") or {}
+    mtf_obj = ev_t.get("mtf_3role") or {}
+    if mtf_obj.get("status") == "ALIGNED" and mtf_obj.get("higher_tf_weekly") == "UP":
+        mtf_status = "ALIGNED_UP"
+    elif mtf_obj.get("status") == "ALIGNED" and mtf_obj.get("higher_tf_weekly") == "DOWN":
+        mtf_status = "ALIGNED_DOWN"
+    else:
+        mtf_status = str(mtf_obj.get("status") or "UNCONFIRMED")
     return {
         "symbol": sym,
         "name": str(meta.get("name") or sym),
@@ -138,7 +145,7 @@ def _evaluate_candidate_row(
         "technical": tec,
         "routing_promoted_ids": list(ev_t.get("routing_promoted_ids") or []),
         "canonical_matched_ids": list(ev_t.get("canonical_matched_ids") or []),
-        "mtf_status": str((ev_t.get("mtf_3role") or {}).get("status") or "UNCONFIRMED"),
+        "mtf_status": mtf_status,
         "structural_levels": levels,
         "hard_veto": fnd.get("verdict") == "HARD_VETO" or tec.get("verdict") == "HARD_VETO",
     }
@@ -162,7 +169,7 @@ def scan_daily_universe(
             "status": "unavailable",
             "reason": "pit_db_missing",
             "cutoff_day": cutoff_day,
-            "market_banner": "시장 데이터 확인 중 (PIT DB 없음)",
+            "market_banner": "시장 데이터 미수집 (PIT DB 없음)",
             "market_tone": "warn",
             "holdings": [],
             "promoted": [],

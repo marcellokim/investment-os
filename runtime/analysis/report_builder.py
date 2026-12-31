@@ -189,14 +189,16 @@ _REGIME_KO: dict[str, str] = {
     "RANGE_CHOP": "혼조·박스권",
     "PULLBACK": "조정·주의",
     "CRASH": "급락·차단",
-    "UNKNOWN": "데이터 확인 중",
+    "UNKNOWN": "데이터 미수집",
 }
 
 _MTF_KO: dict[str, str] = {
-    "ALIGNED_UP": "주봉 상승 정렬",
-    "MTF_CONFLICT_WAIT": "주봉 역행 · 대기",
-    "UNCONFIRMED": "주봉 미확정",
-    "UNKNOWN": "주봉 확인 중",
+    "ALIGNED_UP": "주봉·일봉 상승 정렬",
+    "ALIGNED_DOWN": "주봉·일봉 하락 정렬 (관망)",
+    "ALIGNED": "주봉·일봉 정렬",
+    "MTF_CONFLICT_WAIT": "주봉·일봉 역행 (대기)",
+    "UNCONFIRMED": "주봉 표본 부족",
+    "UNKNOWN": "주봉 데이터 미수집",
 }
 
 _TECH_KO: dict[str, str] = {
@@ -224,7 +226,7 @@ _BREAKOUT_10S_KO: dict[str, str] = {
     "7_entry_within_cap": "진입상한 내",
     "8_invalidation_defined": "손절선 확정",
     "9_sizing_within_budget": "위험예산 내",
-    "10_mtf_aligned": "주봉·일봉 정렬",
+    "10_mtf_aligned": "주봉·일봉 상승 정렬",
 }
 
 _FAKEOUT_7_KO: dict[str, str] = {
@@ -409,15 +411,46 @@ def _short_name(sym: str, names: dict[str, str] | None) -> str:
     return code
 
 
+_TF_DIR_KO: dict[str, str] = {
+    "UP": "상승",
+    "DOWN": "하락",
+    "SIDEWAYS": "횡보",
+    "CONVERGING": "수렴",
+    "UNKNOWN": "미산출",
+}
+
+
+def format_mtf_korean(mtf_or_status: dict[str, Any] | str | None) -> str:
+    """Format 3-role MTF state accurately in Korean without misleading '확인 중' fallbacks."""
+    if isinstance(mtf_or_status, dict):
+        status = str(mtf_or_status.get("status") or "UNKNOWN")
+        higher = str(mtf_or_status.get("higher_tf_weekly") or "UNKNOWN")
+        middle = str(mtf_or_status.get("middle_tf_daily") or "UNKNOWN")
+        if status == "UNCONFIRMED" or higher == "UNKNOWN":
+            return "주봉 표본 부족 (<5주)"
+        if status == "MTF_CONFLICT_WAIT":
+            return "주봉·일봉 역행 (대기)"
+        if higher == "UP":
+            return "주봉·일봉 상승 정렬" if middle == "UP" else "주봉 상승 · 일봉 조정/횡보"
+        if higher == "DOWN":
+            return "주봉·일봉 하락 정렬 (관망)"
+        if higher == "SIDEWAYS":
+            return "주봉 횡보 · 방향성 대기"
+        return _MTF_KO.get(status, "주봉 데이터 미수집")
+    if isinstance(mtf_or_status, str):
+        return _MTF_KO.get(mtf_or_status, "주봉 데이터 미수집")
+    return "주봉 데이터 미수집"
+
+
 def _regime_label_ko(market_envelope: dict[str, Any] | None) -> str:
     if not isinstance(market_envelope, dict):
-        return "시장 국면 확인 중"
+        return "시장 국면 미수집"
     ev = market_envelope.get("evidence") or {}
     tact = str(ev.get("tactical_regime") or "UNKNOWN")
     macro = str(ev.get("macro_cycle_state") or "UNKNOWN")
     t_ko = _REGIME_KO.get(tact, "혼조·주의")
     m_ko = _REGIME_KO.get(macro, "")
-    if m_ko and m_ko != "데이터 확인 중" and m_ko != t_ko:
+    if m_ko and m_ko != "데이터 미수집" and m_ko != t_ko:
         return f"{t_ko} ({m_ko})"
     return t_ko
 
@@ -508,7 +541,7 @@ def build_institutional_detail_markdown(
     align_ko = _ALIGN_KO.get(str(m_ev.get("alignment_status") or ""), "미확인")
     theme_ko = _THEME_STAGE_KO.get(str(m_ev.get("theme_stage") or ""), "미확인")
 
-    verdict_ko = {"PASS": "적극 허용", "WATCH": "관찰·선별", "WAIT": "보수 관망", "HARD_VETO": "진입 차단"}.get(m_verdict, "확인 중")
+    verdict_ko = {"PASS": "적극 허용", "WATCH": "관찰·선별", "WAIT": "보수 관망", "HARD_VETO": "진입 차단"}.get(m_verdict, "판정 불가(데이터 부족)")
 
     md: list[str] = [
         f"# Investment OS · 모닝 리서치 리포트 ({day})",
@@ -705,7 +738,7 @@ def build_institutional_detail_markdown(
                 "",
                 f"- **① 선정 근거 (Bull Case):**",
                 f"  - 포착 기법: {canon_ko}",
-                f"  - 3중 타임프레임: 확정 주봉 **`{mtf.get('completed_weeks_used', '-')}주` 상승** · 일봉 `{mtf.get('middle_tf_daily', '-')}` · 진입 `{mtf.get('lower_tf_entry', '-')}` (`{mtf.get('status', 'UNCONFIRMED')}`)",
+                f"  - 3중 타임프레임: **{format_mtf_korean(mtf)}** (확정 주봉 `{mtf.get('completed_weeks_used', '-')}주` {_TF_DIR_KO.get(str(mtf.get('higher_tf_weekly') or 'UNKNOWN'), '미산출')} · 일봉 {_TF_DIR_KO.get(str(mtf.get('middle_tf_daily') or 'UNKNOWN'), '미산출')} · 진입 {_TF_DIR_KO.get(str(mtf.get('lower_tf_entry') or 'UNKNOWN'), '미산출')}, `{mtf.get('status', 'UNCONFIRMED')}`)",
                 f"  - 정량 검증 근거: 5년 PIT OOS(`2025-01~2026-12`) `T32+weekly_mtf` **`153`건, 평균 `+1.68%` (`ex-top2 +0.80%`), PF `1.43`, `+0.475R`**",
                 "",
                 f"- **② 펀더멘털 & 밸류에이션** *(OpenDART PIT · `{lp.get('bsns_year', '-')}년` {fs_label} · 접수 `{lp.get('rcept_dt', '미확인')}`)*:",
@@ -843,7 +876,7 @@ def build_executive_pre_open_card(
     elif refs:
         lines.extend(["", "<b>👀 시장 감각 참고</b> <i>(관찰 전용 · 미승격)</i>"])
         for idx, row in enumerate(refs[:3], 1):
-            mtf_ko = _MTF_KO.get(row.get("mtf_status", ""), "확인 중")
+            mtf_ko = format_mtf_korean(((row.get("technical") or {}).get("evidence") or {}).get("mtf_3role") or row.get("mtf_status"))
             sec = row.get("sector_name") or "주도"
             sname = _short_name(row["symbol"], names)
             lines.append(
@@ -980,7 +1013,10 @@ def build_symbol_research_markdown(
         tier_tag = "참고 · 관찰 전용"
 
     mtf_raw = str(mtf.get("status") or "UNCONFIRMED")
-    mtf_ko = _MTF_KO.get(mtf_raw, "주봉 확인 중")
+    mtf_ko = format_mtf_korean(mtf)
+    wk_dir_ko = _TF_DIR_KO.get(str(mtf.get("higher_tf_weekly") or "UNKNOWN"), "미산출")
+    day_dir_ko = _TF_DIR_KO.get(str(mtf.get("middle_tf_daily") or "UNKNOWN"), "미산출")
+    low_dir_ko = _TF_DIR_KO.get(str(mtf.get("lower_tf_entry") or "UNKNOWN"), "미산출")
     fnd_ko = "통과" if fnd.get("verdict") != "HARD_VETO" else "주의(재무 차단)"
     canon_ids = list(t_ev.get("canonical_matched_ids") or [])
     canon_ko = ", ".join(_TECH_KO.get(str(tid), str(tid)) for tid in canon_ids) or "없음"
@@ -1006,6 +1042,8 @@ def build_symbol_research_markdown(
     checks: list[str] = []
     if veto_list:
         checks.append(f"차단 사유: {', '.join(veto_list)}")
+    if mtf.get("higher_tf_weekly") == "DOWN":
+        checks.append("주봉 하락 추세 (상승 돌파 미적격)")
     if high_val:
         checks.append(f"고밸류 프리미엄 구간 (PER {_fmt_num(per_v, '배', 1)} · PBR {_fmt_num(pbr_v, '배', 1)})")
     if active_fk:
@@ -1087,7 +1125,7 @@ def build_symbol_research_markdown(
         "",
         "## 4. 기술적 구조 · 10초 돌파 체크 · 가짜돌파 · 매물대(PBV)",
         "",
-        f"- **3중 타임프레임:** 확정 주봉 `{mtf.get('completed_weeks_used', '-')}주` · 일봉 `{mtf.get('middle_tf_daily', '-')}` · 진입 `{mtf.get('lower_tf_entry', '-')}` (`{mtf_raw}`)",
+        f"- **3중 타임프레임:** **{mtf_ko}** — 주봉 `{wk_dir_ko}` (`{mtf.get('completed_weeks_used', '-')}주`) · 일봉 `{day_dir_ko}` · 진입 `{low_dir_ko}` (`{mtf_raw}`)",
         f"- **포착 기법:** {canon_ko}",
         "",
         "### 10초 돌파 체크리스트 (전체 10항목)",
@@ -1217,7 +1255,7 @@ def build_symbol_inspect_card(
     else:
         icon, signal_ko = "🟡", "참고 · 관찰"
 
-    mtf_ko = _MTF_KO.get(str(mtf.get("status") or "UNCONFIRMED"), "주봉 확인 중")
+    mtf_ko = format_mtf_korean(mtf)
     fnd_ko = "통과" if fnd.get("verdict") != "HARD_VETO" else "주의(재무 차단)"
     src_ko = "실시간 KIS" if quote_source == "live_kis" else "PIT 종가"
     ec = int(lvl.get("entry_cap_krw") or round(float(price_krw or 0)))
@@ -1340,7 +1378,7 @@ def build_post_close_detail_markdown(
             "",
         ])
     if not gate5 and not macro:
-        md.extend(["- 마감 시장 국면 세부 데이터 미연결 (기본 상태 확인 중)", ""])
+        md.extend(["- 마감 시장 국면 세부 데이터 미연결 (마감 국면 데이터 미수집)", ""])
 
     # Section 3: Holdings & fills process table (PnL strictly masked)
     md.extend(["---", "", "## 3. 보유 · 체결 과정 점검표 (손익 마스킹)", ""])

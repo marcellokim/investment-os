@@ -386,7 +386,7 @@ def run_pre_open_brief(
 ) -> dict:
     """Run one-stop pre-open briefing (ingest + KIS index + Gate D read-only balance + PIT analysis)."""
     from runtime.analysis.daily_scanner import scan_daily_universe
-    from runtime.analysis.report_builder import build_daily_reports, build_executive_pre_open_card
+    from runtime.analysis.report_builder import build_daily_reports, build_executive_pre_open_card, format_mtf_korean
     from runtime.ops import chart_renderer, ux_state
 
     observed = now()
@@ -530,7 +530,7 @@ def run_pre_open_brief(
                 (r for r in (*((scan_result or {}).get("holdings") or []), *((scan_result or {}).get("promoted") or []), *((scan_result or {}).get("reference_only") or [])) if r["symbol"] == sym),
                 None,
             )
-            mtf_txt = "상승 정렬" if (row and row.get("mtf_status") == "ALIGNED_UP") else "확인 중"
+            mtf_txt = format_mtf_korean(((row.get("technical") or {}).get("evidence") or {}).get("mtf_3role") or row.get("mtf_status")) if row else "데이터 미수집"
             fnd_txt = "통과" if (row and not row.get("hard_veto")) else "확인"
             c_res = chart_renderer.render_symbol_chart_png(
                 sym, out_png, cutoff_day=prior_iso, pit_db_path=pit_db_path,

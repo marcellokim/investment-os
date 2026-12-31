@@ -700,6 +700,35 @@ class V23TelegramUXTests(unittest.TestCase):
             self.assertIn("<b>▸ 커스텀 리서치 요약</b>", out["chat_html"])
             self.assertIn("테스트 항목", out["chat_html"])
 
+    def test_no_misleading_checking_in_progress_and_exact_mtf_direction(self) -> None:
+        from runtime.analysis.report_builder import format_mtf_korean
+
+        cases = [
+            ({"status": "ALIGNED", "higher_tf_weekly": "UP", "middle_tf_daily": "UP"}, "주봉·일봉 상승 정렬"),
+            ({"status": "ALIGNED", "higher_tf_weekly": "UP", "middle_tf_daily": "SIDEWAYS"}, "주봉 상승 · 일봉 조정/횡보"),
+            ({"status": "ALIGNED", "higher_tf_weekly": "DOWN", "middle_tf_daily": "DOWN"}, "주봉·일봉 하락 정렬 (관망)"),
+            ({"status": "ALIGNED", "higher_tf_weekly": "SIDEWAYS", "middle_tf_daily": "SIDEWAYS"}, "주봉 횡보 · 방향성 대기"),
+            ({"status": "MTF_CONFLICT_WAIT", "higher_tf_weekly": "DOWN", "middle_tf_daily": "UP"}, "주봉·일봉 역행 (대기)"),
+            ({"status": "UNCONFIRMED", "higher_tf_weekly": "UNKNOWN", "middle_tf_daily": "UP"}, "주봉 표본 부족 (<5주)"),
+            ("UNKNOWN", "주봉 데이터 미수집"),
+        ]
+        for inp, expected in cases:
+            got = format_mtf_korean(inp)
+            self.assertEqual(got, expected)
+            self.assertNotIn("확인 중", got)
+
+        if DEFAULT_PIT_DB.is_file():
+            with TemporaryDirectory() as tmp:
+                res = mnf_mcp.inspect_symbol_card_tool("000660", data_cutoff="2026-12-29", render_chart=False, store=Path(tmp))
+                self.assertEqual(res["status"], "ok")
+                self.assertNotIn("확인 중", res["mtf_korean"])
+                self.assertNotIn("확인 중", res["html_text"])
+                self.assertNotIn("확인 중", res["detail_markdown"])
+                self.assertIn("하락 정렬", res["mtf_korean"])
+                self.assertIn("하락 정렬", res["html_text"])
+                self.assertIn("주봉·일봉 상승 정렬 | ❌ 미충족", res["detail_markdown"])
+                self.assertIn("주봉 하락 추세 (상승 돌파 미적격)", res["detail_markdown"])
+
 
 if __name__ == "__main__":
     unittest.main()
