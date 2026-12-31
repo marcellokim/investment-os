@@ -49,36 +49,110 @@ def _load_gemini_key(env_path: Path) -> str:
     return ""
 
 
+def _markdown_to_telegram_html(md_text: str) -> str:
+    """Convert subset of Markdown (headers, bold, inline code, blockquotes, bullets) safely to Telegram HTML."""
+    out_lines: list[str] = []
+    quote_buf: list[str] = []
+
+    def _inline(s: str) -> str:
+        esc = html.escape(s, quote=False)
+        esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
+        esc = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", esc)
+        return esc
+
+    def _flush_quote() -> None:
+        if quote_buf:
+            out_lines.append("<blockquote>" + "\n".join(_inline(q) for q in quote_buf) + "</blockquote>")
+            quote_buf.clear()
+
+    for raw in str(md_text or "").splitlines():
+        line = raw.rstrip()
+        if line.startswith(">"):
+            quote_buf.append(line.lstrip("> ").strip())
+            continue
+        _flush_quote()
+        if not line.strip():
+            out_lines.append("")
+            continue
+        if re.match(r"^#{1,3}\s+", line):
+            title = re.sub(r"^#{1,3}\s+", "", line).strip()
+            out_lines.append(f"<b>▸ {_inline(title)}</b>")
+        elif re.match(r"^[-*•]\s+", line):
+            body = re.sub(r"^[-*•]\s+", "", line).strip()
+            out_lines.append(f"• {_inline(body)}")
+        else:
+            out_lines.append(_inline(line))
+    _flush_quote()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines)).strip()
+
+
 def _explain_detail_with_llm(
     detail_text: str,
     payload: dict[str, Any] | None = None,
     *,
     env_path: Path,
     opener=None,
-) -> str:
-    """Explain deterministic detail evidence in clear Korean analyst prose via Gemini Flash.
+) -> dict[str, str]:
+    """Generate both concise chat summary HTML and full Markdown `.md` analyst report.
 
-    Strictly grounded in `detail_text`; falls back safely to raw `detail_text` on any failure.
+    Strictly grounded in `detail_text` / `detail_markdown`. Falls back cleanly on any failure.
     Never logs or exposes API keys.
     """
-    api_key = _load_gemini_key(env_path)
-    if not api_key:
-        return detail_text
+    p = dict(payload or {})
+    day = str(p.get("day") or "latest")
+    base_md = str(p.get("detail_markdown") or "").strip()
+    plain_facts = base_md or re.sub(r"<[^>]+>", "", str(detail_text or "")).strip()
+    filename = f"detail_{day}.md"
 
-    plain_facts = re.sub(r"<[^>]+>", "", str(detail_text or "")).strip()
-    if not plain_facts:
-        return detail_text
+    def _fallback() -> dict[str, str]:
+        fallback_md = (
+            base_md
+            if base_md
+            else f"# 상세 근거 리포트 ({day})\n\n{plain_facts}\n\n> 주문 권한 없음 (`order_authorized: false`)\n"
+        )
+        # Render concise structured chat summary from base_md (no raw HTML entities/code dumps!)
+        if base_md:
+            short_lines: list[str] = [f"<b>▸ 상세 근거 요약 ({html.escape(day)})</b>", ""]
+            for ln in base_md.splitlines():
+                s = ln.strip()
+                if s.startswith("- **"):
+                    short_lines.append("• " + _markdown_to_telegram_html(s[2:]))
+                elif s.startswith("## "):
+                    break
+            short_lines.extend([
+                "",
+                "<blockquote>📎 전체 종목별 정량 표는 첨부 마크다운(.md) 리포트를 확인하세요.</blockquote>",
+                "<i>주문 권한 없음 (order_authorized: false)</i>",
+            ])
+            chat = "\n".join(short_lines)
+        else:
+            chat = (
+                f"<b>▸ 상세 근거 요약 ({html.escape(day)})</b>\n\n"
+                f"{detail_text}\n\n"
+                "<blockquote>📎 전체 내용은 첨부 마크다운(.md) 리포트를 확인하세요.</blockquote>\n"
+                "<i>주문 권한 없음 (order_authorized: false)</i>"
+            )
+        return {"chat_html": chat, "full_markdown": fallback_md, "filename": filename}
+
+    api_key = _load_gemini_key(env_path)
+    if not api_key or not plain_facts:
+        return _fallback()
 
     prompt = (
         "너는 한국 주식 스윙매매 전담 애널리스트(Co-CIO)다.\n"
-        "아래 [고정 사실 근거]만 사용해 스마트폰으로 10초 안에 읽는 쉬운 한국어 해설을 작성하라.\n"
-        "규칙:\n"
+        "아래 [고정 사실 근거]만 사용해 깔끔한 **마크다운(.md)** 형식의 상세 해설 리포트를 작성하라.\n"
+        "절대 규칙:\n"
         "- 주어진 숫자·종목·사실 밖의 뉴스나 가격을 절대 지어내지 마라.\n"
-        "- 영문 내부 코드(EXPANSION, SIDEWAYS_CHOP, T32 등)는 쉬운 한국어로 풀어서 설명하라.\n"
-        "- 8~12줄 이내로 ① 시장·종목이 왜 이런 판정인지 ② 수량·손절·비중 계산 이유(1R=정본 1.5%, 단일종목 상한 25% 등) ③ 주의할 반증·결측 포인트를 정리하라.\n"
-        "- HTML 태그 없이 순수 텍스트와 불릿(•)만 사용해라.\n"
-        "- '주문하세요', '매수하세요' 같은 지시 대신 검토 관점으로 써라.\n\n"
-        f"[고정 사실 근거]\n{plain_facts[:3000]}"
+        "- 2줄 이상의 뭉친 문단은 금지한다. 모든 섹션은 짧은 불릿(1줄 이내)과 **볼드 키워드**로 정리하라.\n"
+        "- 반드시 아래 3개 섹션 헤더를 정확히 사용하라:\n"
+        "## 핵심 3줄 요약\n"
+        "(정확히 불릿 3개, 각 1줄)\n\n"
+        "## 시장 국면 & 종목 선정 이유\n"
+        "(짧은 불릿 3~5개, 영문 코드는 쉬운 한글로 풀이)\n\n"
+        "## 리스크 · 반증 · 무효화 조건\n"
+        "(짧은 불릿 2~3개 + 마지막 줄에 '> 주의: ...' 인용구 1줄)\n\n"
+        "- '매수하세요' 같은 지시 대신 검토 관점으로 써라.\n\n"
+        f"[고정 사실 근거]\n{plain_facts[:3500]}"
     )
     body = json.dumps(
         {
@@ -106,20 +180,31 @@ def _explain_detail_with_llm(
             if cand0.get("finishReason") == "MAX_TOKENS":
                 continue
             parts = ((cand0.get("content") or {}).get("parts")) or []
-            text = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
-            if len(text) >= 40:
-                safe_body = html.escape(text, quote=False)
-                # Keep short rule-ID footer from original detail_text for auditability
-                code_lines = re.findall(r"(?:규칙 ID|결측 항목|결측)[^\n]*", detail_text)
-                footer = ("\n\n" + "\n".join(code_lines[:2])) if code_lines else ""
-                return (
-                    f"<b>🧠 상세 근거 해설 (애널리스트 요약)</b>\n\n"
-                    f"{safe_body}{footer}\n\n"
-                    "<i>원본 수치 기반 해설 · 주문 권한 없음 (order_authorized: false)</i>"
+            md_prose = "".join(str(x.get("text") or "") for x in parts if not x.get("thought")).strip()
+            if len(md_prose) >= 60:
+                # Extract concise section (핵심 3줄 요약 + quote) for clean phone chat message
+                short_md = md_prose
+                m_sum = re.search(r"(##\s*핵심 3줄 요약[\s\S]*?)(?=\n##\s+시장|\Z)", md_prose)
+                m_quote = re.findall(r"^>.*$", md_prose, flags=re.MULTILINE)
+                if m_sum:
+                    short_md = m_sum.group(1).strip()
+                    if m_quote:
+                        short_md += "\n\n" + m_quote[-1]
+                chat_html = (
+                    f"{_markdown_to_telegram_html(short_md)}\n\n"
+                    "📎 <i>전체 해설·정량 표는 첨부 마크다운(.md) 리포트에서 확인하세요.</i>\n"
+                    "<i>주문 권한 없음 (order_authorized: false)</i>"
                 )
+                full_md = (
+                    f"# Investment OS · 상세 근거 애널리스트 해설 ({day})\n\n"
+                    f"{md_prose}\n\n"
+                    "---\n\n"
+                    f"{base_md if base_md else plain_facts}\n"
+                )
+                return {"chat_html": chat_html, "full_markdown": full_md, "filename": filename}
         except (HTTPError, URLError, OSError, ValueError, KeyError, IndexError, TypeError):
             continue
-    return detail_text
+    return _fallback()
 
 
 def _load_paths() -> tuple[Path, Path]:
@@ -369,15 +454,26 @@ def register(ctx) -> None:
                 rec = result["detail_action"]
                 pending_msg = await app.bot.send_message(
                     chat_id=chat_id,
-                    text="🧠 상세 근거를 애널리스트 관점으로 정리 중…",
+                    text="🧠 상세 근거 마크다운 리포트 작성 중…",
                 )
-                explained = await asyncio.to_thread(
+                pack = await asyncio.to_thread(
                     _explain_detail_with_llm,
                     rec.get("detail_text", ""),
                     rec.get("payload"),
                     env_path=env_path,
                 )
-                await pending_msg.edit_text(text=explained, parse_mode="HTML")
+                await pending_msg.edit_text(text=pack["chat_html"], parse_mode="HTML")
+                rep_day = str((rec.get("payload") or {}).get("day") or "latest")
+                md_path = store / "reports" / rep_day / f"detail_{rec['action_id']}.md"
+                md_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                md_path.write_text(pack["full_markdown"], encoding="utf-8")
+                with md_path.open("rb") as fh:
+                    await app.bot.send_document(
+                        chat_id=chat_id,
+                        document=fh,
+                        filename=pack.get("filename", f"detail_{rep_day}.md"),
+                        caption="📄 상세 근거 마크다운 리포트 · 주문 권한 없음",
+                    )
                 return
             if result.get("photo_path") and Path(result["photo_path"]).is_file():
                 with Path(result["photo_path"]).open("rb") as fh:

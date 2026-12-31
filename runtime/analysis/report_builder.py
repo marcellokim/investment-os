@@ -238,6 +238,29 @@ def _fmt_man(val: int) -> str:
     return f"{val:,}원"
 
 
+def _fmt_man_short(val: int) -> str:
+    if abs(val) >= 10_000:
+        man = val / 10_000.0
+        if abs(man - round(man)) < 0.05:
+            return f"{int(round(man)):,}만"
+        return f"{man:,.1f}만"
+    return f"{val:,}원"
+
+
+def _fmt_index_level(val: Any) -> str:
+    try:
+        return f"{float(str(val).replace(',', '')):,.1f}"
+    except (ValueError, TypeError):
+        return str(val or "미확인")
+
+
+def _fmt_signed_pct(val: Any) -> str:
+    try:
+        return f"{float(str(val).replace('%', '').replace(',', '')):+.2f}%"
+    except (ValueError, TypeError):
+        return str(val or "")
+
+
 def _label(sym: str, names: dict[str, str] | None) -> str:
     code = str(sym)
     if names and names.get(code) and names[code] != code:
@@ -319,68 +342,74 @@ def build_executive_pre_open_card(
         real_cash = 0
 
     if promoted:
-        icon, banner = "🟢", f"승격 후보 {len(promoted)}건 (선별 검토)"
+        icon, banner = "🟢", f"승격 후보 {len(promoted)}건"
     else:
-        icon, banner = "🟡", "오늘 승격 후보 없음 · 현금 관망 권장"
+        icon, banner = "🟡", "현금 관망 권장"
 
     lines = [
         f"<b>{icon} {hhmm} 장전 브리핑 · {_esc(banner)}</b>",
+        "",
+        "<b>📊 시장</b>",
     ]
     indices = report.get("indices") or {}
     idx_parts = []
     for mkt in ("KOSPI", "KOSDAQ"):
         info = indices.get(mkt) or {}
         if info.get("status") == "ok":
-            idx_parts.append(f"{mkt} {info.get('index_level')} ({info.get('change_pct')}%)")
+            idx_parts.append(f"{mkt} {_fmt_index_level(info.get('index_level'))} ({_fmt_signed_pct(info.get('change_pct'))})")
     if idx_parts:
-        lines.append(_esc(" · ".join(idx_parts)))
-    lines.append(f"시장 국면: {_esc(_regime_label_ko(market_envelope))}")
+        lines.append(" · ".join(_esc(p) for p in idx_parts))
+    lines.append(f"국면: <b>{_esc(_regime_label_ko(market_envelope))}</b>")
     lines.append("")
 
     # Holdings
-    lines.append("<b>💼 내 보유</b>")
+    lines.append("<b>💼 계좌</b>")
     if holdings:
         for row in holdings[:5]:
             lvl = row.get("structural_levels") or {}
             lines.append(
-                f"• {_esc(_label(row['symbol'], names))} · {_fmt_krw_plain(row.get('close_krw'))} "
-                f"({row.get('change_pct', 0):+.1f}%) · 보호선 {_fmt_krw_plain(lvl.get('protect_stop_krw'))}"
+                f"• <b>{_esc(_label(row['symbol'], names))}</b> · {_fmt_krw_plain(row.get('close_krw'))} "
+                f"({row.get('change_pct', 0):+.1f}%)\n"
+                f"  └ 보호선 <code>{_fmt_krw_plain(lvl.get('protect_stop_krw'))}</code>"
             )
     else:
-        lines.append(f"• 보유 없음 · 실계좌 예수금 {_fmt_krw_plain(real_cash)}")
+        lines.append(f"보유 없음 · 실계좌 <code>{_fmt_krw_plain(real_cash)}</code>")
+
+    risk_budget_half = int(research_capital_krw * 0.015 * 0.5)
 
     # Promoted candidates OR zero-day reference leaders
     if promoted:
-        lines.extend(["", "<b>🎯 승격 후보 (재무·주봉 정렬 통과)</b>"])
-        for row in promoted[:5]:
+        lines.extend([
+            "",
+            f"<b>🎯 승격 후보</b> <i>(전고점 재돌파 · 주봉 상승 · 0.5R={_fmt_man_short(risk_budget_half)})</i>",
+        ])
+        for idx, row in enumerate(promoted[:5], 1):
             lvl = row.get("structural_levels") or {}
             entry_cap = int(lvl.get("entry_cap_krw") or row.get("close_krw") or 0)
             stop_px = int(lvl.get("protect_stop_krw") or 0)
             target_px = int(lvl.get("target_1_krw") or 0)
             qty_res, loss_res, cost_res = _calc_shares(research_capital_krw, 0.5, entry_cap, stop_px)
-            wt_res = round((cost_res / research_capital_krw) * 100.0, 1) if research_capital_krw > 0 else 0.0
+            wt_res = int(round((cost_res / research_capital_krw) * 100.0)) if research_capital_krw > 0 else 0
             qty_real, _, _ = _calc_shares(real_cash, 0.5, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
-            real_str = f"{qty_real}주" if qty_real > 0 else "매수 불가(자본 부족)"
-            risk_budget_half = int(research_capital_krw * 0.015 * 0.5)
-            t_ids = row.get("routing_promoted_ids") or []
-            reason_ko = _TECH_KO.get(t_ids[0], "추세·주봉 정렬") if t_ids else "추세·주봉 정렬"
+            real_str = f"실계좌 {qty_real}주" if qty_real > 0 else "실계좌 부족"
+            sname = _short_name(row["symbol"], names)
             lines.append(
-                f"• <b>{_esc(_label(row['symbol'], names))}</b> · {_fmt_krw_plain(row.get('close_krw'))} ({row.get('change_pct', 0):+.1f}%)\n"
-                f"  {_esc(reason_ko)}\n"
-                f"  손절 {_fmt_krw_plain(stop_px)}({lvl.get('stop_pct', 0):+.1f}%) · 목표 {_fmt_krw_plain(target_px)}({lvl.get('target_pct', 0):+.1f}%)\n"
-                f"  연구자본({_fmt_man(research_capital_krw)} · 0.5R={_fmt_man(risk_budget_half)}) → <b>{qty_res}주</b> (약 {_fmt_man(cost_res)} · {wt_res}%) | 실계좌({_fmt_man(real_cash)}) {real_str}"
+                f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · <b>{_fmt_krw_plain(row.get('close_krw'))}</b> ({row.get('change_pct', 0):+.1f}%)\n"
+                f"└ 손절 <code>{stop_px:,}</code> ({lvl.get('stop_pct', 0):+.1f}%) · 목표 <code>{target_px:,}</code> ({lvl.get('target_pct', 0):+.0f}%)\n"
+                f"└ 연구 <b>{qty_res}주</b> ({_fmt_man_short(cost_res)} · {wt_res}%) · {real_str}"
             )
     elif refs:
-        lines.extend(["", "<b>👀 시장 감각 참고 (관찰 전용 · 미승격)</b>"])
-        for row in refs[:3]:
-            mtf_ko = _MTF_KO.get(row.get("mtf_status", ""), "주봉 확인 중")
+        lines.extend(["", "<b>👀 시장 감각 참고</b> <i>(관찰 전용 · 미승격)</i>"])
+        for idx, row in enumerate(refs[:3], 1):
+            mtf_ko = _MTF_KO.get(row.get("mtf_status", ""), "확인 중")
             sec = row.get("sector_name") or "주도"
+            sname = _short_name(row["symbol"], names)
             lines.append(
-                f"• {_esc(_label(row['symbol'], names))} · {_fmt_krw_plain(row.get('close_krw'))} "
-                f"({row.get('change_pct', 0):+.1f}%) · {_esc(sec)} · {_esc(mtf_ko)}"
+                f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · {_fmt_krw_plain(row.get('close_krw'))} ({row.get('change_pct', 0):+.1f}%)\n"
+                f"└ {_esc(sec)} · {_esc(mtf_ko)}"
             )
 
-    lines.extend(["", f"🔒 <i>무주문 연구 모드 · {_esc(day)} {hhmm} KST</i>"])
+    lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · 연구자본 {_fmt_man_short(research_capital_krw)} · {_esc(day)} {hhmm} KST</blockquote>"])
     html_text = "\n".join(lines)
 
     # Inline buttons: plan-draft ONLY for promoted candidates (never for reference_only!)
@@ -437,9 +466,54 @@ def build_executive_pre_open_card(
         )
     detail_lines.append("<i>주문 권한 없음 (order_authorized: false)</i>")
 
+    # Structured Markdown source (tables + sections) for [🔍 상세 근거] .md report attachment
+    md_lines = [
+        f"# Investment OS · 장전 브리핑 상세 근거 ({day})",
+        "",
+        f"- **기준 시각:** `{day} {hhmm} KST`",
+        f"- **스캔 범위:** 유동성 상위 `{scan.get('scanned_count', 0)}`종목 → 승격 `{len(promoted)}`건 / 참고 `{len(refs)}`건",
+        f"- **사이징 기준:** 정본 `1R = 1.5%` (`0.5R = {_fmt_krw_plain(risk_budget_half)}`) · 단일종목 상한 `25%` (`{_fmt_krw_plain(int(research_capital_krw * 0.25))}`)",
+        f"- **시장 국면:** {_regime_label_ko(market_envelope)}",
+    ]
+    if isinstance(market_envelope, dict):
+        ev = market_envelope.get("evidence") or {}
+        md_lines.append(
+            f"- **내부 레짐 코드:** `{ev.get('macro_cycle_state', 'UNKNOWN')}` × `{ev.get('tactical_regime', 'UNKNOWN')}` (`{market_envelope.get('verdict')}`)"
+        )
+        if market_envelope.get("rule_ids"):
+            md_lines.append(f"- **규칙 ID:** `{', '.join(str(r) for r in market_envelope['rule_ids'][:15])}`")
+        if market_envelope.get("missing_fields"):
+            md_lines.append(f"- **결측 항목:** `{', '.join(str(m) for m in market_envelope['missing_fields'][:10])}`")
+    if promoted or refs:
+        md_lines.extend([
+            "",
+            "## 종목별 정량 근거표",
+            "",
+            "| 구분 | 종목(코드) | 현재가 | 진입상한 | 손절가 | 목표가 | 주당위험 | 연구수량 | 매수금(비중) | 실계좌 |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for row in (*promoted, *refs):
+            lvl = row.get("structural_levels") or {}
+            ec = int(lvl.get("entry_cap_krw") or row.get("close_krw") or 0)
+            sp = int(lvl.get("protect_stop_krw") or 0)
+            tp = int(lvl.get("target_1_krw") or 0)
+            psr = max(1, ec - sp)
+            qr, _lr, cr = _calc_shares(research_capital_krw, 0.5, ec, sp)
+            wr = (cr / research_capital_krw * 100.0) if research_capital_krw > 0 else 0.0
+            q_real, _, _ = _calc_shares(real_cash, 0.5, ec, sp) if real_cash > 0 else (0, 0, 0)
+            tier_ko = "승격" if row in promoted else "참고"
+            md_lines.append(
+                f"| {tier_ko} | {_label(row['symbol'], names)} | {_fmt_krw_plain(row.get('close_krw'))} | "
+                f"{_fmt_krw_plain(ec)} | {_fmt_krw_plain(sp)} ({lvl.get('stop_pct', 0):+.1f}%) | "
+                f"{_fmt_krw_plain(tp)} ({lvl.get('target_pct', 0):+.1f}%) | {_fmt_krw_plain(psr)} | "
+                f"**{qr}주** | {_fmt_krw_plain(cr)} ({wr:.1f}%) | {f'{q_real}주' if q_real else '부족'} |"
+            )
+    md_lines.extend(["", "> **안내:** 연구·관찰용 자료이며 주문 권한 없음 (`order_authorized: false`)."])
+
     return {
         "html_text": html_text,
         "detail_text": "\n".join(detail_lines),
+        "detail_markdown": "\n".join(md_lines) + "\n",
         "inline_buttons": buttons,
         "top_chart_symbols": list(scan.get("top_chart_symbols") or []),
         "order_authorized": False,

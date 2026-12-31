@@ -510,7 +510,12 @@ def run_pre_open_brief(
             symbol_names=name_map,
             detail_action_id=detail_rec["action_id"],
         )
-        ux_state.update_pending_action(store_path, detail_rec["action_id"], detail_text=exec_card["detail_text"])
+        ux_state.update_pending_action(
+            store_path,
+            detail_rec["action_id"],
+            detail_text=exec_card["detail_text"],
+            payload={"day": target_day, "phase": "pre_open", "detail_markdown": exec_card.get("detail_markdown", "")},
+        )
         chart_paths: list[Path] = []
         chart_caps: list[str] = []
         for sym in exec_card.get("top_chart_symbols", [])[:3]:
@@ -892,7 +897,12 @@ def run_post_close_review(
             review_rec["action_id"],
             payload={"day": target_day, "note": "", "outcome_reveal_html": exec_card["outcome_reveal_html"]},
         )
-        ux_state.update_pending_action(store_path, detail_rec["action_id"], detail_text=exec_card["detail_text"])
+        ux_state.update_pending_action(
+            store_path,
+            detail_rec["action_id"],
+            detail_text=exec_card["detail_text"],
+            payload={"day": target_day, "phase": "post_close", "detail_markdown": exec_card.get("detail_markdown", "")},
+        )
         chart_paths: list[Path] = []
         chart_caps: list[str] = []
         for sym in held_syms[:3]:

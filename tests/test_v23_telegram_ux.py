@@ -137,14 +137,18 @@ class V23TelegramUXTests(unittest.TestCase):
             "top_chart_symbols": ["005930"],
         }
         c_prom = build_executive_pre_open_card(
-            {"day": "2026-12-30", "observed_at": "2026-12-30T08:30:00+09:00", "indices": {}, "account": {"status": "ok", "cash_krw": "50000"}},
+            {"day": "2026-12-30", "observed_at": "2026-12-30T08:30:00+09:00", "indices": {"KOSPI": {"status": "ok", "index_level": "5177.80", "change_pct": "-1.16"}, "KOSDAQ": {"status": "ok", "index_level": "779.11", "change_pct": "2.27"}}, "account": {"status": "ok", "cash_krw": "50000"}},
             scan_result=scan_prom,
             research_capital_krw=10_000_000,
             detail_action_id="det9999999",
         )
         self.assertIn("승격 후보 1건", c_prom["html_text"])
+        self.assertIn("5,177.8", c_prom["html_text"])
+        self.assertIn("+2.27%", c_prom["html_text"])
+        self.assertIn("└ 손절", c_prom["html_text"])
+        self.assertIn("| 구분 | 종목(코드) |", c_prom["detail_markdown"])
         self.assertNotIn("SK하이닉스", c_prom["html_text"])
-        self.assertIn("매수 불가", c_prom["html_text"])
+        self.assertIn("실계좌 부족", c_prom["html_text"])
         self.assertIn("연구자본", c_prom["html_text"])
         flat_cb2 = [b["callback_data"] for row in c_prom["inline_buttons"] for b in row]
         self.assertIn("invos:draft:005930", flat_cb2)
@@ -309,26 +313,45 @@ class V23TelegramUXTests(unittest.TestCase):
 
             def _ok_opener(_req, timeout=12):
                 return _Resp(json.dumps({
-                    "candidates": [{"content": {"parts": [{"text": "• 시장 판정 이유: 상승 추세 안에서 선별 진입만 검토합니다.\n• 수량 계산 근거: 정본 1R=1.5% 기준으로 허용손실과 단일종목 상한을 함께 적용했습니다."}]}}]
+                    "candidates": [{"content": {"parts": [{"text": (
+                        "## 핵심 3줄 요약\n"
+                        "- **시장:** 상승 추세 속 선별 접근\n"
+                        "- **후보:** 재무 통과 및 주봉 정렬\n"
+                        "- **비중:** 정본 1R=1.5% 기준 상한 내 산정\n\n"
+                        "## 시장 국면 & 종목 선정 이유\n"
+                        "- 단기 변동성 주의\n\n"
+                        "## 리스크 · 반증 · 무효화 조건\n"
+                        "- 손절가 이탈 시 무효화\n"
+                        "> 주의: 주문 권한 없음"
+                    )}]}}]
                 }).encode("utf-8"))
 
             out = plugin._explain_detail_with_llm(
                 "<b>상세</b>\n규칙 ID: <code>MNF-MKT-001</code>",
+                payload={"day": "2026-12-29", "detail_markdown": "| 종목 | 가격 |\n| --- | ---: |\n| 안랩 | 410,000원 |"},
                 env_path=env,
                 opener=_ok_opener,
             )
-            self.assertIn("상세 근거 해설", out)
-            self.assertIn("시장 판정 이유", out)
-            self.assertIn("MNF-MKT-001", out)
-            self.assertIn("주문 권한 없음", out)
-            self.assertNotIn(fake_key, out)
+            self.assertIsInstance(out, dict)
+            self.assertIn("<b>▸ 핵심 3줄 요약</b>", out["chat_html"])
+            self.assertIn("<blockquote>주의: 주문 권한 없음</blockquote>", out["chat_html"])
+            self.assertIn("| 안랩 | 410,000원 |", out["full_markdown"])
+            self.assertTrue(out["filename"].endswith(".md"))
+            self.assertNotIn(fake_key, out["full_markdown"])
 
             def _fail_opener(_req, timeout=12):
                 raise OSError("network down")
 
             raw = "<b>원본 폴백</b>\n규칙 ID: <code>T32</code>"
-            fb = plugin._explain_detail_with_llm(raw, env_path=env, opener=_fail_opener)
-            self.assertEqual(fb, raw)
+            fb = plugin._explain_detail_with_llm(raw, payload={"day": "2026-12-29"}, env_path=env, opener=_fail_opener)
+            self.assertIn("원본 폴백", fb["chat_html"])
+            self.assertIn("T32", fb["full_markdown"])
+
+            # Verify markdown -> HTML escaping safety
+            converted = plugin._markdown_to_telegram_html("## 제목 <x>\n- **강조** `코드`\n> 인용")
+            self.assertIn("<b>▸ 제목 &lt;x&gt;</b>", converted)
+            self.assertIn("• <b>강조</b> <code>코드</code>", converted)
+            self.assertIn("<blockquote>인용</blockquote>", converted)
 
     def test_scan_daily_universe_live_pit_readonly(self) -> None:
         if not DEFAULT_PIT_DB.is_file():
