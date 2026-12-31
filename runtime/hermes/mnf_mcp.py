@@ -536,6 +536,67 @@ def calibrated_analysis_registry_tool(*, registry_path: Path | None = None) -> d
     }
 
 
+def analyze_market_regime_tool(
+    data_cutoff: str = '',
+    db_path: str = '',
+    *,
+    state_history: dict | None = None,
+) -> dict:
+    """Run read-only 2-axis MNF Market/Macro Regime analysis from the local PIT SQLite DB."""
+    from runtime.analysis.market_regime import analyze_market_regime_from_pit
+    from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+
+    try:
+        target_db = Path(db_path).resolve() if db_path.strip() else DEFAULT_PIT_DB
+        cutoff = data_cutoff.strip()
+        if not cutoff:
+            conn = open_readonly(target_db)
+            if conn is not None:
+                try:
+                    cutoff = latest_trading_day(conn) or ''
+                finally:
+                    conn.close()
+        if not cutoff:
+            cutoff = datetime.now(KST).date().isoformat()
+        env = analyze_market_regime_from_pit(
+            cutoff,
+            db_path=target_db,
+            state_history=state_history,
+        )
+        return {'status': 'ok', **env.to_dict()}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
+def analyze_symbol_fundamentals_tool(
+    symbol: str,
+    data_cutoff: str = '',
+    db_path: str = '',
+) -> dict:
+    """Run read-only PIT Fundamental/Valuation/Hard-Gate analysis for one 6-digit KRX symbol."""
+    from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
+    from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+
+    try:
+        if not isinstance(symbol, str) or not re.fullmatch(r'[0-9]{6}', symbol):
+            raise ValueError('symbol must be a six-digit KRX stock code')
+        target_db = Path(db_path).resolve() if db_path.strip() else DEFAULT_PIT_DB
+        cutoff = data_cutoff.strip()
+        if not cutoff:
+            conn = open_readonly(target_db)
+            if conn is not None:
+                try:
+                    cutoff = latest_trading_day(conn) or ''
+                finally:
+                    conn.close()
+        if not cutoff:
+            cutoff = datetime.now(KST).date().isoformat()
+        env = analyze_symbol_fundamentals_from_pit(symbol, cutoff, db_path=target_db)
+        return {'status': 'ok', **env.to_dict()}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
 def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None) -> dict:
     """List Hermes->agy development backlog items and counts; read-only."""
     try:
@@ -776,6 +837,16 @@ def main() -> None:
     def get_calibrated_analysis_registry() -> dict:
         """Read OOS-calibrated MNF analysis feature registry (REPORT_ONLY until promoted)."""
         return calibrated_analysis_registry_tool()
+
+    @mcp.tool()
+    def analyze_market_regime(data_cutoff: str = '', db_path: str = '') -> dict:
+        """Analyze 2-axis Macro × Tactical Market Regime from the read-only PIT SQLite store."""
+        return analyze_market_regime_tool(data_cutoff=data_cutoff, db_path=db_path)
+
+    @mcp.tool()
+    def analyze_symbol_fundamentals(symbol: str, data_cutoff: str = '', db_path: str = '') -> dict:
+        """Analyze PIT fundamentals, Hard Gates, earnings quality, multiples, and DCF for a symbol."""
+        return analyze_symbol_fundamentals_tool(symbol, data_cutoff=data_cutoff, db_path=db_path)
 
     @mcp.tool()
     def list_dev_backlog(status: str | None = None) -> dict:

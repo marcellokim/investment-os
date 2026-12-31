@@ -148,6 +148,8 @@ mcp_servers:
         - run_intraday_check
         - run_post_close_review
         - get_calibrated_analysis_registry
+        - analyze_market_regime
+        - analyze_symbol_fundamentals
       resources: false
       prompts: false
     sampling:

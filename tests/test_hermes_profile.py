@@ -35,6 +35,8 @@ EXPECTED_MNF_OBS_TOOLS = {
     "run_intraday_check",
     "run_post_close_review",
     "get_calibrated_analysis_registry",
+    "analyze_market_regime",
+    "analyze_symbol_fundamentals",
 }
 EXPECTED_KIS_CODE_TOOLS = {
     "search_etfetn_api",

@@ -50,7 +50,7 @@ ECOS_DEFAULT_SERIES: dict[str, tuple[str, str, str, str]] = {
     'ECOS_KTB10Y': ('817Y002', 'D', '010210000', '국고채 10년'),
     'ECOS_USDKRW': ('731Y001', 'D', '0000001', '원/달러 종가'),
     'ECOS_CPI': ('901Y009', 'M', '0', '소비자물가지수'),
-    'ECOS_M2': ('101Y003', 'M', 'BBHA00', 'M2 평잔'),
+    'ECOS_M2': ('161Y005', 'M', 'BBHS00', 'M2 평잔(계절조정)'),
 }
 
 DART_REPRT_CODES = frozenset({'11013', '11012', '11014', '11011'})
