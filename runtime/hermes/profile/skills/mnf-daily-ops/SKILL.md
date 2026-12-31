@@ -42,6 +42,12 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
    - `analyze_symbol_technicals(symbol, data_cutoff, db_path)`: Evaluates 33 MNF techniques (`T01..T33` + 3 swing complements), `T18`/`T24` dedup, confirmed ISO weekly MTF (`MTF_CONFLICT_WAIT`), and breakout/pullback checklists.
    - `inspect_ws_triangle(...)`: Checks 3-screen WS ring buffer microstructure (opening settle vs fake gap, spoof wall filter, unapproved intraday discovery `HARD_VETO`/`BLOCK`, `TRIANGLE_MISMATCH_WAIT`).
 
+9. **텔레그램 원툴 1-샷 애널리스트 UX 도구 (v2.3, `order_authorized: false`):**
+   - `inspect_symbol_card(query, data_cutoff, render_chart)`: Resolves Korean name/alias (`하이닉스`→`000660`), runs live quote + fundamentals + 33 techniques/MTF + dark 2-panel PNG chart, and queues `[📝 계획 초안]` / `[🔍 상세 근거]` buttons.
+   - `prepare_plan_card(query, risk_r, research_capital_krw, ...)`: Single-tier (`0.5R`) draft showing research capital + Gate D cash, registers `plan_freeze` action, queues confirmation buttons.
+   - `get_daily_executive_brief(phase, day)`: One-shot executive brief (holdings + strict promoted `T32+weekly_mtf` + zero-day references + Top 1-3 charts + buttons).
+   - `manage_ux_action(action, ...)`: Handles `set_capital`, `revise_active`, `confirm_freeze`, `confirm_review`, `cancel`, `backlog_accept`, `backlog_reject`.
+
 ## Mandatory Guardrails
 
 1. Distinguish **facts, retrieval/observation timestamp (KST), source, finality (`final`/`provisional`/`missing`/`conflicting`), inference, and counter-evidence** in every report.

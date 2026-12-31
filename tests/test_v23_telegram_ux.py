@@ -1,0 +1,298 @@
+"""Comprehensive offline tests for Investment OS v2.3 Telegram UX."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+
+from runtime.analysis.daily_scanner import compute_structural_levels, scan_daily_universe
+from runtime.analysis.pit_reader import DEFAULT_PIT_DB
+from runtime.analysis.report_builder import (
+    build_executive_intraday_alert_card,
+    build_executive_post_close_card,
+    build_executive_pre_open_card,
+    build_plan_draft_card,
+)
+from runtime.core import lessons_backlog
+from runtime.hermes import mnf_mcp
+from runtime.ops import chart_renderer, daily_pipeline, notify, ux_state
+
+
+class _Resp:
+    def __init__(self, body: bytes, status: int = 200):
+        self._body = body
+        self.status = status
+
+    def read(self, _n: int = -1) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
+def _load_invos_ux_plugin():
+    p = Path(__file__).resolve().parents[1] / "runtime" / "hermes" / "profile" / "plugins" / "invos-ux" / "__init__.py"
+    spec = importlib.util.spec_from_file_location("invos_ux_plugin_test", p)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class V23TelegramUXTests(unittest.TestCase):
+    def test_korean_symbol_resolver_and_krw_formatting(self) -> None:
+        self.assertEqual(ux_state.format_krw(177800), "177,800원")
+        self.assertEqual(ux_state.format_krw(10_000_000, compact_man=True), "1,000만 원")
+        self.assertEqual(ux_state.format_krw(None), "미확인")
+
+        if DEFAULT_PIT_DB.is_file():
+            r1 = ux_state.resolve_symbol("하이닉스")
+            r2 = ux_state.resolve_symbol("삼성전자")
+            r3 = ux_state.resolve_symbol("005380")
+            self.assertEqual(r1["symbol"], "000660")
+            self.assertEqual(r2["symbol"], "005930")
+            self.assertEqual(r3["name"], "현대차")
+            self.assertEqual(ux_state.format_symbol_label("000660"), "SK하이닉스(000660)")
+
+    def test_krx_holiday_and_weekend_complete_silence(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls: list[str] = []
+
+            def _opener(req, *, timeout):
+                calls.append(req.full_url)
+                return _Resp(b'{"ok":true,"result":{"message_id":1,"chat":{"id":123}}}')
+
+            def _holiday_sock(_sock, payload):
+                if payload.get("op") == "calendar_day":
+                    return {"status": "ok", "market_open_day": False, "opnd_yn": "N"}
+                return {"status": "ok"}
+
+            for fn in (daily_pipeline.run_pre_open_brief, daily_pipeline.run_post_close_review):
+                res = fn(
+                    root, "2027-01-01", socket_caller=_holiday_sock,
+                    notify=True, executive_mode=True, telegram_opener=_opener,
+                )
+                self.assertTrue(res["holiday_silent"])
+                self.assertEqual(res["notify_status"], "holiday_silent_skipped")
+                self.assertFalse(res["order_authorized"])
+
+            intra = daily_pipeline.run_intraday_check(
+                root, "2027-01-02", socket_caller=_holiday_sock, notify=True, telegram_opener=_opener,
+            )
+            self.assertTrue(intra["holiday_silent"])
+            self.assertEqual(calls, [])
+
+    def test_scanner_and_card_strict_promoted_vs_zero_day_reference(self) -> None:
+        # Case A: zero promoted -> cash-wait banner + reference_only WITHOUT plan-draft button!
+        scan_zero = {
+            "status": "ok",
+            "cutoff_day": "2026-12-29",
+            "scanned_count": 120,
+            "holdings": [],
+            "promoted": [],
+            "reference_only": [
+                {"symbol": "000660", "name": "SK하이닉스", "close_krw": 212000, "change_pct": 2.1, "sector_name": "전기·전자", "mtf_status": "ALIGNED_UP", "routing_promoted_ids": [], "technical": {"evidence": {"canonical_matched_ids": []}}},
+                {"symbol": "005380", "name": "현대차", "close_krw": 326500, "change_pct": 1.2, "sector_name": "운송장비", "mtf_status": "ALIGNED_UP", "routing_promoted_ids": [], "technical": {"evidence": {"canonical_matched_ids": []}}},
+            ],
+            "top_chart_symbols": ["000660", "005380"],
+        }
+        c_zero = build_executive_pre_open_card(
+            {"day": "2026-12-30", "observed_at": "2026-12-30T08:30:00+09:00", "indices": {}, "account": {"status": "ok", "cash_krw": "50000"}},
+            scan_result=scan_zero,
+            market_envelope={"verdict": "WATCH", "routing_tier": "REPORT_ONLY", "rule_ids": ["MNF-MKT-001"], "missing_fields": ["x"], "evidence": {"macro_cycle_state": "EXPANSION", "tactical_regime": "BULL_TREND"}},
+            detail_action_id="det1234567",
+        )
+        self.assertIn("현금 관망 권장", c_zero["html_text"])
+        self.assertNotIn("MNF-MKT-001", c_zero["html_text"])
+        self.assertNotIn("REPORT_ONLY", c_zero["html_text"])
+        self.assertIn("MNF-MKT-001", c_zero["detail_text"])
+        flat_cb = [b["callback_data"] for row in c_zero["inline_buttons"] for b in row]
+        self.assertFalse(any(cb.startswith("invos:draft:") for cb in flat_cb))
+        self.assertTrue(any(cb.startswith("invos:chart:") for cb in flat_cb))
+        self.assertFalse(c_zero["order_authorized"])
+
+        # Case B: promoted present -> plan-draft button enabled + research capital vs real cash shown!
+        scan_prom = {
+            "status": "ok",
+            "cutoff_day": "2026-12-29",
+            "scanned_count": 120,
+            "holdings": [],
+            "promoted": [
+                {
+                    "symbol": "005930", "name": "삼성전자", "close_krw": 177800, "change_pct": 1.4,
+                    "sector_name": "전기·전자", "mtf_status": "ALIGNED_UP", "routing_promoted_ids": ["T32+weekly_mtf"],
+                    "structural_levels": {"entry_cap_krw": 180500, "protect_stop_krw": 169000, "target_1_krw": 209300, "stop_pct": -4.9, "target_pct": 17.7},
+                    "technical": {"evidence": {"canonical_matched_ids": ["T32"]}},
+                }
+            ],
+            "reference_only": [{"symbol": "000660", "name": "SK하이닉스"}],  # must be ignored!
+            "top_chart_symbols": ["005930"],
+        }
+        c_prom = build_executive_pre_open_card(
+            {"day": "2026-12-30", "observed_at": "2026-12-30T08:30:00+09:00", "indices": {}, "account": {"status": "ok", "cash_krw": "50000"}},
+            scan_result=scan_prom,
+            research_capital_krw=10_000_000,
+            detail_action_id="det9999999",
+        )
+        self.assertIn("승격 후보 1건", c_prom["html_text"])
+        self.assertNotIn("SK하이닉스", c_prom["html_text"])
+        self.assertIn("매수 불가", c_prom["html_text"])
+        self.assertIn("연구자본", c_prom["html_text"])
+        flat_cb2 = [b["callback_data"] for row in c_prom["inline_buttons"] for b in row]
+        self.assertIn("invos:draft:005930", flat_cb2)
+
+        # Dual-blind post-close: PnL strictly hidden on main card, revealed only in outcome_reveal_html
+        pc = build_executive_post_close_card(
+            {
+                "day": "2026-12-30", "observed_at": "2026-12-30T15:45:00+09:00",
+                "indices": {"KOSPI": {"status": "ok", "index_level": "5246.4", "change_pct": "0.4"}},
+                "account": {"status": "ok", "holding_count": 1, "cash_krw": "50000", "total_eval_krw": "250000",
+                            "holdings": [{"symbol": "005930", "name": "삼성전자", "qty": "1", "eval_pnl_pct": "+12.34"}]},
+                "daily_fills": {"status": "ok", "tot_ord_qty": "0", "tot_ccld_qty": "0", "row_count": 0},
+            },
+            review_action_id="rev1111111",
+            detail_action_id="det2222222",
+        )
+        self.assertNotIn("+12.34", pc["html_text"])
+        self.assertNotIn("250,000", pc["html_text"])
+        self.assertIn("+12.34", pc["outcome_reveal_html"])
+        self.assertIn("250,000", pc["outcome_reveal_html"])
+
+        # Intraday alert severity -> silent vs urgent push
+        al_urg = build_executive_intraday_alert_card({"kind": "entry_trigger", "symbol": "005930", "message": "충족"}, action_id="al1")
+        al_info = build_executive_intraday_alert_card({"kind": "vi_alert", "symbol": "005930", "message": "VI"}, action_id="al2")
+        self.assertFalse(al_urg["disable_notification"])
+        self.assertTrue(al_info["disable_notification"])
+
+    def test_chart_renderer_2panel_dark_png_with_malgun_font(self) -> None:
+        if not DEFAULT_PIT_DB.is_file():
+            self.skipTest("5y PIT DB not present")
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "005930.png"
+            res = chart_renderer.render_symbol_chart_png(
+                "005930", out, cutoff_day="2026-12-29",
+                badges={"mtf": "주봉 상승 정렬", "fundamental": "통과"},
+            )
+            self.assertTrue(out.is_file())
+            raw = out.read_bytes()
+            self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+            if chart_renderer.DEFAULT_VENV_PYTHON.is_file():
+                self.assertEqual(res["status"], "ok")
+                self.assertGreater(len(raw), 20_000)
+                self.assertIn("malgun", res["font_used"].lower())
+            self.assertFalse(res["order_authorized"])
+
+    def test_ux_state_cooldown_mute_reply_ui_and_plugin_callbacks(self) -> None:
+        plugin = _load_invos_ux_plugin()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / "daily"
+            bkl = root / "backlog"
+
+            # Cooldown & today mute
+            self.assertTrue(ux_state.should_emit_intraday_alert(store, day_iso="2026-12-30", symbol="005930", alert_kind="entry_trigger", state_key="in_zone", at="2026-12-30T09:10:00+09:00"))
+            ux_state.record_intraday_alert_sent(store, day_iso="2026-12-30", symbol="005930", alert_kind="entry_trigger", state_key="in_zone", at="2026-12-30T09:10:00+09:00")
+            self.assertFalse(ux_state.should_emit_intraday_alert(store, day_iso="2026-12-30", symbol="005930", alert_kind="entry_trigger", state_key="in_zone", at="2026-12-30T09:20:00+09:00"))
+            self.assertTrue(ux_state.should_emit_intraday_alert(store, day_iso="2026-12-30", symbol="005930", alert_kind="entry_trigger", state_key="in_zone", at="2026-12-30T09:45:00+09:00"))
+            ux_state.mute_intraday_today(store, day_iso="2026-12-30", symbol="005930", alert_kind="entry_trigger")
+            self.assertFalse(ux_state.should_emit_intraday_alert(store, day_iso="2026-12-30", symbol="005930", alert_kind="entry_trigger", state_key="in_zone", at="2026-12-30T14:00:00+09:00"))
+
+            # Reply UI queue
+            ux_state.enqueue_reply_ui(store, buttons=[[{"text": "OK", "callback_data": "invos:detail:1"}]], caption="btn")
+            popped = ux_state.pop_fresh_reply_ui(store)
+            self.assertIsNotNone(popped)
+            self.assertIsNone(ux_state.pop_fresh_reply_ui(store))
+
+            # Authorization check
+            env = root / ".env"
+            env.write_text("TELEGRAM_HOME_CHANNEL=123456\nTELEGRAM_ALLOWED_USERS=123456\n", encoding="utf-8")
+            env.chmod(0o600)
+            allowed = plugin._allowed_chat_ids(env)
+            self.assertTrue(plugin._is_authorized("123456", "123456", allowed))
+            self.assertFalse(plugin._is_authorized("999999", "999999", allowed))
+
+            # Natural language edit parser
+            parsed = plugin._parse_edit_text("리스크 1.0%로 바꿔주고 연구자본 2,000만 원 손절 165,000원")
+            self.assertEqual(parsed["risk_r"], 1.0)
+            self.assertEqual(parsed["research_capital_krw"], 20_000_000)
+            self.assertEqual(parsed["stop_price_krw"], 165_000)
+
+            # Plan draft -> freeze callback roundtrip
+            plan_res = mnf_mcp.prepare_plan_card_tool("005930", risk_r=0.5, store=store)
+            aid = plan_res["action_id"]
+            cb_freeze = plugin._dispatch_callback_sync(f"invos:freeze_ok:{aid}", chat_id="123456", repo_root=Path.cwd(), store=store, backlog_root=bkl)
+            self.assertIn("계획 동결 완료", cb_freeze["edit_append"])
+            self.assertFalse(cb_freeze["order_authorized"])
+            self.assertIsNotNone(ux_state.load_frozen_plan_record(store, plan_res["draft"]["day"]))
+
+            # Dual-blind post-close review unlock callback
+            rev = ux_state.register_pending_action(store, kind="post_close_review", payload={"day": "2026-12-30", "outcome_reveal_html": "<b>UNLOCKED +3.2%</b>"})
+            cb_rev = plugin._dispatch_callback_sync(f"invos:review_ok:{rev['action_id']}:followed", chat_id="123456", repo_root=Path.cwd(), store=store, backlog_root=bkl)
+            self.assertIn("UNLOCKED +3.2%", cb_rev["reply_html"])
+            self.assertFalse(cb_rev["order_authorized"])
+
+            # Backlog triage callback
+            lsn = lessons_backlog.record_lesson(bkl, {
+                "root_cause_tag": "D", "traceability": {"day": "2026-12-30"},
+                "applicability": "When daily scan misses a Korean symbol alias mapping",
+                "summary": "Add missing alias mapping test coverage",
+                "disposition": "spawn_dev_backlog",
+            })
+            item = lessons_backlog.propose_backlog_item(bkl, {
+                "title": "Add alias", "problem_statement": "Missing alias",
+                "evidence_lesson_ids": [lsn["lesson_id"]], "target_area": "ops",
+                "acceptance_criteria": ["resolved"],
+            })
+            cb_bl = plugin._dispatch_callback_sync(f"invos:backlog_ok:{item['backlog_id']}", chat_id="123456", repo_root=Path.cwd(), store=store, backlog_root=bkl)
+            self.assertFalse(cb_bl["code_edit_authorized"])
+            self.assertFalse(cb_bl["order_authorized"])
+
+            # send_executive_push (HTML + photo, zero sendDocument!)
+            img = root / "tiny.png"
+            chart_renderer._write_fallback_png(img, width=20, height=20)
+            urls: list[str] = []
+
+            def _opener(req, *, timeout):
+                urls.append(req.full_url)
+                return _Resp(b'{"ok":true,"result":{"message_id":77,"chat":{"id":123456}}}')
+
+            env.write_text("TELEGRAM_BOT_TOKEN=12345:faketoken\nTELEGRAM_HOME_CHANNEL=123456\nTELEGRAM_ALLOWED_USERS=123456\n", encoding="utf-8")
+            env.chmod(0o600)
+            push = notify.send_executive_push(
+                store, key="exec:2026-12-30:test",
+                html_text="<b>테스트 카드</b>",
+                reply_markup={"inline_keyboard": [[{"text": "상세", "callback_data": "invos:detail:x"}]]},
+                photo_paths=[img],
+                env_path=env,
+                opener=_opener,
+            )
+            self.assertEqual(push["summary_status"], "sent")
+            self.assertEqual(push["photo_statuses"], ["sent"])
+            self.assertTrue(any(u.endswith("/sendMessage") for u in urls))
+            self.assertTrue(any(u.endswith("/sendPhoto") for u in urls))
+            self.assertFalse(any(u.endswith("/sendDocument") for u in urls))
+
+    def test_scan_daily_universe_live_pit_readonly(self) -> None:
+        if not DEFAULT_PIT_DB.is_file():
+            self.skipTest("5y PIT DB not present")
+        res = scan_daily_universe("2026-12-29", held_symbols=[], liquid_limit=20)
+        self.assertEqual(res["status"], "ok")
+        self.assertFalse(res["order_authorized"])
+        if not res["promoted"]:
+            self.assertIn("현금 관망 권장", res["market_banner"])
+            self.assertGreaterEqual(len(res["reference_only"]), 1)
+        else:
+            self.assertEqual(res["reference_only"], [])
+        self.assertLessEqual(len(res["top_chart_symbols"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -69,6 +69,20 @@ def sync_profile(
         if skill_dir.is_dir() and skill_file.is_file():
             _write_private(target / "skills" / skill_dir.name / "SKILL.md", skill_file.read_text(encoding="utf-8"), 0o644)
 
+    plugins_src = BLUEPRINT_DIR / "plugins"
+    if plugins_src.is_dir():
+        for plugin_dir in sorted(plugins_src.iterdir()):
+            if not plugin_dir.is_dir() or plugin_dir.name == "__pycache__":
+                continue
+            for item in sorted(plugin_dir.rglob("*")):
+                if not item.is_file() or "__pycache__" in item.parts:
+                    continue
+                rel = item.relative_to(plugin_dir)
+                content = item.read_text(encoding="utf-8")
+                if item.suffix in {".json", ".yaml", ".yml"}:
+                    content = content.replace("${userHome}", str(resolved_home)).replace("${repoRoot}", str(resolved_repo))
+                _write_private(target / "plugins" / plugin_dir.name / rel, content, 0o644)
+
     env_path = target / ".env"
     if not env_path.exists():
         _write_private(env_path, "", 0o600)

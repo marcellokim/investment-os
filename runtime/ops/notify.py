@@ -41,13 +41,29 @@ def load_hermes_telegram_env(path: Path | None = None) -> dict[str, str]:
     return values
 
 
-def _send_telegram_message(chat_id: str, token: str, text: str, *, opener=None) -> tuple[str, dict]:
+def _send_telegram_message(
+    chat_id: str,
+    token: str,
+    text: str,
+    *,
+    parse_mode: str | None = None,
+    reply_markup: dict | None = None,
+    disable_notification: bool = False,
+    opener=None,
+) -> tuple[str, dict]:
     if not re.fullmatch(r"[1-9][0-9]{0,19}", chat_id) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
         raise ValueError("Telegram delivery credentials are not configured")
+    payload: dict = {"chat_id": chat_id, "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    if disable_notification:
+        payload["disable_notification"] = True
     opener = opener or build_opener(RejectRedirect()).open
     request = Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
-        data=json.dumps({"chat_id": chat_id, "text": text}, ensure_ascii=False).encode(),
+        data=json.dumps(payload, ensure_ascii=False).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
@@ -168,6 +184,157 @@ def _send_telegram_document(
         return "uncertain", {}
     except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError):
         return "uncertain", {}
+
+
+def _send_telegram_photo(
+    chat_id: str,
+    token: str,
+    photo_path: Path,
+    caption: str = "",
+    *,
+    parse_mode: str | None = None,
+    reply_markup: dict | None = None,
+    disable_notification: bool = False,
+    opener=None,
+) -> tuple[str, dict]:
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", chat_id) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise ValueError("Telegram delivery credentials are not configured")
+    target = Path(photo_path)
+    if target.is_symlink() or not target.is_file():
+        return "rejected", {"status": "rejected"}
+    content = target.read_bytes()
+    if not content or len(content) > 5 * 1024 * 1024:
+        return "rejected", {"status": "rejected"}
+    cap = caption.strip()
+    if len(cap) > 950:
+        cap = cap[:940] + "…"
+    fields: dict[str, str] = {"chat_id": chat_id}
+    if cap:
+        fields["caption"] = cap
+    if parse_mode:
+        fields["parse_mode"] = parse_mode
+    if reply_markup is not None:
+        fields["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+    if disable_notification:
+        fields["disable_notification"] = "true"
+    body_bytes, content_type = _build_multipart_form(
+        fields,
+        file_field="photo",
+        filename=target.name,
+        content=content,
+        content_type="image/png",
+    )
+    opener = opener or build_opener(RejectRedirect()).open
+    request = Request(
+        f"https://api.telegram.org/bot{token}/sendPhoto",
+        data=body_bytes,
+        headers={"Content-Type": content_type},
+    )
+    try:
+        try:
+            response = opener(request, timeout=20)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            body = json.loads(response.read(65536))
+        if body.get("ok") is True and response.status == 200:
+            message_id = body["result"]["message_id"]
+            if type(message_id) is not int or message_id < 1 or str(body["result"]["chat"]["id"]) != chat_id:
+                return "uncertain", {}
+            return "sent", {"status": "sent", "message_id": message_id}
+        if body.get("ok") is False and response.status == 429 and body.get("error_code") == 429:
+            wait = body.get("parameters", {}).get("retry_after", 60)
+            if type(wait) is not int or wait < 1:
+                return "uncertain", {}
+            return "retry", {"status": "retry", "retry_after": wait}
+        if body.get("ok") is False and response.status in {400, 401, 403, 404}:
+            return "rejected", {"status": "rejected"}
+        return "uncertain", {}
+    except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError):
+        return "uncertain", {}
+
+
+def send_executive_push(
+    store: Path,
+    *,
+    key: str,
+    html_text: str,
+    reply_markup: dict | None = None,
+    photo_paths: list[Path] | None = None,
+    photo_captions: list[str] | None = None,
+    disable_notification: bool = False,
+    env_path: Path | None = None,
+    opener=None,
+) -> dict:
+    """Send deduplicated HTML summary card + optional Top 1-3 chart PNGs (no .md upload)."""
+    creds = _resolve_telegram_credentials(env_path)
+    if creds is None:
+        return {"summary_status": "not_configured", "photo_statuses": [], "order_authorized": False}
+    token, chat_id = creds
+    body = html_text.strip()
+    if "주문 권한 없음" not in body and "무주문" not in body:
+        body += "\n\n<i>주문 권한 없음</i>"
+    if len(body) > 3900:
+        body = body[:3850] + "\n...\n<i>주문 권한 없음</i>"
+
+    queue = DeliveryQueue(Path(store) / "delivery.sqlite3")
+    if queue.status(key) is not None:
+        summary_status = "duplicate_skipped"
+    else:
+        queue.enqueue(key, chat_id, body)
+        claimed = queue.claim(chat_id)
+        if claimed is None or claimed["id"] != key:
+            summary_status = "duplicate_skipped"
+        else:
+            status, outcome = _send_telegram_message(
+                chat_id,
+                token,
+                claimed["text"],
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+                disable_notification=disable_notification,
+                opener=opener,
+            )
+            if status == "uncertain":
+                summary_status = "uncertain"
+            else:
+                summary_status = queue.finish(chat_id, claimed["id"], claimed["attempt"], **outcome)
+
+    photo_statuses: list[str] = []
+    caps = list(photo_captions or [])
+    for idx, p in enumerate(photo_paths or []):
+        p_path = Path(p)
+        if not p_path.is_file() or p_path.is_symlink():
+            photo_statuses.append("missing_photo")
+            continue
+        p_key = f"{key}:photo:{idx}"
+        if queue.status(p_key) is not None:
+            photo_statuses.append("duplicate_skipped")
+            continue
+        queue.enqueue(p_key, chat_id, f"[PHOTO] {p_path.name}")
+        claimed = queue.claim(chat_id)
+        if claimed is None or claimed["id"] != p_key:
+            photo_statuses.append("duplicate_skipped")
+            continue
+        cap = caps[idx] if idx < len(caps) else ""
+        status, outcome = _send_telegram_photo(
+            chat_id,
+            token,
+            p_path,
+            caption=cap,
+            disable_notification=disable_notification,
+            opener=opener,
+        )
+        if status == "uncertain":
+            photo_statuses.append("uncertain")
+        else:
+            photo_statuses.append(queue.finish(chat_id, claimed["id"], claimed["attempt"], **outcome))
+
+    return {
+        "summary_status": summary_status,
+        "photo_statuses": photo_statuses,
+        "order_authorized": False,
+    }
 
 
 def send_daily_summary(

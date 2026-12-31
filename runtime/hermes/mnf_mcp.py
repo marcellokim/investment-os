@@ -968,6 +968,56 @@ def main() -> None:
         """Run one-stop read-only post-close review draft (indices, Gate D reconciliation)."""
         return post_close_review_tool(day=day, symbols=symbols, store=store)
 
+    @mcp.tool()
+    def inspect_symbol_card(query: str, data_cutoff: str = '', render_chart: bool = True) -> dict:
+        """One-shot Korean analyst symbol inspection: resolves Korean name, live quote, fundamentals, 33 techniques/MTF, structural levels, dark PNG chart, and queues inline buttons."""
+        return inspect_symbol_card_tool(query, data_cutoff=data_cutoff, render_chart=render_chart)
+
+    @mcp.tool()
+    def prepare_plan_card(
+        query: str,
+        risk_r: float = 0.5,
+        research_capital_krw: int | None = None,
+        stop_price_krw: int | None = None,
+        entry_cap_krw: int | None = None,
+        target_price_krw: int | None = None,
+    ) -> dict:
+        """Build a single-tier (default 0.5R) plan draft card showing research capital + Gate D cash, register freeze action, and queue inline buttons."""
+        return prepare_plan_card_tool(
+            query,
+            risk_r=risk_r,
+            research_capital_krw=research_capital_krw,
+            stop_price_krw=stop_price_krw,
+            entry_cap_krw=entry_cap_krw,
+            target_price_krw=target_price_krw,
+        )
+
+    @mcp.tool()
+    def get_daily_executive_brief(phase: str = 'pre_open', day: str = '') -> dict:
+        """One-shot executive daily brief (holdings + strict promoted T32+weekly_mtf + zero-day references + Top 1-3 chart PNGs + inline buttons)."""
+        return get_daily_executive_brief_tool(phase=phase, day=day)
+
+    @mcp.tool()
+    def manage_ux_action(
+        action: str,
+        action_id: str = '',
+        note: str = '',
+        risk_r: float | None = None,
+        stop_price_krw: int | None = None,
+        research_capital_krw: int | None = None,
+        backlog_id: str = '',
+    ) -> dict:
+        """Manage pending UX actions, natural-language draft edits, research capital, plan freeze, post-close review, or backlog triage (order_authorized: false)."""
+        return manage_ux_action_tool(
+            action,
+            action_id=action_id,
+            note=note,
+            risk_r=risk_r,
+            stop_price_krw=stop_price_krw,
+            research_capital_krw=research_capital_krw,
+            backlog_id=backlog_id,
+        )
+
     mcp.run(transport='stdio')
 
 
@@ -1029,6 +1079,386 @@ def post_close_review_tool(day: str = '', symbols: str = '', store: str = '') ->
     target_store = Path(store).resolve() if store.strip() else daily_pipeline.DEFAULT_DAILY_STORE
     parsed_syms = _parse_symbols_csv(symbols)
     return daily_pipeline.run_post_close_review(target_store, day.strip() or None, symbols=parsed_syms, notify=False)
+
+
+# ---------------------------------------------------------------------------
+# v2.3 One-Shot Analyst UX Tools (order_authorized: False)
+# ---------------------------------------------------------------------------
+
+def _safe_quote_for_symbol(symbol: str, *, market_socket: str | Path | None = None, socket_caller=None) -> dict | None:
+    from runtime.ops import daily_pipeline
+
+    try:
+        res = daily_pipeline._safe_socket_call(
+            market_socket or daily_pipeline.MARKET_SOCKET,
+            {'op': 'quote', 'symbol': symbol},
+            caller=socket_caller,
+            timeout=5.0,
+        )
+        return res if isinstance(res, dict) and res.get('status') == 'ok' else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def inspect_symbol_card_tool(
+    query: str,
+    data_cutoff: str = '',
+    render_chart: bool = True,
+    *,
+    store: Path | None = None,
+    pit_db_path: Path | None = None,
+    socket_caller=None,
+) -> dict:
+    """One-shot Korean analyst symbol inspection with chart PNG and inline buttons."""
+    from runtime.analysis.daily_scanner import compute_structural_levels
+    from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
+    from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+    from runtime.analysis.report_builder import _MTF_KO, _TECH_KO, _VETO_KO
+    from runtime.analysis.technical import analyze_symbol_technicals_from_pit
+    from runtime.ops import chart_renderer, daily_pipeline, ux_state
+
+    target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
+    db = Path(pit_db_path) if pit_db_path is not None else DEFAULT_PIT_DB
+    resolved = ux_state.resolve_symbol(query, db_path=db)
+    if resolved is None:
+        return {
+            'status': 'not_found',
+            'query': query,
+            'message': f"'{query}'에 해당하는 KRX 종목을 찾지 못했습니다.",
+            'order_authorized': False,
+        }
+    sym = resolved['symbol']
+    name = resolved['name']
+    conn = open_readonly(db)
+    bars: list[dict] = []
+    eff_day = data_cutoff.strip()
+    if conn is not None:
+        try:
+            eff_day = latest_trading_day(conn, on_or_before=eff_day) if eff_day else (latest_trading_day(conn) or eff_day)
+            if eff_day:
+                rows = conn.execute(
+                    'SELECT day, open, high, low, close, volume FROM daily_ohlcv WHERE symbol = ? AND day <= ? ORDER BY day DESC LIMIT 60',
+                    (sym, eff_day),
+                ).fetchall()
+                bars = [dict(r) for r in reversed(rows)]
+        finally:
+            conn.close()
+
+    live_q = _safe_quote_for_symbol(sym, socket_caller=socket_caller)
+    cur_px = float((live_q or {}).get('price_krw') or (bars[-1]['close'] if bars else 0) or 0)
+    prev_px = float(bars[-2]['close']) if len(bars) >= 2 and float(bars[-2]['close'] or 0) > 0 else cur_px
+    chg_pct = round((cur_px / prev_px - 1.0) * 100.0, 2) if prev_px > 0 else 0.0
+    if live_q and live_q.get('change_pct') is not None:
+        try:
+            chg_pct = float(live_q['change_pct'])
+        except (ValueError, TypeError):
+            pass
+
+    fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict() if eff_day else {'verdict': 'UNKNOWN', 'hard_veto_reasons': [], 'rule_ids': []}
+    tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict() if eff_day else {'verdict': 'UNKNOWN', 'evidence': {}, 'rule_ids': []}
+    levels = compute_structural_levels(bars, cur_px if cur_px > 0 else None)
+
+    t_ev = tec.get('evidence') or {}
+    mtf_raw = str((t_ev.get('mtf_3role') or {}).get('status') or 'UNCONFIRMED')
+    mtf_ko = _MTF_KO.get(mtf_raw, '주봉 확인 중')
+    fnd_ko = '통과' if fnd.get('verdict') != 'HARD_VETO' else '주의(재무 차단)'
+    veto_list = [_VETO_KO.get(str(v), str(v)) for v in (*(fnd.get('hard_veto_reasons') or []), *(tec.get('hard_veto_reasons') or []))]
+    promoted_ids = list(t_ev.get('routing_promoted_ids') or [])
+    signal_ko = _TECH_KO.get(promoted_ids[0], '승격 조건 충족') if promoted_ids else ('참고 · 관찰' if not veto_list else '주의 · 보류')
+
+    chart_path = ''
+    media_dir = ''
+    if render_chart and eff_day:
+        out_png = target_store / 'charts' / eff_day / f'{sym}_inspect.png'
+        c_res = chart_renderer.render_symbol_chart_png(
+            sym, out_png, cutoff_day=eff_day, pit_db_path=db, levels=levels,
+            badges={'mtf': mtf_ko, 'fundamental': fnd_ko}, quote_override=live_q,
+        )
+        chart_path = str(c_res.get('path') or '')
+        if chart_path:
+            media_dir = f'MEDIA:{chart_path}'
+
+    detail_lines = [
+        f'<b>🔍 상세 근거 · {name}({sym})</b>',
+        f'기준일: <code>{eff_day or "미확인"}</code> · 실시간시세: <code>{"연결" if live_q else "종가폴백"}</code>',
+        f'재무: <code>{fnd.get("verdict")}</code> / veto=<code>{fnd.get("hard_veto_reasons") or []}</code>',
+        f'기술: <code>{tec.get("verdict")}</code> / promoted=<code>{promoted_ids}</code> / mtf=<code>{mtf_raw}</code>',
+        f'규칙: <code>{", ".join((list(fnd.get("rule_ids") or []) + list(tec.get("rule_ids") or []))[:12])}</code>',
+        '<i>주문 권한 없음 (order_authorized: false)</i>',
+    ]
+    detail_rec = ux_state.register_pending_action(
+        target_store, kind='detail_view', symbol=sym,
+        payload={'symbol': sym, 'cutoff_day': eff_day},
+        detail_text='\n'.join(detail_lines), chart_path=chart_path,
+    )
+    buttons = [[
+        {'text': '📝 계획 초안', 'callback_data': f'invos:draft:{sym}'},
+        {'text': '🔍 상세 근거', 'callback_data': f'invos:detail:{detail_rec["action_id"]}'},
+    ]]
+    ux_state.enqueue_reply_ui(target_store, buttons=buttons, caption=f'{name}({sym}) 빠른 실행', chart_path=chart_path)
+
+    return {
+        'status': 'ok',
+        'symbol': sym,
+        'name': name,
+        'label': f'{name}({sym})',
+        'sector_name': resolved.get('sector_name', ''),
+        'price_krw': int(round(cur_px)),
+        'price_text': ux_state.format_krw(cur_px),
+        'change_pct': chg_pct,
+        'quote_source': 'live_kis' if live_q else 'pit_close',
+        'cutoff_day': eff_day,
+        'summary_badge': signal_ko,
+        'mtf_korean': mtf_ko,
+        'fundamental_korean': fnd_ko,
+        'is_promoted': bool(promoted_ids) and not veto_list,
+        'veto_reasons_korean': veto_list,
+        'structural_levels': levels,
+        'detail_action_id': detail_rec['action_id'],
+        'chart_path': chart_path,
+        'media_directive': media_dir,
+        'inline_buttons': buttons,
+        'order_authorized': False,
+    }
+
+
+def prepare_plan_card_tool(
+    query: str,
+    risk_r: float = 0.5,
+    research_capital_krw: int | None = None,
+    stop_price_krw: int | None = None,
+    entry_cap_krw: int | None = None,
+    target_price_krw: int | None = None,
+    *,
+    store: Path | None = None,
+    pit_db_path: Path | None = None,
+    socket_caller=None,
+) -> dict:
+    """Build a single-tier (default 0.5R) plan draft with research capital + Gate D cash."""
+    from runtime.analysis.daily_scanner import compute_structural_levels
+    from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+    from runtime.analysis.report_builder import _calc_shares, build_plan_draft_card
+    from runtime.ops import daily_pipeline, ux_state
+
+    target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
+    db = Path(pit_db_path) if pit_db_path is not None else DEFAULT_PIT_DB
+    resolved = ux_state.resolve_symbol(query, db_path=db)
+    if resolved is None:
+        return {'status': 'not_found', 'query': query, 'order_authorized': False}
+    sym, name = resolved['symbol'], resolved['name']
+
+    if research_capital_krw is not None:
+        res_cap = ux_state.set_research_capital_krw(target_store, int(research_capital_krw))
+    else:
+        res_cap = ux_state.get_research_capital_krw(target_store)
+
+    r_val = max(0.1, min(2.0, float(risk_r)))
+    conn = open_readonly(db)
+    bars: list[dict] = []
+    eff_day = ''
+    if conn is not None:
+        try:
+            eff_day = latest_trading_day(conn) or ''
+            if eff_day:
+                rows = conn.execute(
+                    'SELECT day, open, high, low, close, volume FROM daily_ohlcv WHERE symbol = ? AND day <= ? ORDER BY day DESC LIMIT 30',
+                    (sym, eff_day),
+                ).fetchall()
+                bars = [dict(r) for r in reversed(rows)]
+        finally:
+            conn.close()
+
+    live_q = _safe_quote_for_symbol(sym, socket_caller=socket_caller)
+    cur_px = float((live_q or {}).get('price_krw') or (bars[-1]['close'] if bars else 0) or 0)
+    levels = compute_structural_levels(bars, cur_px if cur_px > 0 else None)
+
+    cap_px = int(entry_cap_krw or levels.get('entry_cap_krw') or round(cur_px))
+    stop_px = int(stop_price_krw or levels.get('protect_stop_krw') or round(cap_px * 0.95))
+    if stop_px >= cap_px:
+        stop_px = max(1, int(round(cap_px * 0.95)))
+    tgt_px = int(target_price_krw or levels.get('target_1_krw') or round(cap_px + 2.5 * (cap_px - stop_px)))
+
+    acct = daily_pipeline._read_account_balance(daily_pipeline.EXEC_SOCKET, caller=socket_caller)
+    try:
+        real_cash = int(float(str(acct.get('cash_krw') or 0).replace(',', ''))) if acct.get('status') == 'ok' else 0
+    except (ValueError, TypeError):
+        real_cash = 0
+
+    res_qty, res_loss = _calc_shares(res_cap, r_val, cap_px, stop_px)
+    real_qty, _ = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0)
+
+    draft_payload = {
+        'symbol': sym,
+        'name': name,
+        'day': eff_day or datetime.now(KST).date().isoformat(),
+        'risk_r': r_val,
+        'research_capital_krw': res_cap,
+        'real_cash_krw': real_cash,
+        'entry_cap_krw': cap_px,
+        'protect_stop_krw': stop_px,
+        'target_1_krw': tgt_px,
+        'research_qty': res_qty,
+        'research_max_loss_krw': res_loss,
+        'real_qty': real_qty,
+        'expires_at': '다음 거래일 장 마감 (15:30 KST)',
+        'order_authorized': False,
+    }
+    rec = ux_state.register_pending_action(
+        target_store, kind='plan_freeze', symbol=sym, payload=draft_payload, ttl_minutes=30,
+    )
+    card = build_plan_draft_card(draft_payload, action_id=rec['action_id'])
+    ux_state.update_pending_action(target_store, rec['action_id'], detail_text=card['detail_text'])
+    ux_state.enqueue_reply_ui(
+        target_store, buttons=card['inline_buttons'], caption=f'{name}({sym}) 계획 확정',
+    )
+    return {
+        'status': 'ok',
+        'action_id': rec['action_id'],
+        'draft': draft_payload,
+        'html_text': card['html_text'],
+        'inline_buttons': card['inline_buttons'],
+        'order_authorized': False,
+    }
+
+
+def get_daily_executive_brief_tool(
+    phase: str = 'pre_open',
+    day: str = '',
+    *,
+    store: Path | None = None,
+    pit_db_path: Path | None = None,
+    socket_caller=None,
+) -> dict:
+    """One-shot conversational daily executive brief (queues inline buttons & chart PNGs)."""
+    from runtime.ops import daily_pipeline, ux_state
+
+    target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
+    target_day = day.strip() or None
+    if phase == 'post_close':
+        res = daily_pipeline.run_post_close_review(
+            target_store, target_day, socket_caller=socket_caller,
+            notify=False, pit_db_path=pit_db_path, executive_mode=True, force_holiday=True,
+        )
+    else:
+        res = daily_pipeline.run_pre_open_brief(
+            target_store, target_day, socket_caller=socket_caller,
+            notify=False, pit_db_path=pit_db_path, executive_mode=True, force_holiday=True,
+            prefer_cached_ingest=True,
+        )
+    ec = res.get('executive_card') or {}
+    if ec.get('inline_buttons'):
+        ux_state.enqueue_reply_ui(
+            target_store, buttons=ec['inline_buttons'], caption='브리핑 빠른 실행',
+            chart_path=(ec.get('chart_paths') or [''])[0],
+        )
+    return {
+        'status': 'ok',
+        'phase': phase,
+        'day': res.get('day'),
+        'html_text': ec.get('html_text', ''),
+        'inline_buttons': ec.get('inline_buttons', []),
+        'chart_paths': ec.get('chart_paths', []),
+        'media_directive': f'MEDIA:{ec["chart_paths"][0]}' if ec.get('chart_paths') else '',
+        'order_authorized': False,
+    }
+
+
+def manage_ux_action_tool(
+    action: str,
+    action_id: str = '',
+    note: str = '',
+    risk_r: float | None = None,
+    stop_price_krw: int | None = None,
+    research_capital_krw: int | None = None,
+    backlog_id: str = '',
+    *,
+    store: Path | None = None,
+    backlog_root: Path | None = None,
+) -> dict:
+    """Manage pending drafts, research capital, freezes, reviews, and backlog triage."""
+    from runtime.ops import daily_pipeline, ux_state
+
+    target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
+    act = str(action or '').strip()
+
+    if act == 'set_capital':
+        if research_capital_krw is None:
+            return {'status': 'invalid_request', 'reason': 'research_capital_krw required', 'order_authorized': False}
+        val = ux_state.set_research_capital_krw(target_store, int(research_capital_krw))
+        return {
+            'status': 'ok',
+            'research_capital_krw': val,
+            'message': f'연구자본이 {ux_state.format_krw(val, compact_man=True)}으로 변경되었습니다.',
+            'order_authorized': False,
+        }
+
+    if act == 'revise_active':
+        rec = ux_state.get_pending_action(target_store, action_id)
+        if not rec:
+            return {'status': 'not_found', 'reason': 'action expired or missing', 'order_authorized': False}
+        payload = dict(rec.get('payload') or {})
+        if rec.get('kind') == 'plan_freeze':
+            return prepare_plan_card_tool(
+                str(payload.get('symbol') or rec.get('symbol') or ''),
+                risk_r=float(risk_r if risk_r is not None else payload.get('risk_r', 0.5)),
+                research_capital_krw=research_capital_krw,
+                stop_price_krw=stop_price_krw,
+                entry_cap_krw=payload.get('entry_cap_krw'),
+                target_price_krw=payload.get('target_1_krw'),
+                store=target_store,
+            )
+        if rec.get('kind') == 'post_close_review':
+            payload['note'] = note.strip()
+            ux_state.update_pending_action(target_store, action_id, payload=payload, ttl_minutes=720)
+            return {'status': 'ok', 'action_id': action_id, 'note': payload['note'], 'order_authorized': False}
+        return {'status': 'invalid_request', 'reason': f'unsupported kind: {rec.get("kind")}', 'order_authorized': False}
+
+    if act == 'confirm_freeze':
+        rec = ux_state.get_pending_action(target_store, action_id)
+        if not rec or rec.get('kind') != 'plan_freeze':
+            return {'status': 'not_found', 'reason': 'plan_freeze action missing or expired', 'order_authorized': False}
+        payload = dict(rec.get('payload') or {})
+        path = ux_state.save_frozen_plan_record(target_store, str(payload.get('day') or datetime.now(KST).date().isoformat()), payload)
+        ux_state.update_pending_action(target_store, action_id, status='confirmed')
+        return {'status': 'ok', 'frozen_path': str(path), 'order_authorized': False}
+
+    if act == 'confirm_review':
+        rec = ux_state.get_pending_action(target_store, action_id)
+        if not rec or rec.get('kind') != 'post_close_review':
+            return {'status': 'not_found', 'reason': 'post_close_review action missing or expired', 'order_authorized': False}
+        payload = dict(rec.get('payload') or {})
+        adherence = 'deviation' if '이탈' in note else 'followed'
+        path = ux_state.save_post_close_review_record(
+            target_store,
+            str(payload.get('day') or datetime.now(KST).date().isoformat()),
+            {'adherence': adherence, 'note': note.strip() or payload.get('note', '')},
+        )
+        ux_state.update_pending_action(target_store, action_id, status='confirmed')
+        return {
+            'status': 'ok',
+            'review_path': str(path),
+            'outcome_reveal_html': payload.get('outcome_reveal_html', ''),
+            'order_authorized': False,
+        }
+
+    if act == 'cancel':
+        ux_state.update_pending_action(target_store, action_id, status='cancelled')
+        return {'status': 'ok', 'action_id': action_id, 'order_authorized': False}
+
+    if act in {'backlog_accept', 'backlog_reject'}:
+        if not backlog_id.strip():
+            return {'status': 'invalid_request', 'reason': 'backlog_id required', 'order_authorized': False}
+        new_status = 'accepted' if act == 'backlog_accept' else 'rejected'
+        b_root = Path(backlog_root).resolve() if backlog_root is not None else lessons_backlog.DEFAULT_BACKLOG_ROOT
+        try:
+            item = lessons_backlog.transition_backlog_item(
+                b_root, backlog_id.strip(), new_status, actor='cio_telegram', reason=note.strip() or new_status
+            )
+            return {'status': 'ok', 'item': item, 'code_edit_authorized': False, 'order_authorized': False}
+        except (OSError, ValueError) as exc:
+            return {'status': 'invalid_request', 'reason': str(exc), 'code_edit_authorized': False, 'order_authorized': False}
+
+    return {'status': 'invalid_request', 'reason': f'unknown action: {act}', 'order_authorized': False}
 
 
 if __name__ == '__main__':

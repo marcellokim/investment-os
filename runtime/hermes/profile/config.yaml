@@ -3,6 +3,7 @@ plugins:
   auto_apply: false
   enabled:
     - google
+    - invos-ux
   disabled:
     - qqbot
     - weixin
@@ -152,6 +153,10 @@ mcp_servers:
         - analyze_symbol_fundamentals
         - analyze_symbol_technicals
         - inspect_ws_triangle
+        - inspect_symbol_card
+        - prepare_plan_card
+        - get_daily_executive_brief
+        - manage_ux_action
       resources: false
       prompts: false
     sampling:

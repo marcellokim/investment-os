@@ -170,3 +170,465 @@ def build_daily_reports(
         "full_markdown": full_markdown,
         "caption": caption,
     }
+
+
+# ---------------------------------------------------------------------------
+# v2.3 Executive Korean HTML Cards (no internal rule IDs on main card)
+# ---------------------------------------------------------------------------
+
+import html as _html
+
+_REGIME_KO: dict[str, str] = {
+    "EXPANSION": "확장·상승",
+    "RECOVERY": "회복 초기",
+    "SLOWDOWN": "둔화·주의",
+    "CONTRACTION": "수축·방어",
+    "STAGFLATION": "고물가 둔화",
+    "BULL_TREND": "상승 추세",
+    "BEAR_TREND": "하락·방어",
+    "RANGE_CHOP": "혼조·박스권",
+    "PULLBACK": "조정·주의",
+    "CRASH": "급락·차단",
+    "UNKNOWN": "데이터 확인 중",
+}
+
+_MTF_KO: dict[str, str] = {
+    "ALIGNED_UP": "주봉 상승 정렬",
+    "MTF_CONFLICT_WAIT": "주봉 역행 · 대기",
+    "UNCONFIRMED": "주봉 미확정",
+    "UNKNOWN": "주봉 확인 중",
+}
+
+_TECH_KO: dict[str, str] = {
+    "T32+weekly_mtf": "전고점 재돌파 + 주봉 상승 정렬",
+    "T32": "전고점 재돌파",
+    "T18": "돌파 후 되돌림 지지",
+    "T24": "직전 고점 리테스트",
+    "T12": "박스권 돌파",
+    "T14": "20일선 첫 눌림",
+    "T15": "장대양봉 이후 눌림",
+    "T17": "신고가 추세 지속",
+}
+
+_VETO_KO: dict[str, str] = {
+    "high_debt_ratio": "부채비율 과다",
+    "negative_ocf": "영업현금흐름 적자",
+    "audit_warning": "감사·관리종목 위험",
+    "dilution_overhang": "전환사채 희석 우려",
+    "fakeout_multi_signal_block": "가짜돌파 징후 다수",
+}
+
+
+def _esc(val: Any) -> str:
+    return _html.escape(str(val or ""), quote=True)
+
+
+def _fmt_krw_plain(val: Any) -> str:
+    if val is None or val == "":
+        return "미확인"
+    try:
+        return f"{int(round(float(str(val).replace(',', '')))):,}원"
+    except (ValueError, TypeError):
+        return "미확인"
+
+
+def _fmt_man(val: int) -> str:
+    if val >= 10_000 and val % 10_000 == 0:
+        return f"{val // 10_000:,}만 원"
+    return f"{val:,}원"
+
+
+def _label(sym: str, names: dict[str, str] | None) -> str:
+    code = str(sym)
+    if names and names.get(code) and names[code] != code:
+        return f"{names[code]}({code})"
+    return code
+
+
+def _short_name(sym: str, names: dict[str, str] | None) -> str:
+    code = str(sym)
+    if names and names.get(code) and names[code] != code:
+        return names[code]
+    return code
+
+
+def _regime_label_ko(market_envelope: dict[str, Any] | None) -> str:
+    if not isinstance(market_envelope, dict):
+        return "시장 국면 확인 중"
+    ev = market_envelope.get("evidence") or {}
+    tact = str(ev.get("tactical_regime") or "UNKNOWN")
+    macro = str(ev.get("macro_cycle_state") or "UNKNOWN")
+    t_ko = _REGIME_KO.get(tact, "혼조·주의")
+    m_ko = _REGIME_KO.get(macro, "")
+    if m_ko and m_ko != "데이터 확인 중" and m_ko != t_ko:
+        return f"{t_ko} ({m_ko})"
+    return t_ko
+
+
+def _calc_shares(capital_krw: int, risk_r: float, entry_krw: int, stop_krw: int) -> tuple[int, int]:
+    """Return `(shares, max_loss_krw)` for 1% base risk per 1.0R."""
+    risk_budget = int(capital_krw * 0.01 * float(risk_r))
+    per_share_risk = max(1, int(entry_krw) - int(stop_krw))
+    shares_by_risk = risk_budget // per_share_risk
+    shares_by_cash = int(capital_krw) // max(1, int(entry_krw))
+    qty = max(0, min(shares_by_risk, shares_by_cash))
+    return qty, qty * per_share_risk
+
+
+def build_executive_pre_open_card(
+    report: dict[str, Any],
+    *,
+    scan_result: dict[str, Any] | None = None,
+    market_envelope: dict[str, Any] | None = None,
+    research_capital_krw: int = 10_000_000,
+    symbol_names: dict[str, str] | None = None,
+    detail_action_id: str = "",
+) -> dict[str, Any]:
+    """Build mobile-ready Korean HTML pre-open card (zero raw rule IDs on main card)."""
+    day = str(report.get("day") or "")
+    obs = str(report.get("observed_at") or "")
+    hhmm = obs[11:16] if len(obs) >= 16 else "08:30"
+    scan = scan_result or {}
+    promoted = list(scan.get("promoted") or [])
+    holdings = list(scan.get("holdings") or [])
+    refs = list(scan.get("reference_only") or []) if not promoted else []
+    names = dict(symbol_names or {})
+    for row in (*holdings, *promoted, *refs):
+        if row.get("symbol") and row.get("name"):
+            names[row["symbol"]] = row["name"]
+
+    acct = report.get("account") or {}
+    cash_raw = acct.get("cash_krw")
+    try:
+        real_cash = int(float(str(cash_raw).replace(",", ""))) if cash_raw not in (None, "") else 0
+    except (ValueError, TypeError):
+        real_cash = 0
+
+    if promoted:
+        icon, banner = "🟢", f"승격 후보 {len(promoted)}건 (선별 검토)"
+    else:
+        icon, banner = "🟡", "오늘 승격 후보 없음 · 현금 관망 권장"
+
+    lines = [
+        f"<b>{icon} {hhmm} 장전 브리핑 · {_esc(banner)}</b>",
+    ]
+    indices = report.get("indices") or {}
+    idx_parts = []
+    for mkt in ("KOSPI", "KOSDAQ"):
+        info = indices.get(mkt) or {}
+        if info.get("status") == "ok":
+            idx_parts.append(f"{mkt} {info.get('index_level')} ({info.get('change_pct')}%)")
+    if idx_parts:
+        lines.append(_esc(" · ".join(idx_parts)))
+    lines.append(f"시장 국면: {_esc(_regime_label_ko(market_envelope))}")
+    lines.append("")
+
+    # Holdings
+    lines.append("<b>💼 내 보유</b>")
+    if holdings:
+        for row in holdings[:5]:
+            lvl = row.get("structural_levels") or {}
+            lines.append(
+                f"• {_esc(_label(row['symbol'], names))} · {_fmt_krw_plain(row.get('close_krw'))} "
+                f"({row.get('change_pct', 0):+.1f}%) · 보호선 {_fmt_krw_plain(lvl.get('protect_stop_krw'))}"
+            )
+    else:
+        lines.append(f"• 보유 없음 · 실계좌 예수금 {_fmt_krw_plain(real_cash)}")
+
+    # Promoted candidates OR zero-day reference leaders
+    if promoted:
+        lines.extend(["", "<b>🎯 승격 후보 (재무·주봉 정렬 통과)</b>"])
+        for row in promoted[:5]:
+            lvl = row.get("structural_levels") or {}
+            entry_cap = int(lvl.get("entry_cap_krw") or row.get("close_krw") or 0)
+            stop_px = int(lvl.get("protect_stop_krw") or 0)
+            target_px = int(lvl.get("target_1_krw") or 0)
+            qty_res, _ = _calc_shares(research_capital_krw, 0.5, entry_cap, stop_px)
+            qty_real, _ = _calc_shares(real_cash, 0.5, entry_cap, stop_px) if real_cash > 0 else (0, 0)
+            real_str = f"{qty_real}주" if qty_real > 0 else "매수 불가(자본 부족)"
+            t_ids = row.get("routing_promoted_ids") or []
+            reason_ko = _TECH_KO.get(t_ids[0], "추세·주봉 정렬") if t_ids else "추세·주봉 정렬"
+            lines.append(
+                f"• <b>{_esc(_label(row['symbol'], names))}</b> · {_fmt_krw_plain(row.get('close_krw'))} ({row.get('change_pct', 0):+.1f}%)\n"
+                f"  {_esc(reason_ko)}\n"
+                f"  손절 {_fmt_krw_plain(stop_px)}({lvl.get('stop_pct', 0):+.1f}%) · 목표 {_fmt_krw_plain(target_px)}({lvl.get('target_pct', 0):+.1f}%)\n"
+                f"  연구자본({_fmt_man(research_capital_krw)} · 0.5R) {qty_res}주 | 실계좌({_fmt_man(real_cash)}) {real_str}"
+            )
+    elif refs:
+        lines.extend(["", "<b>👀 시장 감각 참고 (관찰 전용 · 미승격)</b>"])
+        for row in refs[:3]:
+            mtf_ko = _MTF_KO.get(row.get("mtf_status", ""), "주봉 확인 중")
+            sec = row.get("sector_name") or "주도"
+            lines.append(
+                f"• {_esc(_label(row['symbol'], names))} · {_fmt_krw_plain(row.get('close_krw'))} "
+                f"({row.get('change_pct', 0):+.1f}%) · {_esc(sec)} · {_esc(mtf_ko)}"
+            )
+
+    lines.extend(["", f"🔒 <i>무주문 연구 모드 · {_esc(day)} {hhmm} KST</i>"])
+    html_text = "\n".join(lines)
+
+    # Inline buttons: plan-draft ONLY for promoted candidates (never for reference_only!)
+    buttons: list[list[dict[str, str]]] = []
+    for row in promoted[:3]:
+        sym = row["symbol"]
+        sname = _short_name(sym, names)
+        buttons.append([
+            {"text": f"📊 {sname} 차트", "callback_data": f"invos:chart:{sym}"},
+            {"text": f"📝 {sname} 계획 초안", "callback_data": f"invos:draft:{sym}"},
+        ])
+    if not promoted:
+        ref_btns = [
+            {"text": f"📊 {_short_name(r['symbol'], names)} 차트", "callback_data": f"invos:chart:{r['symbol']}"}
+            for r in refs[:2]
+        ]
+        if ref_btns:
+            buttons.append(ref_btns)
+    if detail_action_id:
+        buttons.append([{"text": "🔍 상세 근거 (규칙·수치)", "callback_data": f"invos:detail:{detail_action_id}"}])
+
+    # Detailed text (rules, IDs, missing fields) kept strictly behind [🔍 상세 근거]
+    detail_lines = [
+        f"<b>🔍 상세 근거 · 장전 브리핑 ({_esc(day)})</b>",
+        f"스캔 종목 수: {scan.get('scanned_count', 0)}개",
+    ]
+    if isinstance(market_envelope, dict):
+        ev = market_envelope.get("evidence") or {}
+        detail_lines.append(
+            f"레짐: <code>{_esc(ev.get('macro_cycle_state', 'UNKNOWN'))}</code> × "
+            f"<code>{_esc(ev.get('tactical_regime', 'UNKNOWN'))}</code> "
+            f"(<code>{_esc(market_envelope.get('verdict'))}</code> / <code>{_esc(market_envelope.get('routing_tier'))}</code>)"
+        )
+        rules = market_envelope.get("rule_ids") or []
+        if rules:
+            detail_lines.append(f"규칙 ID: <code>{_esc(', '.join(str(r) for r in rules[:12]))}</code>")
+        missing = market_envelope.get("missing_fields") or []
+        if missing:
+            detail_lines.append(f"결측: <code>{_esc(', '.join(str(m) for m in missing[:8]))}</code>")
+    for row in (*promoted, *refs):
+        t_ev = (row.get("technical") or {}).get("evidence") or {}
+        detail_lines.append(
+            f"• {_esc(_label(row['symbol'], names))}: promoted=<code>{_esc(row.get('routing_promoted_ids') or [])}</code> "
+            f"mtf=<code>{_esc(row.get('mtf_status'))}</code> canonical=<code>{_esc(t_ev.get('canonical_matched_ids') or [])}</code>"
+        )
+    detail_lines.append("<i>주문 권한 없음 (order_authorized: false)</i>")
+
+    return {
+        "html_text": html_text,
+        "detail_text": "\n".join(detail_lines),
+        "inline_buttons": buttons,
+        "top_chart_symbols": list(scan.get("top_chart_symbols") or []),
+        "order_authorized": False,
+    }
+
+
+def build_executive_post_close_card(
+    report: dict[str, Any],
+    *,
+    market_envelope: dict[str, Any] | None = None,
+    symbol_names: dict[str, str] | None = None,
+    review_action_id: str = "",
+    detail_action_id: str = "",
+    has_anomaly: bool = False,
+    backlog_id: str = "",
+) -> dict[str, Any]:
+    """Build dual-blind Korean HTML post-close card (PnL strictly hidden until confirmed)."""
+    day = str(report.get("day") or "")
+    obs = str(report.get("observed_at") or "")
+    hhmm = obs[11:16] if len(obs) >= 16 else "15:45"
+    indices = report.get("indices") or {}
+    acct = report.get("account") or {}
+    fills = report.get("daily_fills") or {}
+    names = dict(symbol_names or {})
+
+    # Blind stage: NO PnL / return % / unrealized profit shown!
+    lines = [
+        f"<b>📓 {hhmm} 장후 과정 복기 초안 · {_esc(day)}</b>",
+        "<i>※ 이중가림 모드: 손익·수익률은 과정 확정 직후 공개됩니다.</i>",
+        "",
+    ]
+    if acct.get("status") == "ok":
+        lines.append(f"• 보유 종목 수: {acct.get('holding_count', 0)}종목 (보호 조건 점검 대기)")
+    else:
+        lines.append("• 보유 현황: 계좌 조회 대기")
+    if fills.get("status") == "ok":
+        lines.append(f"• 당일 주문 {fills.get('tot_ord_qty', 0)}주 · 체결 {fills.get('tot_ccld_qty', 0)}주 ({fills.get('row_count', 0)}건)")
+    else:
+        lines.append("• 당일 체결: 체결 건수 확인 대기")
+    lines.append(f"• 시장 국면: {_esc(_regime_label_ko(market_envelope))}")
+    lines.extend([
+        "",
+        "<b>오늘 과정 초안:</b> 사전 계획 기준 준수 여부만 먼저 확정해 주세요.",
+        f"🔒 <i>무주문 연구 모드 · {_esc(day)} {hhmm} KST</i>",
+    ])
+    html_text = "\n".join(lines)
+
+    # Reveal card (sent immediately after user clicks followed/deviation)
+    rev_lines = [f"<b>🔓 장후 성과 공개 · {_esc(day)}</b>"]
+    idx_parts = []
+    for mkt in ("KOSPI", "KOSDAQ"):
+        info = indices.get(mkt) or {}
+        if info.get("status") == "ok":
+            idx_parts.append(f"{mkt} {info.get('index_level')} ({info.get('change_pct')}%)")
+    if idx_parts:
+        rev_lines.append("마감 지수: " + _esc(" · ".join(idx_parts)))
+    if acct.get("status") == "ok":
+        rev_lines.append(
+            f"실계좌 평가합계: {_fmt_krw_plain(acct.get('total_eval_krw'))} · 예수금 {_fmt_krw_plain(acct.get('cash_krw'))}"
+        )
+        for h in (acct.get("holdings") or [])[:5]:
+            sym = str(h.get("symbol") or "")
+            lbl = _label(sym, names) if sym else str(h.get("name") or "")
+            rev_lines.append(f"• {_esc(lbl)}: {h.get('qty')}주 · 평가손익 {h.get('eval_pnl_pct')}%")
+    rev_lines.append("<i>복기 저장 완료 · 주문 권한 없음</i>")
+    outcome_reveal_html = "\n".join(rev_lines)
+
+    buttons: list[list[dict[str, str]]] = []
+    if review_action_id:
+        buttons.append([
+            {"text": "✅ 계획 준수 · 성과 공개", "callback_data": f"invos:review_ok:{review_action_id}:followed"},
+        ])
+        buttons.append([
+            {"text": "⚠️ 일부 이탈 · 성과 공개", "callback_data": f"invos:review_ok:{review_action_id}:deviation"},
+            {"text": "✏️ 한 줄 수정", "callback_data": f"invos:edit:{review_action_id}"},
+        ])
+    if has_anomaly and backlog_id:
+        buttons.append([
+            {"text": "🛠 agy 백로그 수락", "callback_data": f"invos:backlog_ok:{backlog_id}"},
+            {"text": "🗑 보류", "callback_data": f"invos:backlog_rej:{backlog_id}"},
+        ])
+    if detail_action_id:
+        buttons.append([{"text": "🔍 상세 근거 (규칙·수치)", "callback_data": f"invos:detail:{detail_action_id}"}])
+
+    detail_lines = [
+        f"<b>🔍 상세 근거 · 장후 복기 ({_esc(day)})</b>",
+        f"지수 상태: <code>{_esc({k: v.get('status') for k, v in indices.items()})}</code>",
+    ]
+    if isinstance(market_envelope, dict):
+        detail_lines.append(f"규칙 ID: <code>{_esc(', '.join(str(r) for r in (market_envelope.get('rule_ids') or [])[:12]))}</code>")
+    detail_lines.append("<i>주문 권한 없음 (order_authorized: false)</i>")
+
+    return {
+        "html_text": html_text,
+        "outcome_reveal_html": outcome_reveal_html,
+        "detail_text": "\n".join(detail_lines),
+        "inline_buttons": buttons,
+        "order_authorized": False,
+    }
+
+
+def build_executive_intraday_alert_card(
+    alert_event: dict[str, Any],
+    *,
+    symbol_names: dict[str, str] | None = None,
+    action_id: str = "",
+    detail_action_id: str = "",
+) -> dict[str, Any]:
+    """Build mobile intraday exception card with urgency-aware silent push and action buttons."""
+    kind = str(alert_event.get("kind") or "info")
+    sym = str(alert_event.get("symbol") or "")
+    lbl = _label(sym, symbol_names) if sym else "시장 전체"
+    severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "ws_stale"} else "info"))
+    disable_notification = severity != "urgent"
+    msg = str(alert_event.get("message") or "장중 상태 변동 감지")
+
+    icons = {
+        "holding_stop": "🔴 보유 보호 경보",
+        "entry_trigger": "🎯 진입 조건 충족",
+        "vi_alert": "🟡 VI 변동성 알림",
+        "ws_stale": "🚨 실시간 시세 지연",
+    }
+    title = icons.get(kind, "🟡 장중 참고 변화")
+    lines = [
+        f"<b>{title} · {_esc(lbl)}</b>",
+        _esc(msg),
+    ]
+    if alert_event.get("price_krw") is not None:
+        lines.append(f"현재가: {_fmt_krw_plain(alert_event.get('price_krw'))}")
+    lines.append("<i>무주문 연구 모드 · 최종 판단은 CIO</i>")
+
+    buttons: list[list[dict[str, str]]] = []
+    if kind == "entry_trigger" and action_id:
+        buttons.append([
+            {"text": "✅ 계획 확인", "callback_data": f"invos:alert_ack:{action_id}"},
+            {"text": "⏸ 오늘 보류", "callback_data": f"invos:alert_mute:{action_id}"},
+        ])
+    elif kind == "holding_stop" and action_id:
+        buttons.append([
+            {"text": "🛡 보호 유지", "callback_data": f"invos:hold_keep:{action_id}"},
+            {"text": "✂️ 축소/청산 검토", "callback_data": f"invos:hold_trim:{action_id}"},
+        ])
+    row2: list[dict[str, str]] = []
+    if sym:
+        row2.append({"text": "📊 차트", "callback_data": f"invos:chart:{sym}"})
+    if detail_action_id:
+        row2.append({"text": "🔍 상세 근거", "callback_data": f"invos:detail:{detail_action_id}"})
+    if row2:
+        buttons.append(row2)
+
+    detail_text = (
+        f"<b>🔍 장중 경보 상세</b>\n"
+        f"유형: <code>{_esc(kind)}</code> · 심각도: <code>{_esc(severity)}</code>\n"
+        f"종목: <code>{_esc(sym or 'MARKET')}</code>\n"
+        f"세부: {_esc(alert_event.get('detail') or msg)}\n"
+        "<i>주문 권한 없음 (order_authorized: false)</i>"
+    )
+    return {
+        "html_text": "\n".join(lines),
+        "detail_text": detail_text,
+        "inline_buttons": buttons,
+        "disable_notification": disable_notification,
+        "order_authorized": False,
+    }
+
+
+def build_plan_draft_card(
+    draft_data: dict[str, Any],
+    *,
+    action_id: str = "",
+) -> dict[str, Any]:
+    """Build single-tier (default 0.5R) plan draft card showing research capital + real cash."""
+    sym = str(draft_data.get("symbol") or "")
+    name = str(draft_data.get("name") or sym)
+    risk_r = float(draft_data.get("risk_r") or 0.5)
+    res_cap = int(draft_data.get("research_capital_krw") or 10_000_000)
+    real_cash = int(draft_data.get("real_cash_krw") or 0)
+    entry_cap = int(draft_data.get("entry_cap_krw") or 0)
+    stop_px = int(draft_data.get("protect_stop_krw") or 0)
+    target_px = int(draft_data.get("target_1_krw") or 0)
+    res_qty = int(draft_data.get("research_qty") or 0)
+    res_loss = int(draft_data.get("research_max_loss_krw") or 0)
+    real_qty = int(draft_data.get("real_qty") or 0)
+    expires = str(draft_data.get("expires_at") or "다음 거래일 마감")
+
+    real_str = f"{real_qty}주" if real_qty > 0 else "매수 불가 (자본 부족)"
+    lines = [
+        f"<b>📝 진입계획 초안 ({risk_r:.2g}R) · {_esc(name)}({sym})</b>",
+        f"• 진입 상한: {_fmt_krw_plain(entry_cap)}",
+        f"• 구조 손절: {_fmt_krw_plain(stop_px)}",
+        f"• 1차 목표: {_fmt_krw_plain(target_px)}",
+        f"• 유효 기한: {_esc(expires)}",
+        "",
+        f"<b>수량 산정 (연구자본 vs 실계좌)</b>",
+        f"• 연구자본 {_fmt_man(res_cap)}: <b>{res_qty}주</b> (최대 손실 {_fmt_krw_plain(res_loss)})",
+        f"• Gate D 실계좌 {_fmt_man(real_cash)}: {real_str}",
+        "",
+        "🔒 <i>계획 동결은 연구 원장 기록일 뿐 주문 승인이 아닙니다.</i>",
+    ]
+    buttons: list[list[dict[str, str]]] = []
+    if action_id:
+        buttons.append([
+            {"text": "✅ 계획 동결", "callback_data": f"invos:freeze_ok:{action_id}"},
+            {"text": "✏️ 조건 수정", "callback_data": f"invos:edit:{action_id}"},
+            {"text": "❌ 취소", "callback_data": f"invos:cancel:{action_id}"},
+        ])
+    return {
+        "html_text": "\n".join(lines),
+        "detail_text": (
+            f"<b>🔍 계획 초안 상세</b>\n"
+            f"종목: <code>{_esc(sym)}</code> · 리스크: <code>{risk_r}R</code>\n"
+            f"연구자본: <code>{res_cap}</code> · 실계좌: <code>{real_cash}</code>\n"
+            "<i>주문 권한 없음 (order_authorized: false)</i>"
+        ),
+        "inline_buttons": buttons,
+        "order_authorized": False,
+    }

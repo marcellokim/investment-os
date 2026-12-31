@@ -485,6 +485,34 @@ def _seconds_until_kst(hhmm: str, *, now_dt: datetime | None = None) -> int:
     return max(0, min(delta, 28800))
 
 
+def _load_dynamic_watch_symbols(store_root: Path | None = None) -> list[str]:
+    root = store_root or (Path(__file__).resolve().parents[2] / ".local" / "daily")
+    today = datetime.now(SEOUL).date().isoformat()
+    found: list[str] = []
+    # 1. Frozen plan symbols
+    frozen = root / "frozen_plans" / f"{today}.json"
+    if frozen.is_file():
+        try:
+            data = json.loads(frozen.read_text(encoding="utf-8"))
+            sym = str(data.get("symbol") or "").strip()
+            if re.fullmatch(r"[0-9]{6}", sym) and sym not in found:
+                found.append(sym)
+        except (OSError, ValueError):
+            pass
+    # 2. Pre-open dynamic scan symbols
+    pre = root / "daily" / today / "pre_open.json"
+    if pre.is_file():
+        try:
+            data = json.loads(pre.read_text(encoding="utf-8"))
+            for sym in data.get("symbols") or []:
+                s = str(sym).strip()
+                if re.fullmatch(r"[0-9]{6}", s) and s not in found:
+                    found.append(s)
+        except (OSError, ValueError):
+            pass
+    return found[:20] if found else list(DEFAULT_WATCH_SYMBOLS)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbols", nargs="*", default=None, help="1..20 six-digit KRX stock codes")
@@ -494,8 +522,16 @@ def main(argv=None) -> int:
     parser.add_argument("--live-seconds", type=int, default=15, help="bounded live listen duration (1..28800)")
     parser.add_argument("--until-kst", default="", help="stop cleanly at HH:MM Asia/Seoul (e.g. 15:35)")
     parser.add_argument("--attempts", type=int, default=1, help="bounded reconnect attempts (1..5)")
+    parser.add_argument("--allow-holiday", action="store_true", help="run even on KRX holidays/weekends")
     args = parser.parse_args(argv)
-    symbols = list(args.symbols) if args.symbols else list(DEFAULT_WATCH_SYMBOLS)
+    if not args.allow_holiday and not args.write_initial_snapshot:
+        from runtime.ops.ux_state import is_krx_open_day
+        today_iso = datetime.now(SEOUL).date().isoformat()
+        is_open, reason = is_krx_open_day(today_iso)
+        if not is_open:
+            print(json.dumps({"status": "market_closed_silent", "day": today_iso, "reason": reason, "order_authorized": False}, ensure_ascii=False))
+            return 0
+    symbols = list(args.symbols) if args.symbols else _load_dynamic_watch_symbols()
     if not (1 <= args.live_seconds <= 28800 and 1 <= args.attempts <= 5):
         parser.error("--live-seconds must be 1..28800 and --attempts must be 1..5")
     listen_seconds = args.live_seconds

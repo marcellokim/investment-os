@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Investment OS intraday exception guard every 10 min weekdays (09:05-15:25 KST)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..14:05,15,25,35,45,55:00 Asia/Seoul
+OnCalendar=Mon..Fri *-*-* 15:05,15,25:00 Asia/Seoul
+AccuracySec=15s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

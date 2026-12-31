@@ -28,8 +28,8 @@ Run from repository root (default store: `.local/mnf-forward-pilot/forward`; pas
 
 ## Read-Only & Draft MCP Tools (`mnf-obs`)
 
-All 28 `mnf-obs` tools enforce `order_authorized: false`:
-`survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `get_monitor_health`, `record_lesson_learned`, `propose_dev_backlog`, `list_dev_backlog`, `evaluate_event_gap_options`, `compile_scenario_ir`, `read_account_balance`, `read_daily_fills`, `run_pre_open_brief`, `run_intraday_check`, `run_post_close_review`, `get_calibrated_analysis_registry`, `analyze_market_regime`, `analyze_symbol_fundamentals`, `analyze_symbol_technicals`, `inspect_ws_triangle`.
+All 32 `mnf-obs` tools enforce `order_authorized: false`:
+`survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `get_monitor_health`, `record_lesson_learned`, `propose_dev_backlog`, `list_dev_backlog`, `evaluate_event_gap_options`, `compile_scenario_ir`, `read_account_balance`, `read_daily_fills`, `run_pre_open_brief`, `run_intraday_check`, `run_post_close_review`, `get_calibrated_analysis_registry`, `analyze_market_regime`, `analyze_symbol_fundamentals`, `analyze_symbol_technicals`, `inspect_ws_triangle`, `inspect_symbol_card`, `prepare_plan_card`, `get_daily_executive_brief`, `manage_ux_action`.
 
 ## Stage-1 Operational Semantics & Guardrails
 

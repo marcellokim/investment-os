@@ -381,15 +381,58 @@ def run_pre_open_brief(
     include_analysis: bool = True,
     dry_run: bool = False,
     auto_backlog_root: Path | None = None,
+    executive_mode: bool = False,
+    force_holiday: bool = False,
 ) -> dict:
     """Run one-stop pre-open briefing (ingest + KIS index + Gate D read-only balance + PIT analysis)."""
-    from runtime.analysis.report_builder import build_daily_reports
+    from runtime.analysis.daily_scanner import scan_daily_universe
+    from runtime.analysis.report_builder import build_daily_reports, build_executive_pre_open_card
+    from runtime.ops import chart_renderer, ux_state
 
     observed = now()
     target_day = session(day_iso or observed[:10])
+    if not force_holiday:
+        is_open, closed_reason = ux_state.is_krx_open_day(target_day, market_socket=market_socket, caller=socket_caller)
+        if not is_open:
+            return {
+                "phase": "pre_open",
+                "day": target_day,
+                "status": "market_closed_silent",
+                "holiday_silent": True,
+                "reason": closed_reason,
+                "notify_status": "holiday_silent_skipped",
+                "order_authorized": False,
+            }
     prior_iso = session(prior_session or previous_weekday(target_day))
-    watch = list(symbols or DEFAULT_WATCH_SYMBOLS)
     store_path = Path(store).resolve()
+    account = _read_account_balance(exec_socket, caller=socket_caller)
+    held_syms = [
+        str(h.get("symbol")).strip()
+        for h in (account.get("holdings") or [])
+        if isinstance(h, dict) and h.get("symbol")
+    ]
+
+    scan_result = None
+    if symbols is None and include_analysis:
+        try:
+            scan_result = scan_daily_universe(
+                prior_iso,
+                held_symbols=held_syms,
+                pit_db_path=pit_db_path,
+            )
+        except (OSError, ValueError, RuntimeError):
+            scan_result = None
+
+    if symbols is not None:
+        watch = list(symbols)
+    elif scan_result and scan_result.get("status") == "ok":
+        watch = list(dict.fromkeys(
+            [r["symbol"] for r in (scan_result.get("holdings") or [])]
+            + [r["symbol"] for r in (scan_result.get("promoted") or [])]
+            + [r["symbol"] for r in (scan_result.get("reference_only") or [])]
+        )) or list(DEFAULT_WATCH_SYMBOLS)
+    else:
+        watch = list(held_syms or DEFAULT_WATCH_SYMBOLS)
 
     cached_path = store_path / "mnf" / "prep" / target_day / "ingest.json"
     cached_snap = None
@@ -413,14 +456,21 @@ def run_pre_open_brief(
             mnf_ingest.save_ingest_snapshot(store_path, target_day, cached_snap)
             ingest_path, ingest_snap = cached_path, cached_snap
     indices = _read_market_indices(market_socket, caller=socket_caller)
-    account = _read_account_balance(exec_socket, caller=socket_caller)
-    market_env = None
+    market_env = scan_result.get("market_regime") if isinstance(scan_result, dict) else None
     sym_analyses: list[dict] = []
-    if include_analysis:
+    if include_analysis and not scan_result:
         try:
             market_env, sym_analyses = _collect_pit_analysis(prior_iso, watch, pit_db_path=pit_db_path)
         except (OSError, ValueError, RuntimeError):
             market_env, sym_analyses = None, []
+    elif scan_result:
+        for row in (*(scan_result.get("holdings") or []), *(scan_result.get("promoted") or []), *(scan_result.get("reference_only") or [])):
+            sym_analyses.append({
+                "symbol": row["symbol"],
+                "hard_veto": bool(row.get("hard_veto")),
+                "fundamental": row.get("fundamental"),
+                "technical": row.get("technical"),
+            })
 
     report = {
         "phase": "pre_open",
@@ -437,13 +487,70 @@ def run_pre_open_brief(
         "account": account,
         "market_regime_analysis": market_env,
         "symbol_analyses": sym_analyses,
+        "universe_scan": scan_result,
         "order_authorized": False,
     }
     built = build_daily_reports("pre_open", report, market_envelope=market_env, symbol_analyses=sym_analyses)
     md = built["full_markdown"]
     paths = _persist_daily(store_path, target_day, "pre_open", report, md)
     report["artifact_paths"] = paths
-    if notify and not dry_run:
+
+    if executive_mode:
+        res_cap = ux_state.get_research_capital_krw(store_path)
+        name_map = ux_state.build_symbol_name_map(watch, db_path=pit_db_path)
+        # Register placeholder detail action first to obtain ID
+        detail_rec = ux_state.register_pending_action(
+            store_path, kind="detail_view", payload={"day": target_day, "phase": "pre_open"}, detail_text=""
+        )
+        exec_card = build_executive_pre_open_card(
+            report,
+            scan_result=scan_result,
+            market_envelope=market_env,
+            research_capital_krw=res_cap,
+            symbol_names=name_map,
+            detail_action_id=detail_rec["action_id"],
+        )
+        ux_state.update_pending_action(store_path, detail_rec["action_id"], detail_text=exec_card["detail_text"])
+        chart_paths: list[Path] = []
+        chart_caps: list[str] = []
+        for sym in exec_card.get("top_chart_symbols", [])[:3]:
+            out_png = store_path / "charts" / target_day / f"{sym}_pre_open.png"
+            row = next(
+                (r for r in (*((scan_result or {}).get("holdings") or []), *((scan_result or {}).get("promoted") or []), *((scan_result or {}).get("reference_only") or [])) if r["symbol"] == sym),
+                None,
+            )
+            mtf_txt = "상승 정렬" if (row and row.get("mtf_status") == "ALIGNED_UP") else "확인 중"
+            fnd_txt = "통과" if (row and not row.get("hard_veto")) else "확인"
+            c_res = chart_renderer.render_symbol_chart_png(
+                sym, out_png, cutoff_day=prior_iso, pit_db_path=pit_db_path,
+                levels=(row.get("structural_levels") if row else None),
+                badges={"mtf": mtf_txt, "fundamental": fnd_txt},
+            )
+            if c_res.get("path"):
+                chart_paths.append(Path(c_res["path"]))
+                chart_caps.append(f"📊 {ux_state.format_symbol_label(sym, names=name_map)} · 60일 캔들")
+        report["executive_card"] = {
+            "html_text": exec_card["html_text"],
+            "inline_buttons": exec_card["inline_buttons"],
+            "chart_paths": [str(p) for p in chart_paths],
+            "detail_action_id": detail_rec["action_id"],
+        }
+        if notify and not dry_run:
+            push = mnf_notify.send_executive_push(
+                store_path,
+                key=f"exec:{target_day}:pre_open",
+                html_text=exec_card["html_text"],
+                reply_markup={"inline_keyboard": exec_card["inline_buttons"]} if exec_card["inline_buttons"] else None,
+                photo_paths=chart_paths,
+                photo_captions=chart_caps,
+                env_path=telegram_env_path,
+                opener=telegram_opener,
+            )
+            report["notify_executive"] = push
+            report["notify_status"] = push["summary_status"]
+        elif dry_run:
+            report["notify_status"] = "dry_run_skipped"
+    elif notify and not dry_run:
         bundle = mnf_notify.send_daily_bundle(
             store_path,
             key=f"daily:{target_day}:pre_open",
@@ -480,18 +587,178 @@ def run_intraday_check(
     market_socket: str | Path = MARKET_SOCKET,
     exec_socket: str | Path = EXEC_SOCKET,
     socket_caller=None,
+    notify: bool = False,
+    telegram_env_path: Path | None = None,
+    telegram_opener=None,
+    pit_db_path: Path | None = None,
+    force_holiday: bool = False,
 ) -> dict:
-    """Run one-stop intraday check (WS snapshot + REST quotes/VI + Gate D daily fills)."""
+    """Run intraday check + 4-exception debounced Telegram alert guard."""
+    from runtime.analysis.report_builder import build_executive_intraday_alert_card
+    from runtime.ops import chart_renderer, ux_state
+
     observed = now()
     target_day = session(day_iso or observed[:10])
-    watch = list(symbols or DEFAULT_WATCH_SYMBOLS)
+    if not force_holiday:
+        is_open, closed_reason = ux_state.is_krx_open_day(target_day, market_socket=market_socket, caller=socket_caller)
+        if not is_open:
+            return {
+                "phase": "intraday",
+                "day": target_day,
+                "status": "market_closed_silent",
+                "holiday_silent": True,
+                "reason": closed_reason,
+                "notify_status": "holiday_silent_skipped",
+                "alerts_sent": [],
+                "order_authorized": False,
+            }
+
     store_path = Path(store).resolve()
     hhmm = datetime.fromisoformat(observed).astimezone(SEOUL).strftime("%H%M")
     yyyymmdd = target_day.replace("-", "")
 
+    frozen_plan = ux_state.load_frozen_plan_record(store_path, target_day)
+    if symbols is not None:
+        watch = list(symbols)
+    else:
+        found: list[str] = []
+        if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
+            found.append(str(frozen_plan["symbol"]))
+        pre_json = store_path / "daily" / target_day / "pre_open.json"
+        if pre_json.is_file():
+            try:
+                pre_data = read(pre_json)
+                for s in (pre_data.get("symbols") or []):
+                    if str(s) not in found:
+                        found.append(str(s))
+            except (OSError, ValueError):
+                pass
+        watch = found[:12] if found else list(DEFAULT_WATCH_SYMBOLS)
+
     ws_snap = _read_ws_snapshot(ws_snapshot_path, reference_at=observed)
     quotes = _read_symbol_quotes(market_socket, watch, caller=socket_caller)
     fills = _read_daily_fills(exec_socket, yyyymmdd, yyyymmdd, caller=socket_caller)
+    account = _read_account_balance(exec_socket, caller=socket_caller) if notify else {"status": "skipped"}
+
+    # Detect 4 exception classes
+    quote_map = {q["symbol"]: q for q in quotes if q.get("status") == "ok"}
+    detected_alerts: list[dict] = []
+    # 1. Holding protection alert
+    for h in (account.get("holdings") or []) if account.get("status") == "ok" else []:
+        sym = str(h.get("symbol") or "")
+        q = quote_map.get(sym)
+        if not q or not q.get("price_krw"):
+            continue
+        stop_px = None
+        if isinstance(frozen_plan, dict) and frozen_plan.get("symbol") == sym:
+            stop_px = frozen_plan.get("protect_stop_krw")
+        if stop_px and float(q["price_krw"]) <= float(stop_px) * 1.015:
+            detected_alerts.append({
+                "kind": "holding_stop",
+                "severity": "urgent",
+                "symbol": sym,
+                "state_key": "breach" if float(q["price_krw"]) <= float(stop_px) else "near",
+                "price_krw": q["price_krw"],
+                "message": f"보호선 {int(stop_px):,}원 대비 {'이탈' if float(q['price_krw']) <= float(stop_px) else '1.5% 이내 접근'}",
+            })
+    # 2. Frozen plan entry trigger
+    if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
+        fp_sym = str(frozen_plan["symbol"])
+        q = quote_map.get(fp_sym)
+        cap = frozen_plan.get("entry_cap_krw")
+        stop_px = frozen_plan.get("protect_stop_krw")
+        if q and q.get("price_krw") and cap and stop_px:
+            px = float(q["price_krw"])
+            if float(stop_px) < px <= float(cap):
+                detected_alerts.append({
+                    "kind": "entry_trigger",
+                    "severity": "urgent",
+                    "symbol": fp_sym,
+                    "state_key": f"in_zone:{int(cap)}",
+                    "price_krw": q["price_krw"],
+                    "message": f"고정 진입 상한 {int(cap):,}원 이하 진입 구간 진입",
+                })
+    # 3. VI alerts (info / silent)
+    for q in quotes:
+        if q.get("vi_active"):
+            detected_alerts.append({
+                "kind": "vi_alert",
+                "severity": "info",
+                "symbol": q["symbol"],
+                "state_key": "vi_active",
+                "price_krw": q.get("price_krw"),
+                "message": "정적/동적 변동성완화장치(VI) 발동 감지",
+            })
+    # 4. WS stale during market hours
+    if notify and ws_snap.get("status") == "ok" and ws_snap.get("stale") and "0905" <= hhmm <= "1525":
+        detected_alerts.append({
+            "kind": "ws_stale",
+            "severity": "urgent",
+            "symbol": "",
+            "state_key": "ws_stale",
+            "message": f"실시간 시세 수신 지연 ({(ws_snap.get('age_seconds') or 0) // 60}분 경과)",
+        })
+
+    alerts_sent: list[dict] = []
+    if notify and detected_alerts:
+        name_map = ux_state.build_symbol_name_map(watch, db_path=pit_db_path)
+        for ev in detected_alerts:
+            sym = ev["symbol"]
+            if not ux_state.should_emit_intraday_alert(
+                store_path,
+                day_iso=target_day,
+                symbol=sym or "MARKET",
+                alert_kind=ev["kind"],
+                state_key=ev["state_key"],
+                at=observed,
+            ):
+                continue
+            action_rec = ux_state.register_pending_action(
+                store_path,
+                kind="intraday_alert",
+                symbol=sym,
+                payload={"day": target_day, **ev},
+            )
+            detail_rec = ux_state.register_pending_action(
+                store_path, kind="detail_view", symbol=sym, payload=ev, detail_text=""
+            )
+            card = build_executive_intraday_alert_card(
+                ev,
+                symbol_names=name_map,
+                action_id=action_rec["action_id"],
+                detail_action_id=detail_rec["action_id"],
+            )
+            ux_state.update_pending_action(store_path, detail_rec["action_id"], detail_text=card["detail_text"])
+            photos: list[Path] = []
+            if sym and ev["severity"] == "urgent":
+                p_out = store_path / "charts" / target_day / f"{sym}_alert_{hhmm}.png"
+                c_res = chart_renderer.render_symbol_chart_png(
+                    sym, p_out, cutoff_day=previous_weekday(target_day), pit_db_path=pit_db_path,
+                    quote_override=quote_map.get(sym),
+                )
+                if c_res.get("path"):
+                    photos.append(Path(c_res["path"]))
+            push = mnf_notify.send_executive_push(
+                store_path,
+                key=f"alert:{target_day}:{hhmm}:{sym or 'MARKET'}:{ev['kind']}",
+                html_text=card["html_text"],
+                reply_markup={"inline_keyboard": card["inline_buttons"]} if card["inline_buttons"] else None,
+                photo_paths=photos,
+                disable_notification=card["disable_notification"],
+                env_path=telegram_env_path,
+                opener=telegram_opener,
+            )
+            if push.get("summary_status") == "sent":
+                ux_state.record_intraday_alert_sent(
+                    store_path,
+                    day_iso=target_day,
+                    symbol=sym or "MARKET",
+                    alert_kind=ev["kind"],
+                    state_key=ev["state_key"],
+                    at=observed,
+                )
+            alerts_sent.append({"event": ev, "push": push})
+
     report = {
         "phase": "intraday",
         "day": target_day,
@@ -501,6 +768,8 @@ def run_intraday_check(
         "quotes": quotes,
         "daily_fills": fills,
         "vi_alerts": [q["symbol"] for q in quotes if q.get("vi_active")],
+        "detected_alerts": detected_alerts,
+        "alerts_sent": alerts_sent,
         "order_authorized": False,
     }
     md = _format_intraday_md(report)
@@ -526,19 +795,40 @@ def run_post_close_review(
     include_analysis: bool = True,
     dry_run: bool = False,
     auto_backlog_root: Path | None = None,
+    executive_mode: bool = False,
+    force_holiday: bool = False,
 ) -> dict:
-    """Run one-stop post-close review draft (indices + Gate D reconciliation + PIT analysis bundle)."""
-    from runtime.analysis.report_builder import build_daily_reports
+    """Run one-stop post-close review draft (indices + Gate D reconciliation + dual-blind HTML or bundle)."""
+    from runtime.analysis.report_builder import build_daily_reports, build_executive_post_close_card
+    from runtime.ops import chart_renderer, ux_state
 
     observed = now()
     target_day = session(day_iso or observed[:10])
-    watch = list(symbols or DEFAULT_WATCH_SYMBOLS)
+    if not force_holiday:
+        is_open, closed_reason = ux_state.is_krx_open_day(target_day, market_socket=market_socket, caller=socket_caller)
+        if not is_open:
+            return {
+                "phase": "post_close",
+                "day": target_day,
+                "status": "market_closed_silent",
+                "holiday_silent": True,
+                "reason": closed_reason,
+                "notify_status": "holiday_silent_skipped",
+                "order_authorized": False,
+            }
     store_path = Path(store).resolve()
     yyyymmdd = target_day.replace("-", "")
 
     indices = _read_market_indices(market_socket, caller=socket_caller)
     account = _read_account_balance(exec_socket, caller=socket_caller)
     fills = _read_daily_fills(exec_socket, yyyymmdd, yyyymmdd, caller=socket_caller)
+    held_syms = [
+        str(h.get("symbol")).strip()
+        for h in (account.get("holdings") or [])
+        if isinstance(h, dict) and h.get("symbol")
+    ]
+    watch = list(symbols) if symbols is not None else (held_syms or list(DEFAULT_WATCH_SYMBOLS))
+
     market_env = None
     sym_analyses: list[dict] = []
     if include_analysis:
@@ -563,7 +853,78 @@ def run_post_close_review(
     md = built["full_markdown"]
     paths = _persist_daily(store_path, target_day, "post_close", report, md)
     report["artifact_paths"] = paths
-    if notify and not dry_run:
+
+    auto_ticket = None
+    if auto_backlog_root is not None and all(v.get("status") != "ok" for v in indices.values()):
+        auto_ticket = _maybe_spawn_auto_backlog(
+            {"kind": "data_missing_repeated", "repeat_count": 3, "day": target_day, "detail": "All index snapshots unavailable in post_close review"},
+            backlog_root=auto_backlog_root,
+            notify_store=store_path,
+            notify=(notify and not dry_run and not executive_mode),
+            telegram_env_path=telegram_env_path,
+            telegram_opener=telegram_opener,
+        )
+        if auto_ticket is not None:
+            report["auto_backlog_ticket"] = auto_ticket
+
+    if executive_mode:
+        name_map = ux_state.build_symbol_name_map(watch, db_path=pit_db_path)
+        review_rec = ux_state.register_pending_action(
+            store_path,
+            kind="post_close_review",
+            payload={"day": target_day, "note": "", "adherence": "followed"},
+            ttl_minutes=720,
+        )
+        detail_rec = ux_state.register_pending_action(
+            store_path, kind="detail_view", payload={"day": target_day, "phase": "post_close"}, detail_text="", ttl_minutes=720
+        )
+        exec_card = build_executive_post_close_card(
+            report,
+            market_envelope=market_env,
+            symbol_names=name_map,
+            review_action_id=review_rec["action_id"],
+            detail_action_id=detail_rec["action_id"],
+            has_anomaly=auto_ticket is not None,
+            backlog_id=(auto_ticket or {}).get("backlog_id", ""),
+        )
+        ux_state.update_pending_action(
+            store_path,
+            review_rec["action_id"],
+            payload={"day": target_day, "note": "", "outcome_reveal_html": exec_card["outcome_reveal_html"]},
+        )
+        ux_state.update_pending_action(store_path, detail_rec["action_id"], detail_text=exec_card["detail_text"])
+        chart_paths: list[Path] = []
+        chart_caps: list[str] = []
+        for sym in held_syms[:3]:
+            out_png = store_path / "charts" / target_day / f"{sym}_post_close.png"
+            c_res = chart_renderer.render_symbol_chart_png(sym, out_png, cutoff_day=target_day, pit_db_path=pit_db_path)
+            if c_res.get("path"):
+                chart_paths.append(Path(c_res["path"]))
+                chart_caps.append(f"📊 {ux_state.format_symbol_label(sym, names=name_map)} · 마감 차트")
+        report["executive_card"] = {
+            "html_text": exec_card["html_text"],
+            "outcome_reveal_html": exec_card["outcome_reveal_html"],
+            "inline_buttons": exec_card["inline_buttons"],
+            "review_action_id": review_rec["action_id"],
+            "detail_action_id": detail_rec["action_id"],
+            "chart_paths": [str(p) for p in chart_paths],
+        }
+        if notify and not dry_run:
+            push = mnf_notify.send_executive_push(
+                store_path,
+                key=f"exec:{target_day}:post_close",
+                html_text=exec_card["html_text"],
+                reply_markup={"inline_keyboard": exec_card["inline_buttons"]} if exec_card["inline_buttons"] else None,
+                photo_paths=chart_paths,
+                photo_captions=chart_caps,
+                env_path=telegram_env_path,
+                opener=telegram_opener,
+            )
+            report["notify_executive"] = push
+            report["notify_status"] = push["summary_status"]
+        elif dry_run:
+            report["notify_status"] = "dry_run_skipped"
+    elif notify and not dry_run:
         bundle = mnf_notify.send_daily_bundle(
             store_path,
             key=f"daily:{target_day}:post_close",
@@ -577,17 +938,6 @@ def run_post_close_review(
         report["notify_status"] = bundle["summary_status"]
     elif dry_run:
         report["notify_status"] = "dry_run_skipped"
-    if auto_backlog_root is not None and all(v.get("status") != "ok" for v in indices.values()):
-        ticket = _maybe_spawn_auto_backlog(
-            {"kind": "data_missing_repeated", "repeat_count": 3, "day": target_day, "detail": "All index snapshots unavailable in post_close review"},
-            backlog_root=auto_backlog_root,
-            notify_store=store_path,
-            notify=(notify and not dry_run),
-            telegram_env_path=telegram_env_path,
-            telegram_opener=telegram_opener,
-        )
-        if ticket is not None:
-            report["auto_backlog_ticket"] = ticket
     return report
 
 
@@ -603,20 +953,26 @@ def main(argv=None) -> int:
         p.add_argument("--env-file", type=Path, default=mnf_ingest.DEFAULT_USER_ENV)
         p.add_argument("--ws-snapshot", type=Path, default=DEFAULT_WS_SNAPSHOT)
         p.add_argument("--notify", action="store_true")
+        p.add_argument("--executive", action="store_true")
+        p.add_argument("--force-holiday", action="store_true")
         p.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.phase == "pre-open":
         res = run_pre_open_brief(
             args.store, args.day, prior_session=args.prior_session, symbols=args.symbols,
             env_file=args.env_file, notify=args.notify, dry_run=args.dry_run,
+            executive_mode=args.executive, force_holiday=args.force_holiday,
         )
     elif args.phase == "intraday":
         res = run_intraday_check(
             args.store, args.day, symbols=args.symbols, ws_snapshot_path=args.ws_snapshot,
+            notify=args.notify, force_holiday=args.force_holiday,
         )
     else:
         res = run_post_close_review(
-            args.store, args.day, symbols=args.symbols, env_file=args.env_file, notify=args.notify, dry_run=args.dry_run,
+            args.store, args.day, symbols=args.symbols, env_file=args.env_file,
+            notify=args.notify, dry_run=args.dry_run,
+            executive_mode=args.executive, force_holiday=args.force_holiday,
         )
     print(json.dumps(res, ensure_ascii=False))
     return 0

@@ -1,0 +1,9 @@
+name: invos-ux
+label: Investment OS UX
+kind: standalone
+version: "1.0.0"
+requires_hermes: ">=0.23.6"
+description: "Investment OS Telegram inline buttons, 2-step ledger confirmation, pending-edit replies, and post-turn button attachment (order_authorized: false)."
+author: Investment OS
+provides_hooks:
+  - on_stream_end

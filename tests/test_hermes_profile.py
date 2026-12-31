@@ -39,6 +39,10 @@ EXPECTED_MNF_OBS_TOOLS = {
     "analyze_symbol_fundamentals",
     "analyze_symbol_technicals",
     "inspect_ws_triangle",
+    "inspect_symbol_card",
+    "prepare_plan_card",
+    "get_daily_executive_brief",
+    "manage_ux_action",
 }
 EXPECTED_KIS_CODE_TOOLS = {
     "search_etfetn_api",
@@ -109,7 +113,7 @@ class HermesProfileTests(unittest.TestCase):
         self.assertIs(cfg["auxiliary"]["background_review"]["enabled"], False)
         self.assertIs(cfg["curator"]["consolidate"], False)
         self.assertEqual(cfg["auxiliary"]["compression"]["model"], "gemini-3.6-flash")
-        self.assertEqual(cfg["plugins"]["enabled"], ["google"])
+        self.assertEqual(cfg["plugins"]["enabled"], ["google", "invos-ux"])
         self.assertEqual(cfg["approvals"]["unattended_mode"], "deny")
         self.assertIs(cfg["cron"]["catch_up_missed"], False)
         self.assertIs(cfg["webapp"]["enabled"], False)
@@ -176,3 +180,8 @@ class HermesProfileTests(unittest.TestCase):
             self.assertTrue((target / "skins" / "invos.yaml").is_file())
             self.assertTrue((target / "skills" / "mnf-daily-ops" / "SKILL.md").is_file())
             self.assertTrue((target / "skills" / "kis-research-toolkit" / "SKILL.md").is_file())
+            self.assertTrue((target / "plugins" / "invos-ux" / "plugin.yaml").is_file())
+            self.assertTrue((target / "plugins" / "invos-ux" / "__init__.py").is_file())
+            paths_txt = (target / "plugins" / "invos-ux" / "paths.json").read_text(encoding="utf-8")
+            self.assertNotIn("${repoRoot}", paths_txt)
+            self.assertIn(str(fake_repo.resolve()), paths_txt)
