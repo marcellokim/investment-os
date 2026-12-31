@@ -114,6 +114,33 @@ def read_krx_investor_flow(symbol: str, limit: int = 30) -> dict:
 
 
 @mcp.tool()
+def read_krx_investor_flow_daily(symbol: str, end_date: str = '', pages: int = 1) -> dict:
+    """Read paginated daily foreign/institution/retail net flows (`FHPTJ04160001`)."""
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        return {'status': 'error', 'error': 'expected an exact six-digit KRX code'}
+    if end_date:
+        try:
+            session_date(end_date)
+        except ProbeError as exc:
+            return {'status': 'error', 'error': str(exc)}
+    if type(pages) is not int or not 1 <= pages <= 15:
+        return {'status': 'error', 'error': 'pages must be an integer between 1 and 15'}
+    return call('investor_flow_daily', symbol=symbol, end_date=end_date, pages=pages)
+
+
+@mcp.tool()
+def read_krx_investor_leaders(market: str = '0000', investor: str = '1', limit: int = 30) -> dict:
+    """Read market-wide foreign(1)/institution(2) net-buy leaders (`FHPTJ04400000`)."""
+    if market not in ('0000', '0001', '1001'):
+        return {'status': 'error', 'error': 'market must be 0000, 0001, or 1001'}
+    if investor not in ('1', '2', '3'):
+        return {'status': 'error', 'error': 'investor must be 1, 2, or 3'}
+    if type(limit) is not int or not 1 <= limit <= 50:
+        return {'status': 'error', 'error': 'limit must be an integer between 1 and 50'}
+    return call('market_investor_leaders', market=market, investor=investor, limit=limit)
+
+
+@mcp.tool()
 def save_krx_history_sample(symbol: str) -> dict:
     """Save adjusted stock and KOSPI daily bars for the 2025-01-02–2025-03-31 test window.
 

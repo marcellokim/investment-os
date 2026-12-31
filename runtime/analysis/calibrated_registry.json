@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "version": "v2.2-5y-pit-2026-12-29",
-  "generated_at_kst": "2026-12-31T19:35:49.172943+09:00",
+  "version": "v2.4-5y-pit-ml-flow-2026-12-29",
+  "generated_at_kst": "2026-12-31T22:41:05.572484+09:00",
   "status": "calibrated_5y_pit",
   "split": {
     "is_start": "2022-01-03",
@@ -16,7 +16,50 @@
     ],
     "promoted_ranking": [],
     "report_only_count": 33,
-    "ml_ranker_ic": 0.0991
+    "ml_ranker_ic": 0.0991,
+    "ml_ranker_v24": {
+      "model_version": "lgbm_ranker_v24",
+      "feature_count": 30,
+      "investor_flow_symbols": 300,
+      "investor_flow_rows": 326004,
+      "oos_rank_ic": 0.0394,
+      "oos_rank_icir": 0.3546,
+      "top_decile_5d_net_pct": 1.18,
+      "bottom_decile_5d_net_pct": -0.742,
+      "long_short_spread_pct": 1.922,
+      "top_features": [
+        {
+          "feature": "inst_5d_to",
+          "gain": 1737.29
+        },
+        {
+          "feature": "vol_std20",
+          "gain": 1153.44
+        },
+        {
+          "feature": "foreign_5d_to",
+          "gain": 876.99
+        },
+        {
+          "feature": "pbr_log",
+          "gain": 792.54
+        },
+        {
+          "feature": "op_margin_pct",
+          "gain": 621.46
+        },
+        {
+          "feature": "close_hi250_r",
+          "gain": 605.47
+        }
+      ],
+      "qlib_version": "0.9.7",
+      "train_samples": 275967,
+      "oos_days_evaluated": 463,
+      "oos_rows_stored": 552194,
+      "latest_scored_day": "2026-12-29",
+      "latest_scored_symbols": 912
+    }
   },
   "features": {
     "technical.T12": {
@@ -955,6 +998,75 @@
         "profit_factor": 1.049,
         "expectancy_r": 0.0301,
         "max_drawdown_pct": 96.75
+      }
+    },
+    "flow_ml.SWING_TREND_REVERSAL+mtf+ks11+flow_buy5d": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "CANDIDATE_FLOW_CAVEAT",
+      "caveat": "top300_active_survivorship_caveat",
+      "is": {
+        "trades": 637,
+        "win_rate": 0.3328,
+        "avg_return_pct": 0.762,
+        "ex_top2_return_pct": 0.2967,
+        "profit_factor": 1.2,
+        "expectancy_r": 0.1095
+      },
+      "oos": {
+        "trades": 709,
+        "win_rate": 0.4062,
+        "avg_return_pct": 3.893,
+        "ex_top2_return_pct": 3.6144,
+        "profit_factor": 2.031,
+        "expectancy_r": 0.5901
+      },
+      "g06_oos": {
+        "strategy_label": "SWING_TREND_REVERSAL+mtf+ks11+flow_buy5d",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 259607533,
+        "total_return_pct": 159.61,
+        "cagr_pct": 66.78,
+        "max_drawdown_pct": 29.46,
+        "trades": 174,
+        "daily_cb_hits": 3,
+        "weekly_cb_hits": 15,
+        "order_authorized": false
+      }
+    },
+    "flow_ml.LGBM_TOP10+flow_buy5d": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "RANKING_OVERLAY_V24",
+      "caveat": "top300_active_survivorship_caveat",
+      "is": {
+        "trades": 0,
+        "win_rate": 0.0,
+        "avg_return_pct": 0.0,
+        "ex_top2_return_pct": 0.0,
+        "profit_factor": 0.0,
+        "expectancy_r": 0.0,
+        "max_drawdown_pct": 0.0
+      },
+      "oos": {
+        "trades": 26270,
+        "win_rate": 0.253,
+        "avg_return_pct": 1.5677,
+        "ex_top2_return_pct": 1.5504,
+        "profit_factor": 1.378,
+        "expectancy_r": 0.2893
+      },
+      "g06_oos": {
+        "strategy_label": "LGBM_TOP10+flow_buy5d",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 328214272,
+        "total_return_pct": 228.21,
+        "cagr_pct": 89.12,
+        "max_drawdown_pct": 29.19,
+        "trades": 240,
+        "daily_cb_hits": 11,
+        "weekly_cb_hits": 69,
+        "order_authorized": false
       }
     }
   },

@@ -188,6 +188,8 @@ mcp_servers:
         - read_krx_weekly_history
         - read_krx_minute_history
         - read_krx_investor_flow
+        - read_krx_investor_flow_daily
+        - read_krx_investor_leaders
         - save_krx_history_sample
         - save_recent_krx_history
       resources: false
@@ -276,7 +278,7 @@ mcp_servers:
       enabled: false
 
   kis-exec:
-    enabled: false
+    enabled: true
     command: /usr/bin/env
     args:
       - -i
@@ -289,6 +291,8 @@ mcp_servers:
       - -I
       - -B
       - "${repoRoot}/runtime/broker/kis_exec_mcp.py"
+      - --mode
+      - vts-paper-only
     tools:
       include:
         - submit_approved_intent

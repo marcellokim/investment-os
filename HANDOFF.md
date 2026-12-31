@@ -1,9 +1,9 @@
-# Investment OS · HANDOFF (v2.3 텔레그램 원툴 Co-CIO 프로덕트 UX 완료)
+# Investment OS · HANDOFF (v2.4 오픈소스 통합 · 수급 · LightGBM · Lean · VTS 모의투자 · 3패널 차트 완료)
 
-- **최종 갱신**: 2026-12-31 KST (v2.2 기준 `963d880` → v2.3 UX 확장)
-- **정본 상태 (v2.2–v2.3 변경 0줄)**:
-  - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md) (`2026-12-28` CIO 승인 개정 반영 후 변경 0줄)
-  - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md) (원본 변경 0줄 유지)
+- **최종 갱신**: 2026-12-31 KST (`v2.3.4` → **`v2.4`**)
+- **정본 상태**:
+  - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md) (변경 **0줄**)
+  - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md) (§8 CIO 승인 v2.4 개정: KIS VTS 모의투자 전용 `kis-exec` 허용, 실거래 호스트 및 vendor `kis-trading-mcp` 영구 금지)
 - **과거 이력 아카이브 (M1–M3 상세)**: [docs/archive/HANDOFF-2026-12-milestone1-3.md](docs/archive/HANDOFF-2026-12-milestone1-3.md)
 - **주요 커밋 체인 (v2.2–v2.3)**:
   - `7c24116`: Phase 0–1 — `runtime/analysis/` 기반, 5년 전종목 PIT 저장소, 분봉 누적기, 텔레그램 번들/백로그 확장, `L6` AST 게이트
@@ -12,7 +12,8 @@
   - `83936be`: Phase 4 — WS 링버퍼, 3-스크린 미시구조 삼각검증, 리포트 빌더, 일일 번들 배선, `L9` 11/11 게이트
   - `e69294c`: Track A+B — Hermes 실프로필(`28`도구) 동기화, 텔레그램 `.md` 번들 실수신·멱등성 수정, **`T32+weekly_mtf` 승격**
   - `963d880`: 현행 문서·스킬 13개 v2.2 동기화
-  - v2.3–v2.3.4: 텔레그램 원툴 Co-CIO UX (`ux_state`, `daily_scanner`, `chart_renderer` Malgun Gothic 2패널 PNG, `invos-ux` 네이티브 플러그인, `invos-intraday-guard` 타이머, `32`개 MCP 도구) + **전체 6개 터치포인트 390px 트리 HTML 카드 및 증권사급 `.md` 리서치 리포트 통일** (장전 모닝 리서치, 종목 1-샷 심층 리서치, 진입계획 초안 `0.25R/0.50R/1.00R` 비교표, 장후 이중가림 과정 복기 + 확정 후 성과 공개 `.md`, 장중 경보 + WS 3-스크린 삼각검증 `.md`, 주간 복기 이중가림/Z06 + `Hermes -> agy` 개발 백로그 트리아지 보드)
+  - `b6ebdf3`–`a5f572a`: v2.3.4 증권사급 6개 터치포인트 HTML/`.md`, Hermes Co-CIO `gemini-4-neon` 바벨 업그레이드, MTF 주봉 한글 표기 수정
+  - **v2.4 (현재)**: KIS 확장 조회(`FHPTJ04160001`/`FHPTJ04400000`) + `python-kis 2.1.6` + KIS VTS 모의투자 전용 `kis-exec` 5도구(HMAC `approval_ledger` + 킬스위치 선차단, 실거래 호스트 영구 차단) + **Top-300×5년 수급 PIT**(`326,004`행) + **Qlib `0.9.7` + LightGBM `4.7.0`** 라이브 랭커 + **QuantConnect Lean** 오프라인 멀티포지션 G06 교차검증 + **3패널 다크 PNG & Apache-2.0 `lightweight-charts` HTML**
 
 ## 1. 물리 2-Plane 아키텍처
 - **`runtime/`** (Hermes 실전 배포 전용, 순수 Python 3.12 stdlib + `python3-cryptography`, **`lab/` 역의존 0건 AST 강제**):
@@ -34,22 +35,28 @@
   - `index_ohlcv`: `6,201` rows (`KS11`, `KQ11`, `US500`, `IXIC`, `SOXX`)
   - `financials_pit`: `103,547` rows (OCF 포함 `1,367`) · `corporate_events`: `113` rows
   - `macro_pit`: `14,809` rows / `18` 계열 (FRED 12 = `10,955` + 한국은행 ECOS 6 = `3,854`, `ECOS_M2`=`161Y005/M/BBHS00`, 오류 `0`건)
+  - **수급 PIT (`investor_flow_pit`)**: 상위 300종목 × 5년 **`300/300` 성공(`0` 실패), `326,004`행** (`2022-01-01 ~ 2026-12-29`, 생존편향 주의 명시)
+  - **ML 랭커 점수 (`ml_rank_scores`)**: **`lgbm_ranker_v24`** (`LightGBM 4.7.0` native, 무-sudo `libgomp` 심볼릭링크, 30피처 = OHLCV 22 + OpenDART 4 + 수급 4), `552,194`행 적재
+    - OOS RankIC `+0.0394` · RankICIR `+0.3546` · Top 10% 5일 순수익 `+1.180%` · Bottom 10% `-0.742%` · **L/S 스프레드 `+1.922%`**
+    - 상위 Gain: `inst_5d_to` (`1,737.3`), `vol_std20` (`1,153.4`), `foreign_5d_to` (`877.0`), `pbr_log` (`792.5`)
   - Qlib 내보내기: `.local/datasets/krx-pit-5y/qlib_csv`
-- **5년 PIT OOS 캘리브레이션 (`runtime/analysis/calibrated_registry.json`, `v2.2-5y-pit-2026-12-29`)**:
+- **5년 PIT OOS 캘리브레이션 (`runtime/analysis/calibrated_registry.json`, `v2.4-5y-pit-ml-flow-2026-12-29`)**:
+  - [v2.4 수급·ML OOS 보고서](lab/scenarios/krx-v24-flow-ml-report.md) · [Lean 교차검증 보고서](lab/scenarios/lean-crosscheck-report.md)
   - 분할: IS `2022-01-03`~`2024-12-30` / embargo `15`봉 / OOS `2025-01-23`~`2026-12-29`
-  - 단독 33기법 전원 `REPORT_ONLY` (하락장 IS 필터 부재로 단독 승격 0건 — 과적합 차단)
-  - 12개 조합(`+weekly_mtf` / `+market_permit`) 재검증 결과 **`T32+weekly_mtf`** 유일 승격 (`routing_025r_10r`): IS `227`건 `+0.809%`, OOS `153`건 `+1.681%`, `ex-top2 +0.797%`, PF `1.43`, `+0.475R`
-  - G06 1R 포트폴리오 OOS 시뮬레이션 (`1억 원` 시작, 왕복 비용 `0.28%`): `1억 2,949만 원` (`+29.50%`, CAGR `+14.87%`, MDD `22.55%`, `123`건)
-  - ML Ranker (`HistGradientBoostingRegressor`, `libgomp.so.1` 미설치 시 자동 폴백): OOS RankIC `+0.0991`, RankICIR `+0.7316`, 5일 Long-Short `+1.153%` (`REPORT_ONLY`)
+  - 승격 유지: **`T32+weekly_mtf`** (`routing_025r_10r`): IS `265`건 `+0.808%`, OOS `153`건 `+1.681%`, `ex-top2 +0.798%`, PF `1.43`, `+0.475R`
+  - 수급 결합 후보(`SWING_TREND_REVERSAL+mtf+ks11+flow_buy5d`): IS `637`건 `+0.762%`, OOS `709`건 `+3.893%` (`ex-top2 +3.614%`, PF `2.03`, `+0.590R`) — 상위 300 생존편향 한계로 **`CANDIDATE_FLOW_CAVEAT / REPORT_ONLY`** 유지
+  - **G06 1R 포트폴리오 교차검증 (`T32+weekly_mtf`, 1억 원 시작)**:
+    - 벡터 (`oos_ablation_5y`, `123`건): **`129,497,988 KRW`** (`+29.50%`, CAGR `+14.87%`, MDD `22.55%`)
+    - QuantConnect Lean 오프라인 Docker (`80`종목·`80`건·`160`체결): **`110,215,713 KRW`** (`+10.22%`, CAGR `+5.35%`, MDD `25.28%`, `open_positions_remaining: 0`)
 - **Hermes 실프로필 (`~/.hermes/profiles/invos/`) & 운영 서비스**:
-  - `hermes-gateway.service`: `active`, `invos-ux` 네이티브 플러그인(`CallbackQueryHandler ^invos:` + `PendingEditFilter` + `on_stream_end`), `mnf-observation` MCP 도구 **32개** (`order_authorized: false`, `kis-exec: enabled: false`, `.env 0600`)
-  - 텔레그램 임원용 HTML 카드 + 맑은고딕 2패널 다크 캔들 차트 PNG + 인라인 버튼(`send_executive_push`, `.md` 첨부 폐지)
+  - `hermes-gateway.service`: `active`, `invos-ux` 네이티브 플러그인(`CallbackQueryHandler ^invos:` + `invos:vts_order`/`invos:vts_kill` HMAC 원장·킬스위치 강제), `kis-market` **12도구**, `kis-exec` **5도구 (`--mode vts-paper-only`)**, `mnf-observation` **32도구** (`live_order_authorized: false`, `.env 0600`)
+  - 텔레그램 임원용 HTML 카드 + **3패널 다크 PNG 차트**(캔들/PBV/SMA/ML+수급 배지 | 거래량 | 외인·기관 누적 순매수 or RSI14) + Apache-2.0 `lightweight-charts` 인터랙티브 HTML
   - 사용자 타이머 **5개** 활성(`systemd --user`, `Persistent=false`, KRX 휴장일 완전 침묵): `invos-pre-open.timer` (`08:30 KST`), `invos-ws-intraday.timer` (`08:55 KST`), `invos-intraday-guard.timer` (`09:05–15:25 KST`, 10분 주기 예외 무소음 가드), `invos-post-close.timer` (`15:45 KST`), `invos-minute-archive.timer` (`15:55 KST`)
-  - 루트 데몬: `kis-investment-market.{socket,service}` `active`, `kis-investment-exec.socket` `active` (`account-read-only` 전용, `dev_live_locked: true`, `order_authorized: false`)
-- **검증 현황**: `./operate/self-verify` (`L1–L6` PASS + `L6 runtime_analysis_pure_stdlib_only`), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, 테스트 파일 **40개** (`test_v23_telegram_ux.py` 포함)
-- **보안**: SSH `PasswordAuthentication no`, `ingest.env`/`invos/.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, `kis-trading-mcp` 부재
+  - 루트 데몬: `kis-investment-market.{socket,service}` `active` (`kis_quote_check.py`/`kis_market_service.py` 확장 반영 시 `sudo install` 필요), `kis-investment-exec.socket` `active` (`account-read-only`, `dev_live_locked: true`, `order_authorized: false`)
+- **검증 현황**: `./operate/self-verify` (`L1–L6` **PASS**, 9/9 redlines), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, v2.4·UX·Hermes·exec·pipeline·mnf_mcp·phase0–4 단위 테스트 **66/66 PASS** (`test_v24_qlib_flow_lean_chart` 9/9 포함)
+- **보안**: SSH `PasswordAuthentication no`, `.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, vendor `kis-trading-mcp` 영구 차단, `invos:vts_order` 킬스위치 선차단 검증 완료
 
 ## 3. 다음 검증
-1. 첫 개장일 실장 자동 실행(`08:30` 장전 · `08:55` WS · `09:05–15:25` 10분 예외 가드 · `15:45` 장후 이중가림 · `15:55` 분봉 누적) 및 텔레그램 버튼·자연어 수정 루프 실측.
-2. `T32+weekly_mtf` 포워드 관찰 누적 및 장중 3-스크린(`TRIANGLE_MISMATCH_WAIT`/허매수 필터) 실측 점검.
-3. 유료 데이터 피드 전환 조건 점검([유료 데이터 피드 비교](lab/study/premium-data-feeds-comparison-2026-12-30.md)), 원격 VPS 이관(Gate H) 및 실거래(Gate E/F) 별도 CIO 승인 대기.
+1. 루트 `kis-investment-market` 데몬에 v2.4 확장 파일(`kis_quote_check.py`, `kis_market_service.py`) 반영 (`sudo install` + `systemctl restart`).
+2. VTS 모의투자 실호출 테스트 시 `~/.hermes/profiles/invos/.env`(0600)에 `KIS_VTS_APP_KEY`, `KIS_VTS_APP_SECRET`, `KIS_VTS_CANO`, `KIS_VTS_ACNT_PRDT_CD` 추가.
+3. 첫 개장일 실장 자동 실행(`08:30` 장전 · `08:55` WS · `09:05–15:25` 10분 예외 가드 · `15:45` 장후 이중가림 · `15:55` 분봉 누적) 및 `SWING_TREND_REVERSAL+mtf+ks11+flow_buy5d` VTS 전진 검증.

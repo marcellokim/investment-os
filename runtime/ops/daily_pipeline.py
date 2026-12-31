@@ -415,6 +415,11 @@ def run_pre_open_brief(
     scan_result = None
     if symbols is None and include_analysis:
         try:
+            from runtime.ops import ml_ranker_bridge
+            ml_ranker_bridge.ensure_daily_ml_scores(prior_iso)
+        except (OSError, ValueError, RuntimeError):
+            pass
+        try:
             scan_result = scan_daily_universe(
                 prior_iso,
                 held_symbols=held_syms,

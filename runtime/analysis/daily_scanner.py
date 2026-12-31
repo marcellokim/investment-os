@@ -16,7 +16,13 @@ from typing import Any
 
 from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
 from runtime.analysis.market_regime import analyze_market_regime_from_pit
-from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+from runtime.analysis.pit_reader import (
+    DEFAULT_PIT_DB,
+    latest_trading_day,
+    load_investor_flow_as_of,
+    load_ml_score_as_of,
+    open_readonly,
+)
 from runtime.analysis.technical import analyze_symbol_technicals_from_pit
 from runtime.core.common import now
 
@@ -131,6 +137,36 @@ def _evaluate_candidate_row(
         mtf_status = "ALIGNED_DOWN"
     else:
         mtf_status = str(mtf_obj.get("status") or "UNCONFIRMED")
+    ml_row = load_ml_score_as_of(conn, sym, eff_day)
+    ml_rank = (
+        {
+            "score": float(ml_row["score"]),
+            "percentile": float(ml_row["percentile"]),
+            "decile": int(ml_row["decile"]),
+            "overheated_warn": bool(ml_row["overheated_warn"]),
+            "model_version": str(ml_row["model_version"]),
+            "day": str(ml_row["day"]),
+        }
+        if ml_row
+        else None
+    )
+    flow_rows = load_investor_flow_as_of(conn, sym, eff_day, lookback=20)
+    if flow_rows:
+        f5 = sum(int(r["foreign_net_krw"] or 0) for r in flow_rows[-5:])
+        i5 = sum(int(r["inst_net_krw"] or 0) for r in flow_rows[-5:])
+        f20 = sum(int(r["foreign_net_krw"] or 0) for r in flow_rows)
+        i20 = sum(int(r["inst_net_krw"] or 0) for r in flow_rows)
+        inv_flow = {
+            "days": len(flow_rows),
+            "last_day": str(flow_rows[-1]["day"]),
+            "foreign_5d_krw": f5,
+            "inst_5d_krw": i5,
+            "foreign_20d_krw": f20,
+            "inst_20d_krw": i20,
+            "combined_5d_net_buy": (f5 + i5) > 0,
+        }
+    else:
+        inv_flow = None
     return {
         "symbol": sym,
         "name": str(meta.get("name") or sym),
@@ -147,6 +183,8 @@ def _evaluate_candidate_row(
         "canonical_matched_ids": list(ev_t.get("canonical_matched_ids") or []),
         "mtf_status": mtf_status,
         "structural_levels": levels,
+        "ml_rank": ml_rank,
+        "investor_flow": inv_flow,
         "hard_veto": fnd.get("verdict") == "HARD_VETO" or tec.get("verdict") == "HARD_VETO",
     }
 
@@ -245,16 +283,29 @@ def scan_daily_universe(
                     db=db, conn=conn, tier="promoted",
                 ))
             elif not is_promoted:
-                mtf_status = str((ev_t.get("mtf_3role") or {}).get("status") or "")
+                mtf_obj = ev_t.get("mtf_3role") or {}
+                mtf_up = mtf_obj.get("status") == "ALIGNED" and mtf_obj.get("higher_tf_weekly") == "UP"
                 canonical = ev_t.get("canonical_matched_ids") or []
-                score = (2 if mtf_status == "ALIGNED_UP" else 0) + (1 if canonical else 0)
-                ref_pool.append((score, float(r["turnover_krw"] or 0), sym, dict(r)))
+                ml_row = load_ml_score_as_of(conn, sym, eff_day)
+                ml_pct = float(ml_row["percentile"]) if ml_row else 50.0
+                score = (2 if mtf_up else 0) + (1 if canonical else 0) + (0.5 if ml_pct >= 70.0 else 0.0)
+                ref_pool.append((score, ml_pct, float(r["turnover_krw"] or 0), sym, dict(r)))
+
+        # Sort promoted candidates by causal ML ranker percentile desc, then turnover desc
+        if promoted:
+            promoted.sort(
+                key=lambda item: (
+                    float((item.get("ml_rank") or {}).get("percentile", -1.0)),
+                    float(item.get("turnover_krw") or 0),
+                ),
+                reverse=True,
+            )
 
         # 3. Reference-only ONLY when zero promoted candidates exist
         reference_only: list[dict[str, Any]] = []
         if not promoted and ref_pool:
-            ref_pool.sort(key=lambda t: (-t[0], -t[1]))
-            for _score, _tov, sym, pr in ref_pool[:max_reference]:
+            ref_pool.sort(key=lambda t: (-t[0], -t[1], -t[2]))
+            for _score, _ml_pct, _tov, sym, pr in ref_pool[:max_reference]:
                 reference_only.append(_evaluate_candidate_row(
                     sym, eff_day,
                     meta=meta_map.get(sym, {"name": sym}),

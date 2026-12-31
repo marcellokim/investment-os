@@ -404,3 +404,49 @@ def load_symbol_bars_as_of(
         "index_bars": index_bars,
         "source": "krx-pit-5y.sqlite3 (read-only)",
     }
+
+
+def load_investor_flow_as_of(
+    conn: sqlite3.Connection,
+    symbol: str,
+    data_cutoff: str,
+    *,
+    lookback: int = 20,
+) -> list[dict[str, Any]]:
+    """Load strictly causal daily investor net flows (`day <= data_cutoff`). Gracefully returns `[]` if table absent."""
+    cutoff = _validate_day(data_cutoff)
+    limit_n = max(1, int(lookback))
+    try:
+        rows = conn.execute(
+            """SELECT day, foreign_net_qty, foreign_net_krw, inst_net_qty, inst_net_krw,
+                      retail_net_qty, retail_net_krw, source
+               FROM investor_flow_pit
+               WHERE symbol = ? AND day <= ?
+               ORDER BY day DESC
+               LIMIT ?""",
+            (symbol, cutoff, limit_n),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [dict(r) for r in reversed(rows)]
+
+
+def load_ml_score_as_of(
+    conn: sqlite3.Connection,
+    symbol: str,
+    data_cutoff: str,
+) -> dict[str, Any] | None:
+    """Load latest causal ML cross-sectional rank score (`day <= data_cutoff`). Returns `None` if absent."""
+    cutoff = _validate_day(data_cutoff)
+    try:
+        row = conn.execute(
+            """SELECT day, symbol, score, percentile, decile, overheated_warn, model_version
+               FROM ml_rank_scores
+               WHERE symbol = ? AND day <= ?
+               ORDER BY day DESC
+               LIMIT 1""",
+            (symbol, cutoff),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return dict(row) if row else None

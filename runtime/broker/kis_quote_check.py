@@ -30,6 +30,10 @@ MINUTE_DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-time-dailychartp
 MINUTE_DAILY_TR_ID = 'FHKST03010230'
 INVESTOR_PATH = '/uapi/domestic-stock/v1/quotations/inquire-investor'
 INVESTOR_TR_ID = 'FHKST01010900'
+INVESTOR_DAILY_PATH = '/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily'
+INVESTOR_DAILY_TR_ID = 'FHPTJ04160001'
+FOREIGN_INST_TOTAL_PATH = '/uapi/domestic-stock/v1/quotations/foreign-institution-total'
+FOREIGN_INST_TOTAL_TR_ID = 'FHPTJ04400000'
 INDEX_PATH = '/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice'
 INDEX_SNAPSHOT_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-price'
 INDEX_DAILY_PATH = '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price'
@@ -697,6 +701,158 @@ def _investor_flow(symbol, headers, *, limit=30):
         'symbol': symbol,
         'finality': 'post_close_reported',
         'rows': [rows_by_day[d] for d in days_sorted],
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+        'order_authorized': False,
+    }
+
+
+def _parse_investor_flow_rows(output, *, limit=None):
+    rows_by_day = {}
+    signed_fields = (
+        ('prsn_ntby_qty', 'retail_net_qty'),
+        ('frgn_ntby_qty', 'foreign_net_qty'),
+        ('orgn_ntby_qty', 'institution_net_qty'),
+        ('prsn_ntby_tr_pbmn', 'retail_net_value_krw'),
+        ('frgn_ntby_tr_pbmn', 'foreign_net_value_krw'),
+        ('orgn_ntby_tr_pbmn', 'institution_net_value_krw'),
+        ('pgtr_ntby_qty', 'program_net_qty'),
+    )
+    for row in output:
+        if not isinstance(row, dict):
+            raise ProbeError('investor flow daily: invalid row')
+        d_raw = row.get('stck_bsop_date')
+        if not isinstance(d_raw, str) or not re.fullmatch(r'[0-9]{8}', d_raw):
+            continue
+        try:
+            dt_iso = datetime.strptime(d_raw, '%Y%m%d').date().isoformat()
+        except ValueError:
+            continue
+        item = {'date': dt_iso}
+        clpr = row.get('stck_clpr')
+        if isinstance(clpr, str) and UNSIGNED_INT.fullmatch(clpr):
+            item['close_krw'] = int(clpr)
+        for src, dst in signed_fields:
+            raw = row.get(src)
+            if isinstance(raw, str) and SIGNED_INT.fullmatch(raw):
+                item[dst] = int(raw)
+        rows_by_day.setdefault(d_raw, item)
+    days_sorted = sorted(rows_by_day)
+    if limit is not None:
+        days_sorted = days_sorted[-limit:]
+    return rows_by_day, [rows_by_day[d] for d in days_sorted]
+
+
+def _investor_flow_daily(symbol, headers, *, end_date='', pages=1):
+    """Read date-paginated daily foreign/institution/retail net flow (`FHPTJ04160001`)."""
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol):
+        raise ProbeError('expected an exact six-digit KRX stock code')
+    if type(pages) is not int or not 1 <= pages <= 15:
+        raise ProbeError('investor flow daily: pages must be 1..15')
+    if end_date:
+        cursor_dt = session_date(end_date)
+    else:
+        cursor_dt = datetime.now(SEOUL).date()
+    merged = {}
+    for _ in range(pages):
+        params = {
+            'FID_COND_MRKT_DIV_CODE': 'J',
+            'FID_INPUT_ISCD': symbol,
+            'FID_INPUT_DATE_1': cursor_dt.strftime('%Y%m%d'),
+            'FID_ORG_ADJ_PRC': '',
+            'FID_ETC_CLS_CODE': '',
+        }
+        reply = _request_json(
+            'investor flow daily',
+            'GET',
+            INVESTOR_DAILY_PATH + '?' + urlencode(params),
+            headers={**headers, 'tr_id': INVESTOR_DAILY_TR_ID},
+        )
+        if reply.get('rt_cd') != '0':
+            raise ProbeError('investor flow daily: KIS rejected')
+        output = reply.get('output2') if isinstance(reply.get('output2'), list) else reply.get('output')
+        if not isinstance(output, list):
+            raise ProbeError('investor flow daily: invalid response shape')
+        if not output:
+            break
+        batch, _ = _parse_investor_flow_rows(output)
+        if not batch:
+            break
+        new_keys = [k for k in batch if k not in merged]
+        if not new_keys:
+            break
+        for k, v in batch.items():
+            merged.setdefault(k, v)
+        oldest_raw = min(batch.keys())
+        cursor_dt = datetime.strptime(oldest_raw, '%Y%m%d').date() - timedelta(days=1)
+    ordered = [merged[k] for k in sorted(merged.keys())]
+    return {
+        'status': 'ok',
+        'source': 'KIS live REST (FHPTJ04160001)',
+        'symbol': symbol,
+        'finality': 'post_close_reported',
+        'pages_requested': pages,
+        'rows': ordered,
+        'fetched_at_utc': datetime.now(UTC).isoformat(),
+        'order_authorized': False,
+    }
+
+
+def _market_investor_leaders(headers, *, market='0000', investor='1', limit=30):
+    """Read market-wide foreign/institution net-buy leaders (`FHPTJ04400000`)."""
+    if market not in ('0000', '0001', '1001'):
+        raise ProbeError('market investor leaders: market must be 0000, 0001, or 1001')
+    if investor not in ('1', '2', '3'):
+        raise ProbeError('market investor leaders: investor must be 1(foreign), 2(inst), or 3(other)')
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ProbeError('market investor leaders: limit must be 1..50')
+    params = {
+        'FID_COND_MRKT_DIV_CODE': 'V',
+        'FID_COND_SCR_DIV_CODE': '16449',
+        'FID_INPUT_ISCD': market,
+        'FID_DIV_CLS_CODE': '0',
+        'FID_RANK_SORT_CLS_CODE': '0',
+        'FID_ETC_CLS_CODE': investor,
+    }
+    reply = _request_json(
+        'market investor leaders',
+        'GET',
+        FOREIGN_INST_TOTAL_PATH + '?' + urlencode(params),
+        headers={**headers, 'tr_id': FOREIGN_INST_TOTAL_TR_ID},
+    )
+    if reply.get('rt_cd') != '0':
+        raise ProbeError('market investor leaders: KIS rejected')
+    output = reply.get('output')
+    if not isinstance(output, list):
+        raise ProbeError('market investor leaders: invalid response shape')
+    leaders = []
+    for row in output[:limit]:
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get('mksc_shrn_iscd') or row.get('stck_shrn_iscd') or '').strip()
+        if not SYMBOL.fullmatch(code):
+            continue
+        item = {'symbol': code, 'name': str(row.get('hts_kor_isnm') or code).strip()[:48]}
+        for src, dst in (
+            ('stck_prpr', 'price_krw'),
+            ('frgn_ntby_qty', 'foreign_net_qty'),
+            ('orgn_ntby_qty', 'institution_net_qty'),
+            ('ntby_qty', 'net_qty'),
+            ('frgn_ntby_tr_pbmn', 'foreign_net_value_krw'),
+            ('orgn_ntby_tr_pbmn', 'institution_net_value_krw'),
+        ):
+            raw = row.get(src)
+            if isinstance(raw, str) and SIGNED_INT.fullmatch(raw):
+                item[dst] = int(raw)
+        pct = row.get('prdy_ctrt')
+        if isinstance(pct, str) and PCT_VALUE.fullmatch(pct):
+            item['change_pct'] = pct
+        leaders.append(item)
+    return {
+        'status': 'ok',
+        'source': 'KIS live REST (FHPTJ04400000)',
+        'market': market,
+        'investor': investor,
+        'leaders': leaders,
         'fetched_at_utc': datetime.now(UTC).isoformat(),
         'order_authorized': False,
     }

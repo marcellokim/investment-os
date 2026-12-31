@@ -355,6 +355,31 @@ _ERROR_LABEL_KO: dict[str, str] = {
 }
 
 
+def _fmt_eok(val: int | float | None) -> str:
+    if val is None:
+        return "-"
+    eok = float(val) / 100_000_000.0
+    if abs(eok) >= 100:
+        return f"{eok:+,.0f}억"
+    return f"{eok:+,.1f}억"
+
+
+def _fmt_ml_badge(ml_rank: dict[str, Any] | None) -> str:
+    if not isinstance(ml_rank, dict) or ml_rank.get("percentile") is None:
+        return ""
+    pct = float(ml_rank["percentile"])
+    top_pct = max(1, int(round(100.0 - pct)))
+    if ml_rank.get("overheated_warn") or pct <= 20.0:
+        return f"⚠️ ML 하위 {max(1, int(round(pct)))}% (과열주의)"
+    return f"ML 상위 {top_pct}%"
+
+
+def _fmt_flow_summary(inv_flow: dict[str, Any] | None) -> str:
+    if not isinstance(inv_flow, dict) or not inv_flow.get("days"):
+        return ""
+    return f"외인 {_fmt_eok(inv_flow.get('foreign_5d_krw'))} · 기관 {_fmt_eok(inv_flow.get('inst_5d_krw'))}"
+
+
 def _esc(val: Any) -> str:
     return _html.escape(str(val or ""), quote=True)
 
@@ -868,10 +893,12 @@ def build_executive_pre_open_card(
             qty_real, _, _ = _calc_shares(real_cash, 0.5, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
             real_str = f"실계좌 {qty_real}주" if qty_real > 0 else "실계좌 부족"
             sname = _short_name(row["symbol"], names)
+            extras = [x for x in (_fmt_ml_badge(row.get("ml_rank")), _fmt_flow_summary(row.get("investor_flow"))) if x]
+            extra_line = f"\n└ {_esc(' · '.join(extras))}" if extras else ""
             lines.append(
                 f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · <b>{_fmt_krw_plain(row.get('close_krw'))}</b> ({row.get('change_pct', 0):+.1f}%)\n"
                 f"└ 손절 <code>{stop_px:,}</code> ({lvl.get('stop_pct', 0):+.1f}%) · 목표 <code>{target_px:,}</code> ({lvl.get('target_pct', 0):+.0f}%)\n"
-                f"└ 연구 <b>{qty_res}주</b> ({_fmt_man_short(cost_res)} · {wt_res}%) · {real_str}"
+                f"└ 연구 <b>{qty_res}주</b> ({_fmt_man_short(cost_res)} · {wt_res}%) · {real_str}{extra_line}"
             )
     elif refs:
         lines.extend(["", "<b>👀 시장 감각 참고</b> <i>(관찰 전용 · 미승격)</i>"])
@@ -879,9 +906,11 @@ def build_executive_pre_open_card(
             mtf_ko = format_mtf_korean(((row.get("technical") or {}).get("evidence") or {}).get("mtf_3role") or row.get("mtf_status"))
             sec = row.get("sector_name") or "주도"
             sname = _short_name(row["symbol"], names)
+            extras = [x for x in (_fmt_ml_badge(row.get("ml_rank")), _fmt_flow_summary(row.get("investor_flow"))) if x]
+            extra_line = f"\n└ {_esc(' · '.join(extras))}" if extras else ""
             lines.append(
                 f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · {_fmt_krw_plain(row.get('close_krw'))} ({row.get('change_pct', 0):+.1f}%)\n"
-                f"└ {_esc(sec)} · {_esc(mtf_ko)}"
+                f"└ {_esc(sec)} · {_esc(mtf_ko)}{extra_line}"
             )
 
     lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · 연구자본 {_fmt_man_short(research_capital_krw)} · {_esc(day)} {hhmm} KST</blockquote>"])

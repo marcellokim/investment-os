@@ -125,7 +125,9 @@ class HermesProfileTests(unittest.TestCase):
 
         mcp = cfg["mcp_servers"]
         self.assertNotIn("kis-trading-mcp", mcp)
-        self.assertIs(mcp["kis-exec"]["enabled"], False)
+        self.assertIs(mcp["kis-exec"]["enabled"], True)
+        self.assertIn("--mode", mcp["kis-exec"]["args"])
+        self.assertIn("vts-paper-only", mcp["kis-exec"]["args"])
         self.assertIs(mcp["tradingview"]["enabled"], False)
 
         mnf_obs = mcp["mnf-observation"]
@@ -143,7 +145,7 @@ class HermesProfileTests(unittest.TestCase):
         self.assertIs(kis_code["tools"]["prompts"], False)
         self.assertIs(kis_code["sampling"]["enabled"], False)
 
-        self.assertEqual(len(mcp["kis-market"]["tools"]["include"]), 10)
+        self.assertEqual(len(mcp["kis-market"]["tools"]["include"]), 12)
         self.assertEqual(len(mcp["kis-strategy"]["tools"]["include"]), 4)
         self.assertEqual(len(mcp["kis-research"]["tools"]["include"]), 2)
 

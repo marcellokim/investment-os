@@ -213,6 +213,14 @@ KIS Backtester는 Python `kis_backtest`에서 `LeanClient`, `LeanCodeGenerator`,
 
 일상 운영은 예외 기반 관리가 목표다. 모든 가격 변동을 알리지 말고 승인된 행동의 체결, 리스크 위반, 중대한 장애만 알린다. 실제 투자 연구 시간은 사용자 선택이며 반드시 매일 신규 전략을 만들어야 하는 것은 아니다.
 
+## 8. [2026-12-31 CIO 승인 개정] v2.4 KIS 확장·VTS 모의투자·무료 오픈소스 차트 경계
+
+- **벤더 `kis-trading-mcp` 영구 차단 유지:** 업스트림 `tools/base.py`의 `ApiExecutor`가 호출 시마다 GitHub에서 Python 코드를 내려받아 `subprocess` + `eval()`로 실행하는 원격 코드 실행(RCE) 위험이 실측 확인되었으므로 원형 사용을 영구 금지한다.
+- **하드닝 KIS 확장 조회 전면 개방 (`order_authorized: false`):** 자체 AF_UNIX 소켓 및 `kis-market` MCP에 일별 종목 투자자매매동향(`FHPTJ04160001`)과 시장 외국인·기관 순매수 상위(`FHPTJ04400000`) 읽기 전용 도구를 추가(`10 → 12`개)하고, `lab/` 연구 격리 환경(`.local/scenario-venv`)에 `python-kis`(`2.1.6`) 읽기 전용 래퍼를 편입한다.
+- **KIS VTS(모의투자 전용) `kis-exec` 제한 활성화:** 실거래 호스트(`openapi.koreainvestment.com:9443`)는 계속 영구 차단(`LIVE_NETWORK_BLOCKED = True`)한다. 단, **모의투자 호스트(`openapivts.koreainvestment.com:29443`) 전용** `--mode vts-paper-only` 플래그 아래 `kis-exec` 좁은 MCP(5도구)를 활성화한다. 모든 모의주문은 텔레그램 명시 버튼 승인(`invos:vts_order:<id>`) + HMAC `approval_ledger` 서명 + 전역 킬스위치(`invos:vts_kill:global`)를 거쳐야 하며, `KIS_VTS_*` 키가 `.env`(`0600`)에 없으면 fail-closed한다.
+- **무료 오픈소스 차트 정식 채택:** 유료 TradingView MCP(`mcp.tradingview.com/mcp`, `enabled: false`) 대신 텔레그램 전송용 **3패널 다크 캔들 PNG**(캔들·이평·PBV·손절/목표·ML/수급 배지 / 거래량 / 외국인·기관 누적 수급 또는 RSI)와 TradingView Apache-2.0 오픈소스 **`lightweight-charts` 인터랙티브 HTML**을 정식 시각화 경로로 사용한다.
+- **오픈소스 분석 브리지 유지:** `runtime/analysis/`는 순수 Python stdlib(`L6` AST 강제)를 유지하며, `Qlib 0.9.7`, `LightGBM 4.7.0`(번들 `libgomp` 심볼릭 링크), `python-kis`, `matplotlib`, 오프라인 `QuantConnect Lean`은 `.local/scenario-venv` 및 루트리스 Docker 서브프로세스 브리지로 호출한다.
+
 ### 7.2 시나리오 필수 필드
 
 - 고유 ID 및 스키마 버전, 작성자/승인자, 승인 시점, 거래일·유효기간, 변경 이력 및 콘텐츠 해시.

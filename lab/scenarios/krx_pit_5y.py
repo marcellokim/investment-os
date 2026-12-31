@@ -159,6 +159,32 @@ CREATE TABLE IF NOT EXISTS ingest_checkpoints (
     updated_at TEXT NOT NULL,
     detail TEXT
 );
+
+CREATE TABLE IF NOT EXISTS investor_flow_pit (
+    symbol TEXT NOT NULL,
+    day TEXT NOT NULL,
+    foreign_net_qty INTEGER,
+    foreign_net_krw INTEGER,
+    inst_net_qty INTEGER,
+    inst_net_krw INTEGER,
+    retail_net_qty INTEGER,
+    retail_net_krw INTEGER,
+    source TEXT NOT NULL,
+    PRIMARY KEY (symbol, day)
+);
+CREATE INDEX IF NOT EXISTS idx_invflow_day ON investor_flow_pit (day);
+
+CREATE TABLE IF NOT EXISTS ml_rank_scores (
+    day TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    score REAL NOT NULL,
+    percentile REAL NOT NULL,
+    decile INTEGER NOT NULL,
+    overheated_warn INTEGER NOT NULL DEFAULT 0,
+    model_version TEXT NOT NULL,
+    PRIMARY KEY (day, symbol, model_version)
+);
+CREATE INDEX IF NOT EXISTS idx_ml_sym_day ON ml_rank_scores (symbol, day);
 """
 
 
@@ -1015,6 +1041,177 @@ def db_stats(conn: sqlite3.Connection) -> dict:
     }
 
 
+def _parse_signed_int(raw) -> int | None:
+    if raw in (None, "", "-", "."):
+        return None
+    cleaned = str(raw).replace(",", "").strip()
+    if not cleaned:
+        return None
+    try:
+        return int(cleaned)
+    except ValueError:
+        try:
+            return int(float(cleaned))
+        except ValueError:
+            return None
+
+
+def _fetch_naver_investor_flow_symbol(
+    symbol: str,
+    *,
+    start_day: str,
+    end_day: str,
+    page_size: int = 60,
+    max_pages: int = 25,
+    pause_s: float = 0.05,
+) -> list[tuple]:
+    from urllib.request import Request, urlopen
+
+    cursor = end_day.replace("-", "")
+    seen: dict[str, tuple] = {}
+    for _ in range(max_pages):
+        url = f"https://m.stock.naver.com/api/stock/{symbol}/trend?bizdate={cursor}&pageSize={page_size}&page=1"
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0 (InvestmentOS/2.4)"})
+        try:
+            with urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read(262144).decode("utf-8", errors="replace"))
+        except Exception:
+            break
+        if not isinstance(data, list) or not data:
+            break
+        oldest_raw = ""
+        added = 0
+        for row in data:
+            if not isinstance(row, dict):
+                continue
+            d_raw = str(row.get("bizdate") or "").strip()
+            if len(d_raw) != 8 or not d_raw.isdigit():
+                continue
+            if not oldest_raw or d_raw < oldest_raw:
+                oldest_raw = d_raw
+            d_iso = f"{d_raw[:4]}-{d_raw[4:6]}-{d_raw[6:8]}"
+            if d_iso < start_day or d_iso > end_day or d_iso in seen:
+                continue
+            f_qty = _parse_signed_int(row.get("foreignerPureBuyQuant"))
+            i_qty = _parse_signed_int(row.get("organPureBuyQuant"))
+            r_qty = _parse_signed_int(row.get("individualPureBuyQuant"))
+            cl = _parse_num(row.get("closePrice"))
+            f_krw = int(round(f_qty * cl)) if (f_qty is not None and cl is not None) else None
+            i_krw = int(round(i_qty * cl)) if (i_qty is not None and cl is not None) else None
+            r_krw = int(round(r_qty * cl)) if (r_qty is not None and cl is not None) else None
+            seen[d_iso] = (symbol, d_iso, f_qty, f_krw, i_qty, i_krw, r_qty, r_krw, "naver_trend_api")
+            added += 1
+        if not oldest_raw:
+            break
+        oldest_iso = f"{oldest_raw[:4]}-{oldest_raw[4:6]}-{oldest_raw[6:8]}"
+        if oldest_iso <= start_day or (added == 0 and len(data) < page_size):
+            break
+        next_cursor = (date.fromisoformat(oldest_iso) - timedelta(days=1)).strftime("%Y%m%d")
+        if next_cursor >= cursor:
+            break
+        cursor = next_cursor
+        if pause_s > 0:
+            time.sleep(pause_s)
+    return [seen[k] for k in sorted(seen.keys())]
+
+
+def backfill_investor_flow(
+    conn: sqlite3.Connection,
+    *,
+    start_day: str = "2022-01-01",
+    end_day: str | None = None,
+    top_n: int = 300,
+    workers: int = 6,
+    force: bool = False,
+) -> dict[str, object]:
+    """Backfill 5-year post-close foreign/institution/retail net flows for top-N liquid KRX stocks."""
+    max_d_row = conn.execute("SELECT MAX(day) FROM daily_ohlcv").fetchone()
+    eff_end = end_day or (str(max_d_row[0]) if max_d_row and max_d_row[0] else datetime.now(SEOUL).date().isoformat())
+
+    # Pick top-N non-delisted symbols by recent 20-day median/avg turnover
+    recent_days = [
+        str(r[0])
+        for r in conn.execute("SELECT DISTINCT day FROM daily_ohlcv WHERE day <= ? ORDER BY day DESC LIMIT 20", (eff_end,)).fetchall()
+    ]
+    if not recent_days:
+        return {"status": "no_ohlcv", "symbols": 0, "rows": 0}
+    min_recent = recent_days[-1]
+    sym_rows = conn.execute(
+        """SELECT d.symbol, AVG(COALESCE(d.turnover_krw, 0)) AS avg_to
+           FROM daily_ohlcv d
+           JOIN symbols_meta m ON m.symbol = d.symbol
+           WHERE d.day >= ? AND d.day <= ?
+             AND COALESCE(m.is_delisted, 0) = 0
+           GROUP BY d.symbol
+           ORDER BY avg_to DESC
+           LIMIT ?""",
+        (min_recent, eff_end, int(top_n)),
+    ).fetchall()
+    target_syms = [str(r[0]) for r in sym_rows]
+
+    done_keys: set[str] = set()
+    if not force:
+        for (tk,) in conn.execute(
+            "SELECT task_key FROM ingest_checkpoints WHERE task_key LIKE 'invflow:%' AND status = 'ok'"
+        ).fetchall():
+            done_keys.add(str(tk).split(":", 1)[1])
+    todo = [s for s in target_syms if s not in done_keys]
+    print(f"[invflow] targets={len(target_syms)} done={len(target_syms)-len(todo)} todo={len(todo)} range={start_day}..{eff_end}", flush=True)
+
+    total_rows = 0
+    ok_syms = 0
+    failed_syms: list[str] = []
+    started = time.time()
+
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, 8))) as pool:
+        futs = {
+            pool.submit(_fetch_naver_investor_flow_symbol, sym, start_day=start_day, end_day=eff_end): sym
+            for sym in todo
+        }
+        for idx, fut in enumerate(as_completed(futs), 1):
+            sym = futs[fut]
+            try:
+                rows = fut.result()
+            except Exception as exc:
+                failed_syms.append(f"{sym}:{type(exc).__name__}")
+                continue
+            if rows:
+                conn.executemany(
+                    """INSERT OR REPLACE INTO investor_flow_pit
+                       (symbol, day, foreign_net_qty, foreign_net_krw, inst_net_qty, inst_net_krw, retail_net_qty, retail_net_krw, source)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    rows,
+                )
+                conn.execute(
+                    """INSERT OR REPLACE INTO ingest_checkpoints (task_key, status, row_count, updated_at, detail)
+                       VALUES (?, 'ok', ?, ?, ?)""",
+                    (f"invflow:{sym}", len(rows), _now_kst(), f"{start_day}..{eff_end}"),
+                )
+                total_rows += len(rows)
+                ok_syms += 1
+            else:
+                failed_syms.append(f"{sym}:empty")
+            if idx % 25 == 0 or idx == len(todo):
+                conn.commit()
+                elapsed = time.time() - started
+                print(f"[invflow] {idx}/{len(todo)} ok={ok_syms} fail={len(failed_syms)} rows={total_rows:,} elapsed={elapsed:.1f}s", flush=True)
+    conn.commit()
+    db_rows = int(conn.execute("SELECT COUNT(*) FROM investor_flow_pit").fetchone()[0] or 0)
+    db_syms = int(conn.execute("SELECT COUNT(DISTINCT symbol) FROM investor_flow_pit").fetchone()[0] or 0)
+    return {
+        "status": "ok",
+        "range": f"{start_day}..{eff_end}",
+        "top_n": len(target_syms),
+        "newly_fetched_symbols": ok_syms,
+        "newly_inserted_rows": total_rows,
+        "failed_count": len(failed_syms),
+        "failed_sample": failed_syms[:10],
+        "total_db_rows": db_rows,
+        "total_db_symbols": db_syms,
+        "order_authorized": False,
+    }
+
+
 def _load_keys(env_file: Path | None) -> tuple[str, str, str]:
     file_env = mnf_ingest.load_private_env_file(env_file) if env_file else {}
     krx_key = os.environ.get("KRX_API_KEY") or file_env.get("KRX_API_KEY", "")
@@ -1047,11 +1244,29 @@ def main(argv=None) -> int:
     sp = sub.add_parser("stats")
     sp.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
 
+    ip = sub.add_parser("investor-flow")
+    ip.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    ip.add_argument("--top-n", type=int, default=300)
+    ip.add_argument("--start", default="2022-01-01")
+    ip.add_argument("--end", default="")
+    ip.add_argument("--workers", type=int, default=6)
+    ip.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     conn = init_db(args.db)
     try:
         if args.cmd == "stats":
             print(json.dumps(db_stats(conn), ensure_ascii=False, indent=2))
+            return 0
+        if args.cmd == "investor-flow":
+            print(json.dumps(backfill_investor_flow(
+                conn,
+                start_day=args.start,
+                end_day=(args.end or None),
+                top_n=args.top_n,
+                workers=args.workers,
+                force=args.force,
+            ), ensure_ascii=False, indent=2))
             return 0
         if args.cmd == "export-qlib":
             print(json.dumps(export_qlib(conn, args.out), ensure_ascii=False, indent=2))

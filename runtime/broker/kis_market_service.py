@@ -187,6 +187,25 @@ class MarketService:
             flow_limit = payload.get('limit', 30)
             if type(flow_limit) is not int or not 1 <= flow_limit <= 60:
                 raise kis.ProbeError('investor flow: limit must be 1..60')
+        elif (op == 'investor_flow_daily' and {'op', 'symbol'} <= keys <= {'op', 'symbol', 'end_date', 'pages'}
+              and isinstance(symbol, str) and kis.SYMBOL.fullmatch(symbol)):
+            flow_end_date = payload.get('end_date', '')
+            if not isinstance(flow_end_date, str):
+                raise kis.ProbeError('investor flow daily: invalid end_date')
+            if flow_end_date:
+                kis.session_date(flow_end_date)
+            flow_pages = payload.get('pages', 1)
+            if type(flow_pages) is not int or not 1 <= flow_pages <= 15:
+                raise kis.ProbeError('investor flow daily: pages must be 1..15')
+        elif (op == 'market_investor_leaders'
+              and {'op'} <= keys <= {'op', 'market', 'investor', 'limit'}):
+            ldr_market = payload.get('market', '0000')
+            ldr_investor = payload.get('investor', '1')
+            ldr_limit = payload.get('limit', 30)
+            if ldr_market not in ('0000', '0001', '1001') or ldr_investor not in ('1', '2', '3'):
+                raise kis.ProbeError('market investor leaders: invalid filter')
+            if type(ldr_limit) is not int or not 1 <= ldr_limit <= 50:
+                raise kis.ProbeError('market investor leaders: limit must be 1..50')
         elif op == 'ws_approval_key' and keys == {'op'}:
             self.rate_limiter.acquire()
             try:
@@ -227,6 +246,18 @@ class MarketService:
                     ('investor_flow', symbol, flow_limit),
                     FLOW_CACHE_TTL,
                     lambda: kis._investor_flow(symbol, headers, limit=flow_limit),
+                )
+            if op == 'investor_flow_daily':
+                return self._cached_call(
+                    ('investor_flow_daily', symbol, flow_end_date, flow_pages),
+                    FLOW_CACHE_TTL,
+                    lambda: kis._investor_flow_daily(symbol, headers, end_date=flow_end_date, pages=flow_pages),
+                )
+            if op == 'market_investor_leaders':
+                return self._cached_call(
+                    ('market_investor_leaders', ldr_market, ldr_investor, ldr_limit),
+                    FLOW_CACHE_TTL,
+                    lambda: kis._market_investor_leaders(headers, market=ldr_market, investor=ldr_investor, limit=ldr_limit),
                 )
             if op == 'index_snapshot':
                 return kis._index_snapshot(code, headers)
