@@ -597,6 +597,35 @@ def analyze_symbol_fundamentals_tool(
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
+def analyze_symbol_technicals_tool(
+    symbol: str,
+    data_cutoff: str = '',
+    db_path: str = '',
+) -> dict:
+    """Run read-only causal MNF 33-technique/MTF/fakeout analysis for one 6-digit KRX symbol."""
+    from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+    from runtime.analysis.technical import analyze_symbol_technicals_from_pit
+
+    try:
+        if not isinstance(symbol, str) or not re.fullmatch(r'[0-9]{6}', symbol):
+            raise ValueError('symbol must be a six-digit KRX stock code')
+        target_db = Path(db_path).resolve() if db_path.strip() else DEFAULT_PIT_DB
+        cutoff = data_cutoff.strip()
+        if not cutoff:
+            conn = open_readonly(target_db)
+            if conn is not None:
+                try:
+                    cutoff = latest_trading_day(conn) or ''
+                finally:
+                    conn.close()
+        if not cutoff:
+            cutoff = datetime.now(KST).date().isoformat()
+        env = analyze_symbol_technicals_from_pit(symbol, cutoff, db_path=target_db)
+        return {'status': 'ok', **env.to_dict()}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
 def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None) -> dict:
     """List Hermes->agy development backlog items and counts; read-only."""
     try:
@@ -847,6 +876,11 @@ def main() -> None:
     def analyze_symbol_fundamentals(symbol: str, data_cutoff: str = '', db_path: str = '') -> dict:
         """Analyze PIT fundamentals, Hard Gates, earnings quality, multiples, and DCF for a symbol."""
         return analyze_symbol_fundamentals_tool(symbol, data_cutoff=data_cutoff, db_path=db_path)
+
+    @mcp.tool()
+    def analyze_symbol_technicals(symbol: str, data_cutoff: str = '', db_path: str = '') -> dict:
+        """Analyze 33 MNF techniques, 7 fakeout signals, PBV SR/air pockets, and 3-role MTF."""
+        return analyze_symbol_technicals_tool(symbol, data_cutoff=data_cutoff, db_path=db_path)
 
     @mcp.tool()
     def list_dev_backlog(status: str | None = None) -> dict:

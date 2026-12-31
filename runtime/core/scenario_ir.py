@@ -21,6 +21,12 @@ from runtime.core import mnf_gate_engine
 from runtime.core import mnf_patterns
 
 SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION_V1_1 = "1.1"
+SUPPORTED_SCHEMA_VERSIONS = frozenset({SCHEMA_VERSION, SCHEMA_VERSION_V1_1})
+_VALID_TECHNIQUE_IDS = frozenset(
+    {f"T{i:02d}" for i in range(1, 34)}
+    | {"SWING_BOX_BOTTOM", "SWING_TREND_REVERSAL", "SWING_SQUEEZE_BREAKOUT"}
+)
 
 AGGRESSIVE_FOCUSED_PROFILE: dict[str, Any] = {
     "profile_id": "aggressive_focused_swing_v1",
@@ -67,8 +73,9 @@ def validate_ir(ir_doc: dict[str, Any]) -> dict[str, Any]:
     """Validate and normalize an Executable Scenario IR document."""
     if not isinstance(ir_doc, dict):
         raise ValueError("IR document must be a dict")
-    if ir_doc.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError(f"schema_version must be '{SCHEMA_VERSION}'")
+    schema_ver = ir_doc.get("schema_version")
+    if schema_ver not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(f"schema_version must be one of {sorted(SUPPORTED_SCHEMA_VERSIONS)}")
     for req in ("scenario_id", "hypothesis", "invalidation_clause", "expires_at"):
         val = ir_doc.get(req)
         if not isinstance(val, str) or not val.strip():
@@ -116,7 +123,7 @@ def validate_ir(ir_doc: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("clauses must be a dict")
 
     normalized: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": schema_ver,
         "scenario_id": ir_doc["scenario_id"].strip(),
         "version": str(ir_doc.get("version", "1.0.0")),
         "hypothesis": ir_doc["hypothesis"].strip(),
@@ -132,6 +139,29 @@ def validate_ir(ir_doc: dict[str, Any]) -> dict[str, Any]:
         "event_gap_policy": event_policy,
         "clauses": dict(clauses),
     }
+    # v1.1 additive analysis fields (omitted when schema_version == "1.0" and not supplied)
+    if schema_ver == SCHEMA_VERSION_V1_1 or any(
+        k in ir_doc for k in ("techniques", "require_mtf_aligned", "max_fakeout_signals", "fundamental_hard_gate")
+    ):
+        raw_techs = ir_doc.get("techniques")
+        if raw_techs is not None:
+            if not isinstance(raw_techs, list) or not raw_techs or any(t not in _VALID_TECHNIQUE_IDS for t in raw_techs):
+                raise ValueError("techniques must be a non-empty subset of T01..T33 or swing complements")
+            normalized["techniques"] = list(dict.fromkeys(raw_techs))
+        else:
+            normalized["techniques"] = []
+        req_mtf = ir_doc.get("require_mtf_aligned", True)
+        if type(req_mtf) is not bool:
+            raise ValueError("require_mtf_aligned must be boolean")
+        normalized["require_mtf_aligned"] = req_mtf
+        max_fk = ir_doc.get("max_fakeout_signals", 2)
+        if type(max_fk) is not int or not 0 <= max_fk <= 7:
+            raise ValueError("max_fakeout_signals must be int 0..7")
+        normalized["max_fakeout_signals"] = max_fk
+        fnd_hg = ir_doc.get("fundamental_hard_gate", True)
+        if type(fnd_hg) is not bool:
+            raise ValueError("fundamental_hard_gate must be boolean")
+        normalized["fundamental_hard_gate"] = fnd_hg
     normalized["ir_sha256"] = ir_digest(normalized)
     normalized["order_authorized"] = False
     return normalized
@@ -140,7 +170,7 @@ def validate_ir(ir_doc: dict[str, Any]) -> dict[str, Any]:
 def compile_to_quant(ir_doc: dict[str, Any]) -> dict[str, Any]:
     """Target 1: Compile IR into a Qlib/LEAN-compatible quantitative backtest specification."""
     ir = validate_ir(ir_doc)
-    return {
+    out = {
         "target": "quant_compiler",
         "ir_sha256": ir["ir_sha256"],
         "scenario_id": ir["scenario_id"],
@@ -163,6 +193,14 @@ def compile_to_quant(ir_doc: dict[str, Any]) -> dict[str, Any]:
         },
         "order_authorized": False,
     }
+    if "techniques" in ir:
+        out["analysis_guards"] = {
+            "techniques": list(ir["techniques"]),
+            "require_mtf_aligned": ir["require_mtf_aligned"],
+            "max_fakeout_signals": ir["max_fakeout_signals"],
+            "fundamental_hard_gate": ir["fundamental_hard_gate"],
+        }
+    return out
 
 
 def compile_to_live_detector(

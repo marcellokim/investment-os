@@ -37,6 +37,7 @@ EXPECTED_MNF_OBS_TOOLS = {
     "get_calibrated_analysis_registry",
     "analyze_market_regime",
     "analyze_symbol_fundamentals",
+    "analyze_symbol_technicals",
 }
 EXPECTED_KIS_CODE_TOOLS = {
     "search_etfetn_api",

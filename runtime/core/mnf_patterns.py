@@ -15,6 +15,18 @@ from runtime.core.mnf_structure import analyze_daily_structure
 
 PATTERN_IDS = ("P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08")
 
+# Additive mapping from legacy P01..P08 IDs to MNF 33-technique catalog IDs & dedup keys.
+P01_P08_TO_TECHNIQUE_MAP: dict[str, dict[str, Any]] = {
+    "P01": {"technique_ids": ("T22", "T23"), "dedup_key": "pb_sma20", "family": "pullback"},
+    "P02": {"technique_ids": ("T14", "T18", "T24"), "dedup_key": "retest_prior_high", "family": "breakout"},
+    "P03": {"technique_ids": ("T25", "T27"), "dedup_key": "pb_resume", "family": "pullback"},
+    "P04": {"technique_ids": ("T12", "SWING_SQUEEZE_BREAKOUT"), "dedup_key": "bo_prior_high", "family": "breakout"},
+    "P05": {"technique_ids": ("T22", "T26"), "dedup_key": "pb_marubozu", "family": "pullback"},
+    "P06": {"technique_ids": ("T31", "T32", "T33"), "dedup_key": "tr_follow", "family": "trend_structure"},
+    "P07": {"technique_ids": ("SWING_TREND_REVERSAL", "T17"), "dedup_key": "sw_reversal", "family": "trend_structure"},
+    "P08": {"technique_ids": ("T14", "T15"), "dedup_key": "bo_box_top", "family": "breakout"},
+}
+
 DEFAULT_PATTERN_THRESHOLDS: dict[str, dict[str, str | int]] = {
     "P01": {
         "ma_window": 20,

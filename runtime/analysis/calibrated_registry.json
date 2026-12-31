@@ -1,8 +1,485 @@
 {
   "schema_version": "1.0",
-  "version": "v0-uncalibrated",
-  "generated_at_kst": "2026-12-30T17:30:00+09:00",
-  "status": "bootstrap_report_only",
-  "features": {},
+  "version": "v2.2-5y-pit-2026-12-29",
+  "generated_at_kst": "2026-12-31T19:26:58.327113+09:00",
+  "status": "calibrated_5y_pit",
+  "split": {
+    "is_start": "2022-01-03",
+    "is_end": "2024-12-30",
+    "embargo_bars": 15,
+    "oos_start": "2025-01-23",
+    "oos_end": "2026-12-29"
+  },
+  "summary": {
+    "promoted_routing": [],
+    "promoted_ranking": [],
+    "report_only_count": 17,
+    "ml_ranker_ic": 0.0991
+  },
+  "features": {
+    "technical.T12": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 19024,
+        "win_rate": 0.2672,
+        "avg_return_pct": -1.0754,
+        "ex_top2_return_pct": -1.1146,
+        "profit_factor": 0.771,
+        "expectancy_r": -0.1635,
+        "max_drawdown_pct": 99.99
+      },
+      "oos": {
+        "trades": 15924,
+        "win_rate": 0.284,
+        "avg_return_pct": 0.0512,
+        "ex_top2_return_pct": 0.0249,
+        "profit_factor": 1.011,
+        "expectancy_r": 0.0145,
+        "max_drawdown_pct": 99.71
+      },
+      "reject_reasons": [
+        "oos_profit_factor:1.011<=1.05",
+        "is_avg_return_pct:-1.0754<=0"
+      ]
+    },
+    "technical.T14": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 7095,
+        "win_rate": 0.3202,
+        "avg_return_pct": -1.0615,
+        "ex_top2_return_pct": -1.1099,
+        "profit_factor": 0.699,
+        "expectancy_r": -0.1785,
+        "max_drawdown_pct": 99.56
+      },
+      "oos": {
+        "trades": 4145,
+        "win_rate": 0.3778,
+        "avg_return_pct": 0.4567,
+        "ex_top2_return_pct": 0.4052,
+        "profit_factor": 1.135,
+        "expectancy_r": 0.0921,
+        "max_drawdown_pct": 94.5
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-1.0615<=0"
+      ]
+    },
+    "technical.T15": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 7256,
+        "win_rate": 0.2584,
+        "avg_return_pct": -0.5549,
+        "ex_top2_return_pct": -0.6577,
+        "profit_factor": 0.887,
+        "expectancy_r": -0.0863,
+        "max_drawdown_pct": 99.91
+      },
+      "oos": {
+        "trades": 7435,
+        "win_rate": 0.2843,
+        "avg_return_pct": 0.6437,
+        "ex_top2_return_pct": 0.5876,
+        "profit_factor": 1.131,
+        "expectancy_r": 0.0969,
+        "max_drawdown_pct": 99.83
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-0.5549<=0"
+      ]
+    },
+    "technical.T17": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 16543,
+        "win_rate": 0.2729,
+        "avg_return_pct": -0.9573,
+        "ex_top2_return_pct": -1.0035,
+        "profit_factor": 0.788,
+        "expectancy_r": -0.1487,
+        "max_drawdown_pct": 99.95
+      },
+      "oos": {
+        "trades": 14395,
+        "win_rate": 0.2879,
+        "avg_return_pct": 0.0273,
+        "ex_top2_return_pct": -0.0018,
+        "profit_factor": 1.006,
+        "expectancy_r": 0.0139,
+        "max_drawdown_pct": 99.73
+      },
+      "reject_reasons": [
+        "oos_ex_top2_return_pct:-0.0018<=0",
+        "oos_profit_factor:1.006<=1.05",
+        "is_avg_return_pct:-0.9573<=0"
+      ]
+    },
+    "technical.T18": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 14231,
+        "win_rate": 0.2551,
+        "avg_return_pct": -1.1058,
+        "ex_top2_return_pct": -1.1588,
+        "profit_factor": 0.728,
+        "expectancy_r": -0.2021,
+        "max_drawdown_pct": 99.84
+      },
+      "oos": {
+        "trades": 10647,
+        "win_rate": 0.2987,
+        "avg_return_pct": 0.5728,
+        "ex_top2_return_pct": 0.5355,
+        "profit_factor": 1.138,
+        "expectancy_r": 0.1132,
+        "max_drawdown_pct": 99.07
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-1.1058<=0"
+      ]
+    },
+    "technical.T22": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 37397,
+        "win_rate": 0.244,
+        "avg_return_pct": -1.0339,
+        "ex_top2_return_pct": -1.0503,
+        "profit_factor": 0.759,
+        "expectancy_r": -0.1858,
+        "max_drawdown_pct": 99.93
+      },
+      "oos": {
+        "trades": 28929,
+        "win_rate": 0.2734,
+        "avg_return_pct": 0.0799,
+        "ex_top2_return_pct": 0.0513,
+        "profit_factor": 1.018,
+        "expectancy_r": 0.0247,
+        "max_drawdown_pct": 99.29
+      },
+      "reject_reasons": [
+        "oos_profit_factor:1.018<=1.05",
+        "is_avg_return_pct:-1.0339<=0"
+      ]
+    },
+    "technical.T23": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 67907,
+        "win_rate": 0.2641,
+        "avg_return_pct": -0.6624,
+        "ex_top2_return_pct": -0.6758,
+        "profit_factor": 0.801,
+        "expectancy_r": -0.1466,
+        "max_drawdown_pct": 99.55
+      },
+      "oos": {
+        "trades": 38656,
+        "win_rate": 0.2912,
+        "avg_return_pct": 0.2425,
+        "ex_top2_return_pct": 0.231,
+        "profit_factor": 1.07,
+        "expectancy_r": 0.032,
+        "max_drawdown_pct": 98.04
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-0.6624<=0"
+      ]
+    },
+    "technical.T26": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 20599,
+        "win_rate": 0.2585,
+        "avg_return_pct": -0.8285,
+        "ex_top2_return_pct": -0.8693,
+        "profit_factor": 0.831,
+        "expectancy_r": -0.1223,
+        "max_drawdown_pct": 99.97
+      },
+      "oos": {
+        "trades": 19816,
+        "win_rate": 0.2543,
+        "avg_return_pct": -0.2498,
+        "ex_top2_return_pct": -0.2857,
+        "profit_factor": 0.952,
+        "expectancy_r": -0.0325,
+        "max_drawdown_pct": 99.19
+      },
+      "reject_reasons": [
+        "oos_avg_return_pct:-0.2498<=0",
+        "oos_ex_top2_return_pct:-0.2857<=0",
+        "oos_profit_factor:0.952<=1.05",
+        "is_avg_return_pct:-0.8285<=0"
+      ]
+    },
+    "technical.T27": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 61709,
+        "win_rate": 0.2711,
+        "avg_return_pct": -0.7049,
+        "ex_top2_return_pct": -0.7129,
+        "profit_factor": 0.81,
+        "expectancy_r": -0.1397,
+        "max_drawdown_pct": 99.93
+      },
+      "oos": {
+        "trades": 39623,
+        "win_rate": 0.2656,
+        "avg_return_pct": -0.484,
+        "ex_top2_return_pct": -0.4985,
+        "profit_factor": 0.886,
+        "expectancy_r": -0.0676,
+        "max_drawdown_pct": 99.12
+      },
+      "reject_reasons": [
+        "oos_avg_return_pct:-0.4840<=0",
+        "oos_ex_top2_return_pct:-0.4985<=0",
+        "oos_profit_factor:0.886<=1.05",
+        "is_avg_return_pct:-0.7049<=0"
+      ]
+    },
+    "technical.T31": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 66498,
+        "win_rate": 0.2193,
+        "avg_return_pct": -1.1353,
+        "ex_top2_return_pct": -1.1468,
+        "profit_factor": 0.733,
+        "expectancy_r": -0.215,
+        "max_drawdown_pct": 99.93
+      },
+      "oos": {
+        "trades": 52209,
+        "win_rate": 0.2484,
+        "avg_return_pct": -0.1361,
+        "ex_top2_return_pct": -0.1493,
+        "profit_factor": 0.969,
+        "expectancy_r": -0.0164,
+        "max_drawdown_pct": 98.97
+      },
+      "reject_reasons": [
+        "oos_avg_return_pct:-0.1361<=0",
+        "oos_ex_top2_return_pct:-0.1493<=0",
+        "oos_profit_factor:0.969<=1.05",
+        "is_avg_return_pct:-1.1353<=0"
+      ]
+    },
+    "technical.T32": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 367,
+        "win_rate": 0.2207,
+        "avg_return_pct": 0.0646,
+        "ex_top2_return_pct": -0.7634,
+        "profit_factor": 1.017,
+        "expectancy_r": 0.0039,
+        "max_drawdown_pct": 93.8
+      },
+      "oos": {
+        "trades": 211,
+        "win_rate": 0.2559,
+        "avg_return_pct": 0.5573,
+        "ex_top2_return_pct": -0.0919,
+        "profit_factor": 1.146,
+        "expectancy_r": 0.2086,
+        "max_drawdown_pct": 66.8
+      },
+      "reject_reasons": [
+        "oos_ex_top2_return_pct:-0.0919<=0"
+      ]
+    },
+    "technical.T33": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 67716,
+        "win_rate": 0.2158,
+        "avg_return_pct": -1.0978,
+        "ex_top2_return_pct": -1.1091,
+        "profit_factor": 0.736,
+        "expectancy_r": -0.2128,
+        "max_drawdown_pct": 99.92
+      },
+      "oos": {
+        "trades": 52977,
+        "win_rate": 0.2436,
+        "avg_return_pct": -0.1531,
+        "ex_top2_return_pct": -0.1671,
+        "profit_factor": 0.965,
+        "expectancy_r": -0.0175,
+        "max_drawdown_pct": 99.1
+      },
+      "reject_reasons": [
+        "oos_avg_return_pct:-0.1531<=0",
+        "oos_ex_top2_return_pct:-0.1671<=0",
+        "oos_profit_factor:0.965<=1.05",
+        "is_avg_return_pct:-1.0978<=0"
+      ]
+    },
+    "technical.SWING_BOX_BOTTOM": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 29046,
+        "win_rate": 0.2337,
+        "avg_return_pct": -0.3546,
+        "ex_top2_return_pct": -0.3672,
+        "profit_factor": 0.834,
+        "expectancy_r": -0.1546,
+        "max_drawdown_pct": 69.65
+      },
+      "oos": {
+        "trades": 12389,
+        "win_rate": 0.288,
+        "avg_return_pct": 0.4965,
+        "ex_top2_return_pct": 0.4747,
+        "profit_factor": 1.237,
+        "expectancy_r": 0.158,
+        "max_drawdown_pct": 89.83
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-0.3546<=0"
+      ]
+    },
+    "technical.SWING_TREND_REVERSAL": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 19153,
+        "win_rate": 0.2891,
+        "avg_return_pct": -0.8954,
+        "ex_top2_return_pct": -0.9155,
+        "profit_factor": 0.789,
+        "expectancy_r": -0.1445,
+        "max_drawdown_pct": 99.97
+      },
+      "oos": {
+        "trades": 12456,
+        "win_rate": 0.3145,
+        "avg_return_pct": 0.7336,
+        "ex_top2_return_pct": 0.7072,
+        "profit_factor": 1.17,
+        "expectancy_r": 0.1161,
+        "max_drawdown_pct": 98.28
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-0.8954<=0"
+      ]
+    },
+    "technical.SWING_SQUEEZE_BREAKOUT": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 32546,
+        "win_rate": 0.2905,
+        "avg_return_pct": -0.8539,
+        "ex_top2_return_pct": -0.8669,
+        "profit_factor": 0.794,
+        "expectancy_r": -0.1366,
+        "max_drawdown_pct": 99.96
+      },
+      "oos": {
+        "trades": 22211,
+        "win_rate": 0.3125,
+        "avg_return_pct": 0.29,
+        "ex_top2_return_pct": 0.2588,
+        "profit_factor": 1.067,
+        "expectancy_r": 0.0644,
+        "max_drawdown_pct": 99.18
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-0.8539<=0"
+      ]
+    },
+    "technical.P07_LEGACY": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 20204,
+        "win_rate": 0.2914,
+        "avg_return_pct": -0.8695,
+        "ex_top2_return_pct": -0.8885,
+        "profit_factor": 0.793,
+        "expectancy_r": -0.1429,
+        "max_drawdown_pct": 99.96
+      },
+      "oos": {
+        "trades": 13246,
+        "win_rate": 0.3162,
+        "avg_return_pct": 0.7419,
+        "ex_top2_return_pct": 0.7144,
+        "profit_factor": 1.174,
+        "expectancy_r": 0.1167,
+        "max_drawdown_pct": 98.31
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-0.8695<=0"
+      ]
+    },
+    "technical.P08_LEGACY": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "is": {
+        "trades": 11790,
+        "win_rate": 0.2932,
+        "avg_return_pct": -1.2451,
+        "ex_top2_return_pct": -1.2841,
+        "profit_factor": 0.701,
+        "expectancy_r": -0.1964,
+        "max_drawdown_pct": 99.99
+      },
+      "oos": {
+        "trades": 7614,
+        "win_rate": 0.3494,
+        "avg_return_pct": 0.5571,
+        "ex_top2_return_pct": 0.524,
+        "profit_factor": 1.139,
+        "expectancy_r": 0.0969,
+        "max_drawdown_pct": 98.36
+      },
+      "reject_reasons": [
+        "is_avg_return_pct:-1.2451<=0"
+      ]
+    },
+    "market_regime.routing": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "baseline_oos": {
+        "trades": 62725,
+        "win_rate": 0.2873,
+        "avg_return_pct": 0.256,
+        "ex_top2_return_pct": 0.2489,
+        "profit_factor": 1.065,
+        "expectancy_r": 0.0403,
+        "max_drawdown_pct": 98.48
+      },
+      "with_ks11_oos": {
+        "trades": 56822,
+        "win_rate": 0.2796,
+        "avg_return_pct": 0.1932,
+        "ex_top2_return_pct": 0.1856,
+        "profit_factor": 1.049,
+        "expectancy_r": 0.0301,
+        "max_drawdown_pct": 96.75
+      }
+    }
+  },
   "order_authorized": false
 }

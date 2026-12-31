@@ -342,3 +342,65 @@ def load_fundamental_inputs_as_of(
         "peer_medians": peer_medians,
         "source": "krx-pit-5y.sqlite3 (read-only)",
     }
+
+
+def load_symbol_bars_as_of(
+    conn: sqlite3.Connection,
+    symbol: str,
+    data_cutoff: str,
+    *,
+    lookback: int = 260,
+) -> dict[str, Any]:
+    """Load strictly causal split-adjusted OHLCV bars (`day <= data_cutoff`) and KS11 benchmark."""
+    cutoff = _validate_day(data_cutoff)
+    limit_n = max(1, int(lookback))
+    rows = conn.execute(
+        """SELECT day, adj_open, adj_high, adj_low, adj_close, volume, turnover_krw
+           FROM daily_ohlcv
+           WHERE symbol = ? AND day <= ? AND state = 'traded' AND adj_close IS NOT NULL AND adj_close > 0
+           ORDER BY day DESC
+           LIMIT ?""",
+        (symbol, cutoff, limit_n),
+    ).fetchall()
+    bars = [
+        {
+            "date": r["day"],
+            "open": float(r["adj_open"]) if r["adj_open"] is not None else float(r["adj_close"]),
+            "high": float(r["adj_high"]) if r["adj_high"] is not None else float(r["adj_close"]),
+            "low": float(r["adj_low"]) if r["adj_low"] is not None else float(r["adj_close"]),
+            "close": float(r["adj_close"]),
+            "volume": float(r["volume"] or 0),
+            "turnover_krw": int(r["turnover_krw"] or 0),
+        }
+        for r in reversed(rows)
+    ]
+
+    idx_rows = conn.execute(
+        """SELECT day, open, high, low, close, volume
+           FROM index_ohlcv
+           WHERE index_code = 'KS11' AND day <= ?
+           ORDER BY day DESC
+           LIMIT ?""",
+        (cutoff, limit_n),
+    ).fetchall()
+    index_bars = [
+        {
+            "date": r["day"],
+            "open": float(r["open"]) if r["open"] is not None else float(r["close"]),
+            "high": float(r["high"]) if r["high"] is not None else float(r["close"]),
+            "low": float(r["low"]) if r["low"] is not None else float(r["close"]),
+            "close": float(r["close"]),
+            "volume": float(r["volume"] or 0),
+        }
+        for r in reversed(idx_rows)
+    ]
+
+    meta_row = conn.execute("SELECT name, market, sector_name FROM symbols_meta WHERE symbol = ?", (symbol,)).fetchone()
+    return {
+        "symbol": symbol,
+        "data_cutoff": cutoff,
+        "meta": dict(meta_row) if meta_row else {},
+        "bars": bars,
+        "index_bars": index_bars,
+        "source": "krx-pit-5y.sqlite3 (read-only)",
+    }
