@@ -12,18 +12,114 @@ orders (`order_authorized: False`) or code edits (`code_edit_authorized: False`)
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 from pathlib import Path
 import re
 import sys
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
 
 _PLUGIN_DIR = Path(__file__).resolve().parent
 _PATHS_FILE = _PLUGIN_DIR / "paths.json"
 _CALLBACK_PATTERN = r"^invos:"
+_GEMINI_MODELS = ("gemini-3.6-flash", "gemini-3.8-flash")
+
+
+def _load_gemini_key(env_path: Path) -> str:
+    """Read ONLY GOOGLE_API_KEY from a private non-symlink 0600 .env (never logs value)."""
+    if not env_path.is_file() or env_path.is_symlink():
+        return ""
+    try:
+        if env_path.stat().st_mode & 0o077:
+            return ""
+        for raw in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "GOOGLE_API_KEY":
+                return v.strip().strip("'\"")
+    except OSError:
+        return ""
+    return ""
+
+
+def _explain_detail_with_llm(
+    detail_text: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    env_path: Path,
+    opener=None,
+) -> str:
+    """Explain deterministic detail evidence in clear Korean analyst prose via Gemini Flash.
+
+    Strictly grounded in `detail_text`; falls back safely to raw `detail_text` on any failure.
+    Never logs or exposes API keys.
+    """
+    api_key = _load_gemini_key(env_path)
+    if not api_key:
+        return detail_text
+
+    plain_facts = re.sub(r"<[^>]+>", "", str(detail_text or "")).strip()
+    if not plain_facts:
+        return detail_text
+
+    prompt = (
+        "너는 한국 주식 스윙매매 전담 애널리스트(Co-CIO)다.\n"
+        "아래 [고정 사실 근거]만 사용해 스마트폰으로 10초 안에 읽는 쉬운 한국어 해설을 작성하라.\n"
+        "규칙:\n"
+        "- 주어진 숫자·종목·사실 밖의 뉴스나 가격을 절대 지어내지 마라.\n"
+        "- 영문 내부 코드(EXPANSION, SIDEWAYS_CHOP, T32 등)는 쉬운 한국어로 풀어서 설명하라.\n"
+        "- 8~12줄 이내로 ① 시장·종목이 왜 이런 판정인지 ② 수량·손절·비중 계산 이유(1R=정본 1.5%, 단일종목 상한 25% 등) ③ 주의할 반증·결측 포인트를 정리하라.\n"
+        "- HTML 태그 없이 순수 텍스트와 불릿(•)만 사용해라.\n"
+        "- '주문하세요', '매수하세요' 같은 지시 대신 검토 관점으로 써라.\n\n"
+        f"[고정 사실 근거]\n{plain_facts[:3000]}"
+    )
+    body = json.dumps(
+        {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 2048,
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    do_open = opener or urlopen
+    for model in _GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with do_open(req, timeout=12) as resp:
+                data = json.loads(resp.read(131072).decode("utf-8"))
+            cands = data.get("candidates") or []
+            if not cands:
+                continue
+            cand0 = cands[0]
+            if cand0.get("finishReason") == "MAX_TOKENS":
+                continue
+            parts = ((cand0.get("content") or {}).get("parts")) or []
+            text = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
+            if len(text) >= 40:
+                safe_body = html.escape(text, quote=False)
+                # Keep short rule-ID footer from original detail_text for auditability
+                code_lines = re.findall(r"(?:규칙 ID|결측 항목|결측)[^\n]*", detail_text)
+                footer = ("\n\n" + "\n".join(code_lines[:2])) if code_lines else ""
+                return (
+                    f"<b>🧠 상세 근거 해설 (애널리스트 요약)</b>\n\n"
+                    f"{safe_body}{footer}\n\n"
+                    "<i>원본 수치 기반 해설 · 주문 권한 없음 (order_authorized: false)</i>"
+                )
+        except (HTTPError, URLError, OSError, ValueError, KeyError, IndexError, TypeError):
+            continue
+    return detail_text
 
 
 def _load_paths() -> tuple[Path, Path]:
@@ -137,7 +233,11 @@ def _dispatch_callback_sync(
         rec = ux_state.get_pending_action(store, arg)
         if not rec or not rec.get("detail_text"):
             return {"toast": "만료된 항목", "reply_html": "⚠️ 해당 상세 근거가 만료됐어요. 다시 질문해 주세요.", "order_authorized": False}
-        return {"toast": "상세 근거 표시", "reply_html": rec["detail_text"], "order_authorized": False}
+        return {
+            "toast": "상세 근거 정리 중…",
+            "detail_action": rec,
+            "order_authorized": False,
+        }
 
     if action == "draft":
         res = mnf_mcp.prepare_plan_card_tool(arg, store=store)
@@ -265,6 +365,20 @@ def register(ctx) -> None:
                 store=store,
                 backlog_root=backlog_root,
             )
+            if result.get("detail_action"):
+                rec = result["detail_action"]
+                pending_msg = await app.bot.send_message(
+                    chat_id=chat_id,
+                    text="🧠 상세 근거를 애널리스트 관점으로 정리 중…",
+                )
+                explained = await asyncio.to_thread(
+                    _explain_detail_with_llm,
+                    rec.get("detail_text", ""),
+                    rec.get("payload"),
+                    env_path=env_path,
+                )
+                await pending_msg.edit_text(text=explained, parse_mode="HTML")
+                return
             if result.get("photo_path") and Path(result["photo_path"]).is_file():
                 with Path(result["photo_path"]).open("rb") as fh:
                     await app.bot.send_photo(

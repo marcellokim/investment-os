@@ -265,14 +265,28 @@ def _regime_label_ko(market_envelope: dict[str, Any] | None) -> str:
     return t_ko
 
 
-def _calc_shares(capital_krw: int, risk_r: float, entry_krw: int, stop_krw: int) -> tuple[int, int]:
-    """Return `(shares, max_loss_krw)` for 1% base risk per 1.0R."""
-    risk_budget = int(capital_krw * 0.01 * float(risk_r))
+def _calc_shares(
+    capital_krw: int,
+    risk_r: float,
+    entry_krw: int,
+    stop_krw: int,
+    *,
+    base_1r_pct: float = 0.015,
+    max_position_pct: float = 0.25,
+) -> tuple[int, int, int]:
+    """Return `(shares, max_loss_krw, total_cost_krw)` per canonical `docs/02` rules.
+
+    Canonical Playbook: 1R = 1.5% of equity (`0.5R = 0.75%`), single-symbol cap = 25%.
+    """
+    if capital_krw <= 0 or entry_krw <= 0:
+        return 0, 0, 0
+    risk_budget = int(capital_krw * float(base_1r_pct) * float(risk_r))
     per_share_risk = max(1, int(entry_krw) - int(stop_krw))
     shares_by_risk = risk_budget // per_share_risk
-    shares_by_cash = int(capital_krw) // max(1, int(entry_krw))
-    qty = max(0, min(shares_by_risk, shares_by_cash))
-    return qty, qty * per_share_risk
+    shares_by_pos_cap = int(capital_krw * float(max_position_pct)) // int(entry_krw)
+    shares_by_cash = int(capital_krw) // int(entry_krw)
+    qty = max(0, min(shares_by_risk, shares_by_pos_cap, shares_by_cash))
+    return qty, qty * per_share_risk, qty * int(entry_krw)
 
 
 def build_executive_pre_open_card(
@@ -343,16 +357,18 @@ def build_executive_pre_open_card(
             entry_cap = int(lvl.get("entry_cap_krw") or row.get("close_krw") or 0)
             stop_px = int(lvl.get("protect_stop_krw") or 0)
             target_px = int(lvl.get("target_1_krw") or 0)
-            qty_res, _ = _calc_shares(research_capital_krw, 0.5, entry_cap, stop_px)
-            qty_real, _ = _calc_shares(real_cash, 0.5, entry_cap, stop_px) if real_cash > 0 else (0, 0)
+            qty_res, loss_res, cost_res = _calc_shares(research_capital_krw, 0.5, entry_cap, stop_px)
+            wt_res = round((cost_res / research_capital_krw) * 100.0, 1) if research_capital_krw > 0 else 0.0
+            qty_real, _, _ = _calc_shares(real_cash, 0.5, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
             real_str = f"{qty_real}주" if qty_real > 0 else "매수 불가(자본 부족)"
+            risk_budget_half = int(research_capital_krw * 0.015 * 0.5)
             t_ids = row.get("routing_promoted_ids") or []
             reason_ko = _TECH_KO.get(t_ids[0], "추세·주봉 정렬") if t_ids else "추세·주봉 정렬"
             lines.append(
                 f"• <b>{_esc(_label(row['symbol'], names))}</b> · {_fmt_krw_plain(row.get('close_krw'))} ({row.get('change_pct', 0):+.1f}%)\n"
                 f"  {_esc(reason_ko)}\n"
                 f"  손절 {_fmt_krw_plain(stop_px)}({lvl.get('stop_pct', 0):+.1f}%) · 목표 {_fmt_krw_plain(target_px)}({lvl.get('target_pct', 0):+.1f}%)\n"
-                f"  연구자본({_fmt_man(research_capital_krw)} · 0.5R) {qty_res}주 | 실계좌({_fmt_man(real_cash)}) {real_str}"
+                f"  연구자본({_fmt_man(research_capital_krw)} · 0.5R={_fmt_man(risk_budget_half)}) → <b>{qty_res}주</b> (약 {_fmt_man(cost_res)} · {wt_res}%) | 실계좌({_fmt_man(real_cash)}) {real_str}"
             )
     elif refs:
         lines.extend(["", "<b>👀 시장 감각 참고 (관찰 전용 · 미승격)</b>"])
@@ -386,29 +402,38 @@ def build_executive_pre_open_card(
     if detail_action_id:
         buttons.append([{"text": "🔍 상세 근거 (규칙·수치)", "callback_data": f"invos:detail:{detail_action_id}"}])
 
-    # Detailed text (rules, IDs, missing fields) kept strictly behind [🔍 상세 근거]
+    # Detailed text (structured Korean + exact sizing math + rule IDs for LLM grounding/fallback)
     detail_lines = [
         f"<b>🔍 상세 근거 · 장전 브리핑 ({_esc(day)})</b>",
-        f"스캔 종목 수: {scan.get('scanned_count', 0)}개",
+        f"스캔 대상: 유동성 상위 {scan.get('scanned_count', 0)}종목 · 승격 {len(promoted)}건 · 참고 {len(refs)}건",
+        f"사이징 기준: 정본 1R=1.5% (0.5R={_fmt_man(int(research_capital_krw * 0.015 * 0.5))}) · 단일종목 상한 25%({_fmt_man(int(research_capital_krw * 0.25))})",
     ]
     if isinstance(market_envelope, dict):
         ev = market_envelope.get("evidence") or {}
         detail_lines.append(
-            f"레짐: <code>{_esc(ev.get('macro_cycle_state', 'UNKNOWN'))}</code> × "
-            f"<code>{_esc(ev.get('tactical_regime', 'UNKNOWN'))}</code> "
-            f"(<code>{_esc(market_envelope.get('verdict'))}</code> / <code>{_esc(market_envelope.get('routing_tier'))}</code>)"
+            f"시장 국면: {_esc(_regime_label_ko(market_envelope))} "
+            f"(<code>{_esc(ev.get('macro_cycle_state', 'UNKNOWN'))}</code> × <code>{_esc(ev.get('tactical_regime', 'UNKNOWN'))}</code>, "
+            f"판정=<code>{_esc(market_envelope.get('verdict'))}</code>)"
         )
         rules = market_envelope.get("rule_ids") or []
         if rules:
             detail_lines.append(f"규칙 ID: <code>{_esc(', '.join(str(r) for r in rules[:12]))}</code>")
         missing = market_envelope.get("missing_fields") or []
         if missing:
-            detail_lines.append(f"결측: <code>{_esc(', '.join(str(m) for m in missing[:8]))}</code>")
+            detail_lines.append(f"결측 항목: <code>{_esc(', '.join(str(m) for m in missing[:8]))}</code>")
     for row in (*promoted, *refs):
+        lvl = row.get("structural_levels") or {}
+        entry_cap = int(lvl.get("entry_cap_krw") or row.get("close_krw") or 0)
+        stop_px = int(lvl.get("protect_stop_krw") or 0)
+        per_sh_risk = max(1, entry_cap - stop_px)
+        q_r, l_r, c_r = _calc_shares(research_capital_krw, 0.5, entry_cap, stop_px)
         t_ev = (row.get("technical") or {}).get("evidence") or {}
         detail_lines.append(
-            f"• {_esc(_label(row['symbol'], names))}: promoted=<code>{_esc(row.get('routing_promoted_ids') or [])}</code> "
-            f"mtf=<code>{_esc(row.get('mtf_status'))}</code> canonical=<code>{_esc(t_ev.get('canonical_matched_ids') or [])}</code>"
+            f"• {_esc(_label(row['symbol'], names))}: 현재가 {_fmt_krw_plain(row.get('close_krw'))}, "
+            f"진입상한 {_fmt_krw_plain(entry_cap)}, 손절 {_fmt_krw_plain(stop_px)}({lvl.get('stop_pct', 0):+.1f}%), "
+            f"주당위험 {_fmt_krw_plain(per_sh_risk)} → {q_r}주 (매수금 {_fmt_krw_plain(c_r)}, 최대손실 {_fmt_krw_plain(l_r)}) | "
+            f"신호=<code>{_esc(row.get('routing_promoted_ids') or t_ev.get('canonical_matched_ids') or [])}</code> "
+            f"MTF=<code>{_esc(row.get('mtf_status'))}</code>"
         )
     detail_lines.append("<i>주문 권한 없음 (order_authorized: false)</i>")
 
@@ -597,6 +622,10 @@ def build_plan_draft_card(
     target_px = int(draft_data.get("target_1_krw") or 0)
     res_qty = int(draft_data.get("research_qty") or 0)
     res_loss = int(draft_data.get("research_max_loss_krw") or 0)
+    res_cost = int(draft_data.get("research_total_cost_krw") or (res_qty * entry_cap))
+    res_weight = float(draft_data.get("research_weight_pct") or ((res_cost / res_cap * 100.0) if res_cap > 0 else 0.0))
+    risk_budget = int(draft_data.get("risk_budget_krw") or int(res_cap * 0.015 * risk_r))
+    per_share_risk = int(draft_data.get("risk_per_share_krw") or max(1, entry_cap - stop_px))
     real_qty = int(draft_data.get("real_qty") or 0)
     expires = str(draft_data.get("expires_at") or "다음 거래일 마감")
 
@@ -608,8 +637,9 @@ def build_plan_draft_card(
         f"• 1차 목표: {_fmt_krw_plain(target_px)}",
         f"• 유효 기한: {_esc(expires)}",
         "",
-        f"<b>수량 산정 (연구자본 vs 실계좌)</b>",
-        f"• 연구자본 {_fmt_man(res_cap)}: <b>{res_qty}주</b> (최대 손실 {_fmt_krw_plain(res_loss)})",
+        f"<b>수량 산정 (정본 1R=1.5% · 단일종목 상한 25%)</b>",
+        f"• 허용손실 {_fmt_krw_plain(risk_budget)} ({risk_r:.2g}R) ÷ 주당위험 {_fmt_krw_plain(per_share_risk)}",
+        f"• 연구자본 {_fmt_man(res_cap)}: <b>{res_qty}주</b> (매수금 {_fmt_man(res_cost)} · 비중 {res_weight:.1f}%, 최대손실 {_fmt_krw_plain(res_loss)})",
         f"• Gate D 실계좌 {_fmt_man(real_cash)}: {real_str}",
         "",
         "🔒 <i>계획 동결은 연구 원장 기록일 뿐 주문 승인이 아닙니다.</i>",

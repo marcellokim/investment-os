@@ -52,28 +52,42 @@ def compute_structural_levels(bars: list[dict[str, Any]], current_price: float |
     if not bars:
         return {}
     recent = bars[-20:]
+    short_recent = bars[-7:]
     last_bar = bars[-1]
     px = float(current_price if current_price and current_price > 0 else last_bar.get("close") or 0)
     if px <= 0:
         return {}
-    lows = [float(b["low"]) for b in recent if float(b.get("low") or 0) > 0]
-    highs = [float(b["high"]) for b in recent if float(b.get("high") or 0) > 0]
-    support_raw = min(lows) if lows else px * 0.95
-    resistance_raw = max(highs) if highs else px * 1.05
-    # Bound protective stop to sensible swing distance (-3% .. -8%)
-    stop_raw = min(support_raw, px * 0.97)
-    stop_raw = max(stop_raw, px * 0.92)
+    short_lows = [float(b["low"]) for b in short_recent if float(b.get("low") or 0) > 0]
+    all_highs = [float(b["high"]) for b in recent if float(b.get("high") or 0) > 0]
+    swing_low = min(short_lows) if short_lows else px * 0.95
+    resistance_raw = max(all_highs) if all_highs else px * 1.05
+
+    # 14-day ATR (pure stdlib)
+    trs: list[float] = []
+    for i in range(max(1, len(bars) - 14), len(bars)):
+        hi = float(bars[i].get("high") or px)
+        lo = float(bars[i].get("low") or px)
+        prev_c = float(bars[i - 1].get("close") or px)
+        trs.append(max(hi - lo, abs(hi - prev_c), abs(lo - prev_c)))
+    atr14 = (sum(trs) / len(trs)) if trs else (px * 0.03)
+    atr_stop = px - 1.5 * atr14
+
+    # Tighter structural stop between recent 7-bar swing low and 1.5*ATR14,
+    # bounded strictly to [-6.0%, -3.0%] for realistic swing sizing.
+    stop_raw = max(swing_low, atr_stop)
+    stop_raw = min(stop_raw, px * 0.97)
+    stop_raw = max(stop_raw, px * 0.94)
     stop_krw = _round_to_tick(stop_raw, up=False)
     if stop_krw >= _round_to_tick(px, up=False):
         stop_krw = _round_to_tick(px * 0.95, up=False)
-    entry_cap_krw = _round_to_tick(px * 1.015, up=True)
+    entry_cap_krw = _round_to_tick(px * 1.01, up=True)
     risk_per_share = max(1, entry_cap_krw - stop_krw)
     target_1_krw = _round_to_tick(entry_cap_krw + 2.5 * risk_per_share, up=True)
     stop_pct = round((stop_krw / px - 1.0) * 100.0, 2)
     target_pct = round((target_1_krw / px - 1.0) * 100.0, 2)
     return {
         "current_price_krw": _round_to_tick(px, up=False),
-        "support_krw": _round_to_tick(support_raw, up=False),
+        "support_krw": _round_to_tick(swing_low, up=False),
         "resistance_krw": _round_to_tick(resistance_raw, up=True),
         "protect_stop_krw": stop_krw,
         "entry_cap_krw": entry_cap_krw,
@@ -81,6 +95,7 @@ def compute_structural_levels(bars: list[dict[str, Any]], current_price: float |
         "risk_per_share_krw": risk_per_share,
         "stop_pct": stop_pct,
         "target_pct": target_pct,
+        "atr14_krw": int(round(atr14)),
     }
 
 

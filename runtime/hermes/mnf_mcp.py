@@ -1284,8 +1284,11 @@ def prepare_plan_card_tool(
     except (ValueError, TypeError):
         real_cash = 0
 
-    res_qty, res_loss = _calc_shares(res_cap, r_val, cap_px, stop_px)
-    real_qty, _ = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0)
+    res_qty, res_loss, res_cost = _calc_shares(res_cap, r_val, cap_px, stop_px)
+    real_qty, _, _ = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0, 0)
+    res_weight = round((res_cost / res_cap) * 100.0, 1) if res_cap > 0 else 0.0
+    risk_budget = int(res_cap * 0.015 * r_val)
+    per_share_risk = max(1, cap_px - stop_px)
 
     draft_payload = {
         'symbol': sym,
@@ -1299,6 +1302,10 @@ def prepare_plan_card_tool(
         'target_1_krw': tgt_px,
         'research_qty': res_qty,
         'research_max_loss_krw': res_loss,
+        'research_total_cost_krw': res_cost,
+        'research_weight_pct': res_weight,
+        'risk_budget_krw': risk_budget,
+        'risk_per_share_krw': per_share_risk,
         'real_qty': real_qty,
         'expires_at': '다음 거래일 장 마감 (15:30 KST)',
         'order_authorized': False,

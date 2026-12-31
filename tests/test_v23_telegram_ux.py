@@ -280,6 +280,56 @@ class V23TelegramUXTests(unittest.TestCase):
             self.assertTrue(any(u.endswith("/sendPhoto") for u in urls))
             self.assertFalse(any(u.endswith("/sendDocument") for u in urls))
 
+    def test_canonical_1r_15_cap_25_and_llm_detail_explainer(self) -> None:
+        from runtime.analysis.report_builder import _calc_shares
+
+        # Canonical 1R=1.5% -> 10,000,000 * 0.015 * 0.5 = 75,000원 risk budget
+        # High-price stock (303,500원) with realistic ~5.5% stop distance (~17,000원/sh) -> 4주 (> 1주!)
+        bars = [{"day": f"2026-12-{i:02d}", "open": 300000, "high": 309000, "low": 295000, "close": 303500} for i in range(1, 22)]
+        lvl = compute_structural_levels(bars, 303500)
+        self.assertGreaterEqual(lvl["stop_pct"], -6.05)
+        self.assertLessEqual(lvl["stop_pct"], -2.95)
+        qty, max_loss, total_cost = _calc_shares(10_000_000, 0.5, lvl["entry_cap_krw"], lvl["protect_stop_krw"])
+        self.assertGreaterEqual(qty, 3)
+        self.assertLessEqual(max_loss, 75_000)
+        self.assertLessEqual(total_cost, 2_500_000)
+
+        # Low-price stock MUST still respect 25% single-symbol cap (2,500,000원)
+        qty_low, _loss_low, cost_low = _calc_shares(10_000_000, 0.5, 4_690, 4_450)
+        self.assertLessEqual(cost_low, 2_500_000)
+        self.assertGreater(qty_low, 100)
+
+        # LLM detail explainer: mock success + safe fallback on failure + no key leak
+        plugin = _load_invos_ux_plugin()
+        with TemporaryDirectory() as tmp:
+            env = Path(tmp) / ".env"
+            fake_key = "TEST_DUMMY_GEMINI_KEY_VALUE_XYZ"
+            env.write_text(f"GOOGLE_API_KEY={fake_key}\n", encoding="utf-8")
+            env.chmod(0o600)
+
+            def _ok_opener(_req, timeout=12):
+                return _Resp(json.dumps({
+                    "candidates": [{"content": {"parts": [{"text": "• 시장 판정 이유: 상승 추세 안에서 선별 진입만 검토합니다.\n• 수량 계산 근거: 정본 1R=1.5% 기준으로 허용손실과 단일종목 상한을 함께 적용했습니다."}]}}]
+                }).encode("utf-8"))
+
+            out = plugin._explain_detail_with_llm(
+                "<b>상세</b>\n규칙 ID: <code>MNF-MKT-001</code>",
+                env_path=env,
+                opener=_ok_opener,
+            )
+            self.assertIn("상세 근거 해설", out)
+            self.assertIn("시장 판정 이유", out)
+            self.assertIn("MNF-MKT-001", out)
+            self.assertIn("주문 권한 없음", out)
+            self.assertNotIn(fake_key, out)
+
+            def _fail_opener(_req, timeout=12):
+                raise OSError("network down")
+
+            raw = "<b>원본 폴백</b>\n규칙 ID: <code>T32</code>"
+            fb = plugin._explain_detail_with_llm(raw, env_path=env, opener=_fail_opener)
+            self.assertEqual(fb, raw)
+
     def test_scan_daily_universe_live_pit_readonly(self) -> None:
         if not DEFAULT_PIT_DB.is_file():
             self.skipTest("5y PIT DB not present")
