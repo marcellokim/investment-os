@@ -261,3 +261,41 @@ class V24EcosystemTests(unittest.TestCase):
         self.assertEqual(rev["authority"], "REPORT_ONLY")
         self.assertEqual(rev["status"], "CANDIDATE_FLOW_CAVEAT")
         self.assertIn("survivorship", rev["caveat"])
+
+    def test_ml_benchmark_newey_west_and_purge_embargo(self) -> None:
+        import math
+        from lab.scenarios import ml_model_benchmark as mb
+
+        # Positively autocorrelated positive AR(1) series -> NW HAC t-stat MUST be strictly smaller than naive IID t-stat
+        import random
+
+        rng = random.Random(42)
+        seq = []
+        val = 0.0
+        for _ in range(400):
+            val = 0.8 * val + rng.gauss(0.0, 1.0)
+            seq.append(val + 0.5)
+        mean = sum(seq) / len(seq)
+        sd = math.sqrt(sum((x - mean) ** 2 for x in seq) / len(seq))
+        naive_t = mean / (sd / math.sqrt(len(seq)))
+        nw_t = mb.newey_west_tstat(seq, max_lag=5)
+        self.assertGreater(nw_t, 0.0)
+        self.assertLess(nw_t, naive_t)
+
+        # Bonferroni multiple-testing adjustment penalizes p-value
+        p_raw = mb.bonferroni_pvalue(2.2, n_trials=1)
+        p_adj = mb.bonferroni_pvalue(2.2, n_trials=6)
+        self.assertGreaterEqual(p_adj, p_raw)
+        self.assertLessEqual(p_adj, 1.0)
+
+        # Expanding folds enforce strict purge + embargo gap (>= 21 trading days)
+        synth_days = []
+        for yr in (2022, 2023, 2024, 2025, 2026):
+            for mo in range(1, 13):
+                for d in range(1, 22):
+                    synth_days.append(f"{yr}-{mo:02d}-{d:02d}")
+        folds = mb.build_expanding_folds(synth_days)
+        self.assertEqual([f["year"] for f in folds], [2023, 2024, 2025, 2026])
+        for f in folds:
+            self.assertGreaterEqual(f["test_start"] - f["train_idxs"][-1], mb.TOTAL_GAP_BARS)
+            self.assertGreaterEqual(f["gap_bars"], 21)
