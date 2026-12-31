@@ -2,7 +2,18 @@
 
 시장·업종·종목 가설을 YAML 또는 기존 Markdown 시나리오에 기록합니다. Antigravity CLI (`agy`)에서 데이터 판본과 시나리오 버전을 지정하면 공통 실행 조건으로 비교하고, 실행 ID로 근거를 다시 읽을 수 있습니다. 파일은 [투자 정본](../../docs/02_INVESTMENT_PLAYBOOK.md)과 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md)의 연구 전용 범위를 따릅니다.
 
-일상 운용은 `python3 -m research.mnf`로 시작합니다. 장전 브리핑부터 CIO 선택지·장후 복기·주간 교정까지 [MNF 운용표](mnf-workflow.md)를 따릅니다. 아래 연구 환경은 시나리오 변환·비교와 리허설에 사용합니다.
+일상 운용은 `python3 -m runtime.core.mnf_cli`(또는 `./operate/invest`)로 시작합니다. 장전 브리핑부터 CIO 선택지·장후 복기·주간 교정까지 [MNF 운용표](mnf-workflow.md)를 따릅니다. 아래 연구 환경은 시나리오 변환·비교와 리허설에 사용합니다.
+
+## 5년 전종목 PIT & OOS 캘리브레이션 (v2.2, 2026-12-31 KST)
+
+- **PIT DB 빌더**: `lab/scenarios/krx_pit_5y.py` → `.local/datasets/krx-pit-5y/pit.sqlite3` (`676 MB`, gitignored) 및 Qlib 내보내기 `.local/datasets/krx-pit-5y/qlib_csv`.
+  - `daily_ohlcv` `3,210,955` rows (`2022-01-03` ~ `2026-12-29`, `1,220` 거래일) · `symbols_meta` `2,987` 종목 (상장폐지 `315`, 관리이력 `523`, 금융업 `41`)
+  - `index_ohlcv` `6,201` rows (`KS11`, `KQ11`, `US500`, `IXIC`, `SOXX`) · `financials_pit` `103,547` rows (OCF 포함 `1,367`) · `corporate_events` `113` rows
+  - `macro_pit` `14,809` rows / `18` 계열 (FRED 12 = `10,955` + 한국은행 ECOS 6 = `3,854`, `ECOS_M2`=`161Y005/M/BBHS00`, 오류 `0`건)
+- **OOS 절제·캘리브레이션 엔진**: `lab/scenarios/oos_ablation_5y.py` → [5년 PIT 절제 리포트](krx-5y-pit-ablation-report.md) · [`runtime/analysis/calibrated_registry.json`](../../runtime/analysis/calibrated_registry.json) (`v2.2-5y-pit-2026-12-29`).
+  - 단독 33기법 전원 `REPORT_ONLY`, 12개 조합 재검증 결과 **`T32+weekly_mtf`** 유일 승격 (`routing_025r_10r`: IS `227`건 `+0.809%`, OOS `153`건 `+1.681%`, `ex-top2 +0.797%`, PF `1.43`, `+0.475R`).
+  - G06 1R 포트폴리오 OOS (`1억 원` 시작, 왕복 비용 `0.28%`): `1억 2,949만 원` (`+29.50%`, CAGR `+14.87%`, MDD `22.55%`, `123`건).
+  - ML Ranker (`HistGradientBoostingRegressor` 폴백): OOS RankIC `+0.0991`, RankICIR `+0.7316`, 5일 Long-Short `+1.153%` (`REPORT_ONLY`).
 
 ## 합성 인수
 
@@ -11,14 +22,14 @@
 ```bash
 scenario_python="$PWD/.local/scenario-venv/bin/python"
 export LD_LIBRARY_PATH="$PWD/.local/scenario-libs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-"$scenario_python" -B -m research.scenarios fixture
-"$scenario_python" -B -m research.scenarios compare \
+"$scenario_python" -B -m lab.scenarios fixture
+"$scenario_python" -B -m lab.scenarios compare \
   47fba094b5c454fa1f4b06ed24d8e52cc9c4676e6f880473369ba56acad86790 \
-  research/scenarios/examples/batch.yaml \
-  research/scenarios/examples/trend-v1.yaml \
-  research/scenarios/examples/reversion-v1.yaml \
-  research/scenarios/examples/ridge-v1.yaml
-"$scenario_python" -B -m research.scenarios show 3295617d88fb3856d30a1e1eb0a7171dc8d5b809834ac99c7c477049a6ccef43
+  lab/scenarios/examples/batch.yaml \
+  lab/scenarios/examples/trend-v1.yaml \
+  lab/scenarios/examples/reversion-v1.yaml \
+  lab/scenarios/examples/ridge-v1.yaml
+"$scenario_python" -B -m lab.scenarios show 3295617d88fb3856d30a1e1eb0a7171dc8d5b809834ac99c7c477049a6ccef43
 ```
 
 - 기존 KIS AI Extensions의 `kis-strategy-builder`·`kis-backtester`를 Antigravity CLI의 가설 작성과 검증 요청에 참고합니다. 프리셋과 지표는 기존 `kis-strategy`의 읽기 전용 도구에서 확인합니다. 공통 비교에는 [추세](examples/trend-v1.yaml), [평균회귀](examples/reversion-v1.yaml), [Qlib](examples/ridge-v1.yaml) 예시와 같은 이 저장소 YAML을 사용합니다. `.kis.yaml` 전략은 사용하려는 조건을 지원하는 피처로 옮긴 뒤 `validate <file>`로 점검합니다. [KIS AI Extensions](https://github.com/koreainvestment/kis-ai-extensions)
@@ -31,9 +42,9 @@ export LD_LIBRARY_PATH="$PWD/.local/scenario-libs/usr/lib/x86_64-linux-gnu${LD_L
 기본 저장소는 Git에서 제외한 `.local/scenarios`입니다. 한국 자료는 별도 `--store .local/scenario-korean-sample`을 사용합니다. 거래일·거래소 범위·조회 시각·가용 시각·응답 해시를 보존합니다. 기준일 KRX 응답으로 상장 범위와 체결용 원가격을 정하고, 같은 날짜의 FDR 파일에서 ISIN과 일봉을 연결합니다. 대상 종목의 OHLC가 KRX와 다르면 FDR 피처 결측으로 남깁니다. pykrx 외국인합계·기관합계 순매수 거래대금은 당시 파일의 ISIN과 조회된 ISIN이 일치하는 경우만 연결합니다.
 
 ```bash
-"$scenario_python" -B -m research.scenarios --store .local/scenario-korean-sample \
-  collect research/scenarios/examples/korean-sample.json --prompt-key
-"$scenario_python" -B -m research.scenarios --store .local/scenario-korean-sample status
+"$scenario_python" -B -m lab.scenarios --store .local/scenario-korean-sample \
+  collect lab/scenarios/examples/korean-sample.json --prompt-key
+"$scenario_python" -B -m lab.scenarios --store .local/scenario-korean-sample status
 ```
 
 - `collect`는 공식 KRX API 인증과 pykrx의 KRX 웹 접근 권한이 있는 터미널에서 실행합니다. 별도 거래소 서비스 승인 범위를 적용합니다. FDR 일봉·비교 지수는 공개 저장소의 지정 커밋에서 읽습니다. NAVER 자동 수집에는 별도 이용권이 필요하므로 기본 경로는 FDR의 KRX 공개 캐시를 사용합니다. 캐시의 정정·수정주가 정책을 검증한 후 수정주가를 사용하려면 권한과 산식이 확인된 판본을 `import`합니다. [KRX API 이용방법](https://openapi.krx.co.kr/contents/OPP/INFO/OPPINFO003.jsp) · [KRX API 약관](https://openapi.krx.co.kr/contents/OPP/INFO/OPPINFO002.jsp) · [FDR 공개 자료](https://github.com/FinanceData/fdr_krx_data_cache) · [NAVER 자동 접근 정책](https://policy.naver.com/policy/disclaimer.html) · [pykrx 수급 API](https://github.com/sharebook-kr/pykrx)
@@ -43,16 +54,16 @@ export LD_LIBRARY_PATH="$PWD/.local/scenario-libs/usr/lib/x86_64-linux-gnu${LD_L
 
 ## 재량 복기와 가짜 브로커
 
-- [사전 양식](../templates/scenario.md)을 사용해 Markdown을 고정합니다. `freeze <file> <id> <version> <expires-with-offset>`는 문서의 ID·버전·해시를 보존합니다. `record <id> <version> observation <file>`과 `record <id> <version> outcome <file>`에 시각·출처·관측을 각각 기록합니다. 이벤트 JSON에는 `at`, `source`, `notes`가 필요합니다.
-- `review <id> <version>`에서 동시점 관측과 사전 가설을 먼저 봅니다. `record <id> <version> blind_review <file>`을 기록한 뒤 `review <id> <version> --reveal`로 결과를 대조합니다. `journal-fixture`는 로컬 합성 사례를 준비합니다. 연구 원본과 복기 파일은 [저널 절차](../README.md)에 따라 Git 이력도 남깁니다.
+- [사전 양식](../study/templates/scenario.md)을 사용해 Markdown을 고정합니다. `freeze <file> <id> <version> <expires-with-offset>`는 문서의 ID·버전·해시를 보존합니다. `record <id> <version> observation <file>`과 `record <id> <version> outcome <file>`에 시각·출처·관측을 각각 기록합니다. 이벤트 JSON에는 `at`, `source`, `notes`가 필요합니다.
+- `review <id> <version>`에서 동시점 관측과 사전 가설을 먼저 봅니다. `record <id> <version> blind_review <file>`을 기록한 뒤 `review <id> <version> --reveal`로 결과를 대조합니다. `journal-fixture`는 로컬 합성 사례를 준비합니다. 연구 원본과 복기 파일은 [저널 절차](../study/README.md)에 따라 Git 이력도 남깁니다.
 - `rehearse`는 가짜 브로커 파일과 별도 SQLite 원장을 사용합니다. `<store>/rehearsals/sqlite/<rehearsal_id>`에 승인 범위·회수, 제출 의도·키, 브로커 주문번호·체결·취소·잔량·대사를 보존합니다. 오래된 `worker.json` 리허설은 기존 경로에서 보존됩니다.
 - `--stop-after 4`로 접수 후 타임아웃에서 멈출 수 있습니다. 같은 입력으로 다시 실행하면 저장된 의도는 재전송하지 않고 브로커 상태부터 대사합니다. 체결 여부가 확인되지 않는 동안 신규 위험을 막고, 영향받은 종목의 보호에는 대사 필요를 표시합니다.
 - `--backup-store`는 SQLite의 백업 API와 무결성 검사로 별도 저장소에 복원합니다. 가짜 브로커도 잠금 아래 함께 복사합니다. 다음 명령으로 복원본을 독립 프로세스에서 끝까지 확인할 수 있습니다. 실계좌는 복원한 로컬 원장과 브로커의 현재 상태를 별도로 대사해야 합니다.
 
 ```bash
 rehearsal_tmp=$(mktemp -d)
-python3 -B -m research.scenarios --store "$rehearsal_tmp/source" rehearse --stop-after 4 --backup-store "$rehearsal_tmp/restored"
-python3 -B -m research.scenarios --store "$rehearsal_tmp/restored" rehearse
+python3 -B -m lab.scenarios --store "$rehearsal_tmp/source" rehearse --stop-after 4 --backup-store "$rehearsal_tmp/restored"
+python3 -B -m lab.scenarios --store "$rehearsal_tmp/restored" rehearse
 ```
 
 - `rehearse --fixture <json> --day <date>`는 합성 거래일·종목 역할이 일치하는 고정 MNF 계획을 참조합니다. `rehearse --day 2025-03-11`은 해당 날짜의 합성 계획이 있을 때 기본 fixture를 연결할 수 있습니다. 날짜·판본 연결은 [운용 CLI](mnf-workflow.md#cio-검토와-답변)로 조회합니다. [SDK 요청 대조](../../docs/10_KIS_CAPABILITY_MATRIX.md#실운용-sdk-오프라인-요청-대조) · [운영 계약](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)
@@ -69,5 +80,5 @@ python3 -B -m research.scenarios --store "$rehearsal_tmp/restored" rehearse
 
 - 표본 외 30개 신호일의 Rank IC는 추세 0.153, Qlib 0.693이었습니다. Qlib의 MDD가 0.05%p 높아 후속 검증 판정은 미통과였습니다. 합성 결과는 제품 동작의 증거로 보관합니다.
 - Lean은 익일 시가, 3월 18일 동일 봉 손절 우선, 3월 27일 손절 갭 시가 체결을 재현했습니다. Qlib은 학습·검증에서 각각 경계 라벨 5거래일을 제거했습니다. 사전 가설과 결과를 가린 복기 1건을 연결했습니다. 가짜 브로커의 청산 누적 수량은 4 → 7 → 10이었고 재시작 후 주문 1건과 잔량 0을 확인했습니다.
-- **한국 자료 표본.** 19:29 KST에 2026-12-02 FDR 고정 파일로 이전 시장별 집계를 재현했습니다. 19:35 KST에는 같은 커밋의 4종목·2지수 OHLCV를 Qlib `.bin`으로 쓰고 실제 Qlib 조회로 대조했습니다. 조회된 두 시장의 ISIN은 2,771개였습니다. 실제 수정주가 및 배당 조정은 미확인입니다. [고정 FDR 원본](https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/1b37a50f983695c2ab8039f63430a1535d0b49d4/data/listing/krx/2026-12-02.csv) · [이전 KRX 응답 인수](../investor-methods/mnf-input-sources.md#실데이터-인수)
+- **한국 자료 표본.** 19:29 KST에 2026-12-02 FDR 고정 파일로 이전 시장별 집계를 재현했습니다. 19:35 KST에는 같은 커밋의 4종목·2지수 OHLCV를 Qlib `.bin`으로 쓰고 실제 Qlib 조회로 대조했습니다. 조회된 두 시장의 ISIN은 2,771개였습니다. 실제 수정주가 및 배당 조정은 미확인입니다. [고정 FDR 원본](https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/1b37a50f983695c2ab8039f63430a1535d0b49d4/data/listing/krx/2026-12-02.csv) · [이전 KRX 응답 인수](../study/investor-methods/mnf-input-sources.md#실데이터-인수)
 - **실데이터 결합 보류.** 이 실행 환경에 공식 KRX API 키가 없었습니다. pykrx의 19:29 KST 무인증 표본은 로그인 안내와 파싱 오류를 반환했고, 수급 행은 0개였습니다. 공식 KRX 원가격·FDR·pykrx 통합 판본, 표본 외 실증 성과 및 실제 체결 대사는 미인수입니다.

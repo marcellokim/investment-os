@@ -32,8 +32,15 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
 7. **One-Stop Daily Pipeline & Read-Only Gate D Account Tools (`order_authorized: false`):**
    - `run_pre_open_brief(day, symbols, store)`: KRX sectors/leaders + ECB FX + OpenDART disclosures + KIS indices + Gate D read-only balance in one call.
    - `run_intraday_check(day, symbols, store)`: Public WS snapshot + REST quotes/VI + Gate D daily fills in one call.
-   - `run_post_close_review(day, symbols, store)`: Closing indices + Gate D balance/fills reconciliation review draft.
+   - `run_post_close_review(day, symbols, store)`: Closing indices + Gate D balance/fills reconciliation review draft (with Telegram `.md` bundle support).
    - `read_account_balance()` / `read_daily_fills(start_date, end_date)`: Direct `account-read-only` socket reads (CANO/PII scrubbed, zero order capability).
+
+8. **MNF 3대 분석 축 & 3-스크린 미시구조 (v2.2, `order_authorized: false`):**
+   - `get_calibrated_analysis_registry()`: Returns `runtime/analysis/calibrated_registry.json` (`v2.2-5y-pit-2026-12-29`, `T32+weekly_mtf` promoted to `routing_025r_10r`, standalone 33 techniques `REPORT_ONLY`).
+   - `analyze_market_regime(data_cutoff, db_path)`: Evaluates `MNF-MKT-001~035` market regime against the 5y PIT store (FRED 12 + ECOS 6 + KRX breadth/indices).
+   - `analyze_symbol_fundamentals(symbol, data_cutoff, db_path)`: Evaluates `MNF-FND-001~031` OpenDART PIT hard gates (with financial holding company fallback).
+   - `analyze_symbol_technicals(symbol, data_cutoff, db_path)`: Evaluates 33 MNF techniques (`T01..T33` + 3 swing complements), `T18`/`T24` dedup, confirmed ISO weekly MTF (`MTF_CONFLICT_WAIT`), and breakout/pullback checklists.
+   - `inspect_ws_triangle(...)`: Checks 3-screen WS ring buffer microstructure (opening settle vs fake gap, spoof wall filter, unapproved intraday discovery `HARD_VETO`/`BLOCK`, `TRIANGLE_MISMATCH_WAIT`).
 
 ## Mandatory Guardrails
 

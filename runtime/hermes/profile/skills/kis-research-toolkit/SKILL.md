@@ -17,13 +17,11 @@ Reference `docs/09_KIS_LOCAL_SETUP.md` and `docs/10_KIS_CAPABILITY_MATRIX.md` fo
 - **`kis-strategy`** (4 offline tools only): `list_presets`, `list_indicators`, `get_preset_yaml`, `validate_yaml` (inline YAML only, no file paths).
 - **`kis-market`** (local `kis-investment-market.socket` reader): `market_status`, `read_krx_quote`, `read_krx_index_snapshot`, `read_krx_index_daily`, `read_krx_calendar_day`, `read_krx_weekly_history`, `read_krx_minute_history`, `read_krx_investor_flow`, `save_krx_history_sample`, `save_recent_krx_history`.
 - **`kis-research`** (isolated rootless Lean): `run_history_sample`, `get_research_run`.
-- **`mnf-observation`** (local no-order MNF research): `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_monitor_health`, `record_lesson_learned`, `propose_dev_backlog`, `list_dev_backlog`, `evaluate_event_gap_options`, `compile_scenario_ir`, `get_calibrated_analysis_registry`, `analyze_market_regime`, `analyze_symbol_fundamentals`, `analyze_symbol_technicals`, `inspect_ws_triangle`.
+- **`mnf-observation`** (28 local no-order MNF research, read-only Gate D & v2.2 analysis tools, `order_authorized: false`): `get_mnf_replay`, `observe_mnf_history`, `create_mnf_screen_draft`, `get_mnf_screen_draft`, `get_mnf_scenario_seed`, `survey_krx_market`, `screen_krx_symbols`, `inspect_krx_orderbook`, `size_mnf_plan`, `check_portfolio_risk`, `draft_mnf_plan`, `analyze_mnf_week_review`, `get_monitor_health`, `record_lesson_learned`, `propose_dev_backlog`, `list_dev_backlog`, `evaluate_event_gap_options`, `compile_scenario_ir`, `read_account_balance`, `read_daily_fills`, `run_pre_open_brief`, `run_intraday_check`, `run_post_close_review`, `get_calibrated_analysis_registry`, `analyze_market_regime`, `analyze_symbol_fundamentals`, `analyze_symbol_technicals`, `inspect_ws_triangle`.
 
 ## Prohibited Actions
 
-- Never register or invoke `read_account_balance`, `read_daily_fills`, `run_pre_open_brief`, `run_intraday_check`, `run_post_close_review` (`order_authorized: false`, read-only local sockets only).
-
-`kis-trading-mcp` or any account/order/amend/cancel endpoint.
+- Never register or invoke `kis-trading-mcp` or any order/amend/cancel endpoint.
 - Never request, read, print, or store KIS `APP KEY`, `APP SECRET`, or tokens in chat, Git, or logs.
 - Never treat retrieval timestamps (`fetched_at`) as exchange execution timestamps or mix intraday snapshots with confirmed daily closes.
 - Keep `tradingview` disabled unless the CIO explicitly re-approves it.

@@ -2,9 +2,9 @@
 
 Antigravity CLI (`agy`)에서 거래일별 운용 계획을 고정하고, 다음 날의 예외·조건 관측·장후 복기를 같은 기록에 연결합니다. **장후 복기가 다음 거래일 준비의 입력이고, 주말 복기가 다음 주 금지 행동의 입력**입니다. 사용 가능한 시장 자료와 사람이 확인한 판단을 기록합니다. 주문·계좌와 관련한 권한은 [인프라 정본](../../docs/03_INFRASTRUCTURE_SPEC.md#7-후속-실거래-시나리오-계약-및-보안-별도-승인-전-구현연결-보류)을 따릅니다.
 
-각 단계의 세부 절차는 [직장인 스윙 상세 운영 절차](../investor-methods/mnf-office-worker-operating-manual.md), 제안의 조건·금지·예외는 [시나리오 판단 규칙](../investor-methods/mnf-scenario-judgment-rules.md), 글별 출처와 읽은 범위는 [검수 원장](../investor-methods/mnf-article-review.md)에 둡니다. 상세 문서의 규칙은 검토 초안입니다.
+각 단계의 세부 절차는 [직장인 스윙 상세 운영 절차](../study/investor-methods/mnf-office-worker-operating-manual.md), 제안의 조건·금지·예외는 [시나리오 판단 규칙](../study/investor-methods/mnf-scenario-judgment-rules.md), 글별 출처와 읽은 범위는 [검수 원장](../study/investor-methods/mnf-article-review.md)에 둡니다. 상세 문서의 규칙은 검토 초안입니다.
 
-검토 범위는 [직장인 스윙 독해](../investor-methods/mnf-office-worker-swing.md), [스윙 운용·실전 양식 83편](../investor-methods/mnf-swing-reading-index.md), [시스템매매 검토](../investor-methods/mnf-system-trading-assessment.md), [실전 입력과 자료 공백](../investor-methods/mnf-input-sources.md)입니다. 이번 작업에서 목차와 장전·장후·주간 체크리스트, 주말 설계, 장중·일간 루틴, 종목 품질과 직장인 스윙의 제약을 담은 공개 본문을 다시 대조했습니다. 본문을 확인한 범위와 미검토 범위는 [독해·반영 감사](../investor-methods/mnf-import-audit.md)에 남아 있습니다.
+검토 범위는 [직장인 스윙 독해](../study/investor-methods/mnf-office-worker-swing.md), [스윙 운용·실전 양식 83편](../study/investor-methods/mnf-swing-reading-index.md), [시스템매매 검토](../study/investor-methods/mnf-system-trading-assessment.md), [실전 입력과 자료 공백](../study/investor-methods/mnf-input-sources.md)입니다. 이번 작업에서 목차와 장전·장후·주간 체크리스트, 주말 설계, 장중·일간 루틴, 종목 품질과 직장인 스윙의 제약을 담은 공개 본문을 다시 대조했습니다. 본문을 확인한 범위와 미검토 범위는 [독해·반영 감사](../study/investor-methods/mnf-import-audit.md)에 남아 있습니다.
 
 ## 코드·AI·CIO의 판단 지점
 
@@ -15,9 +15,9 @@ Antigravity CLI (`agy`)에서 거래일별 운용 계획을 고정하고, 다음
 | 장중 | D1 세션·시간·확정 상태, D2 고정 조건, D3 신규 차단·만료와 기존 보호 | 필요할 때 코드가 정한 상태와 다음 확인 항목을 보여줌. | C2 사전 규칙에 없는, 해당 계획의 행동을 바꾸는 예외 판단. 사전 보호는 별도로 진행. |
 | 장후·주말 | D1 당시 근거, D2 시간·준수·결과 집계, D3 결과 가림과 다음 계획의 연결 | 기록의 해당 문장·필드를 찾아 계획과 함께 표시. | C2 손실·변경 원인의 재량 판단. C1 반복 판단의 규칙 편입과 다음 주 정책 변경 채택. |
 
-계산값, 입력 상태, 정책 판정, 근거 정리와 CIO 결정은 계획 ID를 공유해도 별개입니다. 가격 상한 초과와 자료 미확인, 해석 유보, CIO 확인 대기에는 각각 다른 사유와 다음 확인을 남깁니다. CIO에게는 영향받는 계획, 확인한 근거와 코드 판정, 결정할 질문과 시한을 제시합니다. [운용 적용 기준](../investor-methods/mnf-decision-capability-review.md#운용-적용-기준)
+계산값, 입력 상태, 정책 판정, 근거 정리와 CIO 결정은 계획 ID를 공유해도 별개입니다. 가격 상한 초과와 자료 미확인, 해석 유보, CIO 확인 대기에는 각각 다른 사유와 다음 확인을 남깁니다. CIO에게는 영향받는 계획, 확인한 근거와 코드 판정, 결정할 질문과 시한을 제시합니다. [운용 적용 기준](../study/investor-methods/mnf-decision-capability-review.md#운용-적용-기준)
 
-결정 요청에서는 허가된 선택지의 적용 조건·위험·추가 확인을 같은 형식으로 비교합니다. 보통 2~4개를 먼저 보여주고 전체 대안과 제외 사유를 확인할 수 있게 합니다. 비교에 필요한 자료가 부족하면 확인된 대안과 결측을 함께 표시합니다. [CIO 선택지 비교](../investor-methods/mnf-decision-capability-review.md#cio-선택지-비교)
+결정 요청에서는 허가된 선택지의 적용 조건·위험·추가 확인을 같은 형식으로 비교합니다. 보통 2~4개를 먼저 보여주고 전체 대안과 제외 사유를 확인할 수 있게 합니다. 비교에 필요한 자료가 부족하면 확인된 대안과 결측을 함께 표시합니다. [CIO 선택지 비교](../study/investor-methods/mnf-decision-capability-review.md#cio-선택지-비교)
 
 ## 실제 순서와 제품 동작
 
@@ -29,35 +29,35 @@ Antigravity CLI (`agy`)에서 거래일별 운용 계획을 고정하고, 다음
 | **장중 최소 확인** | 고정된 가격·가설 조건의 변화와 기존 보유의 보호만 확인합니다. 장중 새 후보는 그날의 실행 후보로 승격시키지 않고 장후 목록으로 넘깁니다. | `intraday`. 시장 허가 하향은 신규 위험을 차단합니다. 기존 보유의 경계·축소·청산 조건은 계속 평가합니다. 장중 경계가 종가 손절로 바뀌지 않습니다. 거래 장소, 가격 종류, 가용 시각, 확정 여부와 유효 시간을 맞춰 판정합니다. [장중 루틴](https://m.blog.naver.com/mnf_institute/224352062719) · [하루 운영표](https://m.blog.naver.com/mnf_institute/224368264720) · [보유 체크리스트](https://m.blog.naver.com/mnf_institute/224372423340) |
 | **주말** | 시장 환경 → 업종 선택 → 진입 품질 → 보유·청산 → 피로·업무·감정 → 다음 주 행동 교정. 직장인의 장중 확인 부담을 실제 소요 시간과 함께 봅니다. | `week`. 거래일별 복기 ID, 누락 일자, 반복 실수 코드와 확인된 운영 지표를 집계합니다. 교정은 한두 가지 행동으로 기록합니다. 다음 계획에서 채택한 항목만 출처가 있는 금지 행동으로 이어집니다. [주간 점검표](https://m.blog.naver.com/mnf_institute/224307053033) · [주말 루틴 설계](https://m.blog.naver.com/mnf_institute/224300538228) · [반복 실수 분류표](https://m.blog.naver.com/mnf_institute/224388832314) |
 
-장전·장후 준비에 걸린 시간, 장중 개입 횟수와 판단 변경은 직접 확인된 값만 기록합니다. 계획을 따른 손실과 규칙을 어긴 이익을 따로 볼 수 있어야 합니다. 빠뜨린 점검, 응답하지 않은 날, 실제 무신호, 확인할 수 없는 날을 구분합니다. 주간 교정과 전략 변경을 같은 행위로 취급하지 않습니다. 시장 판독, 업종의 지속성, 개별 셋업, 위험 예산은 사람이 근거와 함께 고정하고, 검증할 전략 가설은 기존 [일괄 비교](README.md#합성-인수)에 둡니다. [공통 규칙 F01–F12](../investor-methods/mnf-rule-foundation.md) · [투자 정본](../../docs/02_INVESTMENT_PLAYBOOK.md#42-예외-기반-일상-흐름)
+장전·장후 준비에 걸린 시간, 장중 개입 횟수와 판단 변경은 직접 확인된 값만 기록합니다. 계획을 따른 손실과 규칙을 어긴 이익을 따로 볼 수 있어야 합니다. 빠뜨린 점검, 응답하지 않은 날, 실제 무신호, 확인할 수 없는 날을 구분합니다. 주간 교정과 전략 변경을 같은 행위로 취급하지 않습니다. 시장 판독, 업종의 지속성, 개별 셋업, 위험 예산은 사람이 근거와 함께 고정하고, 검증할 전략 가설은 기존 [일괄 비교](README.md#합성-인수)에 둡니다. [공통 규칙 F01–F12](../study/investor-methods/mnf-rule-foundation.md) · [투자 정본](../../docs/02_INVESTMENT_PLAYBOOK.md#42-예외-기반-일상-흐름)
 
 장중 관측의 목적을 시초 갭(`open_gap`), 계획된 진입 확인(`planned_entry`), 보유 구조(`holding_structure`), 오후 위험(`afternoon_risk`), 오버나이트 위험(`overnight_risk`)으로 기록합니다. 앞의 두 점검에서만 신규 진입 가격을 판정합니다. 어느 점검에서도 기존 보유의 사전 보호와 시장 하향을 놓치지 않습니다. 점검 시각은 거래일과 사전 계획을 따릅니다. 생활과 업무 제약에 맞춰 관찰 가능한 후보를 압축합니다. [하루 운영표](https://m.blog.naver.com/mnf_institute/224368264720) · [직장인 후보 품질](https://m.blog.naver.com/mnf_institute/224298370586) · [직장인 스윙의 제약](https://m.blog.naver.com/mnf_institute/224282524943)
 
 ## 로컬 에이전트 실행 계약
 
-로컬 개발·연구 CLI(Antigravity CLI, `agy`)는 [Markdown 시나리오](../templates/scenario.md)를 기존 `freeze`로 먼저 등록합니다. 그 ID와 버전을 거래일의 보유·활성 후보·관찰 대상에 연결합니다. 예전 후보 화면은 [보존된 후보 초안](../investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설)에서 다시 열고, 출처와 반증을 오늘 계획에 같이 기록합니다. 관찰하는 시나리오와 그날 쓸 신규 계획의 유효 기간은 따로 유지합니다.
+로컬 개발·연구 CLI(Antigravity CLI, `agy`)는 [Markdown 시나리오](../study/templates/scenario.md)를 기존 `freeze`로 먼저 등록합니다. 그 ID와 버전을 거래일의 보유·활성 후보·관찰 대상에 연결합니다. 예전 후보 화면은 [보존된 후보 초안](../study/investor-methods/mnf-rule-foundation.md#kis-데이터로-실행한-후보-압축-리허설)에서 다시 열고, 출처와 반증을 오늘 계획에 같이 기록합니다. 관찰하는 시나리오와 그날 쓸 신규 계획의 유효 기간은 따로 유지합니다.
 
-거래일 운용 명령은 저장소 루트에서 `python3 -m research.mnf`로 실행합니다. 별도 연구 파이썬이 필요한 전략 비교와 리허설은 `python -m research.scenarios`에서 실행합니다. 기존 `python -m research.scenarios mnf`도 같은 운용 명령을 호출합니다. 두 운용 진입점은 기본 `.local/scenarios`와 동일한 저장 형식을 사용합니다.
+거래일 운용 명령은 저장소 루트에서 `python3 -m runtime.core.mnf_cli`로 실행합니다. 별도 연구 파이썬이 필요한 전략 비교와 리허설은 `python -m lab.scenarios`에서 실행합니다. 기존 `python -m lab.scenarios mnf`도 같은 운용 명령을 호출합니다. 두 운용 진입점은 기본 `.local/scenarios`와 동일한 저장 형식을 사용합니다.
 
-`./operate/agy-ops`는 WSL에서 읽기 전용 Antigravity CLI 운용 세션을 열고(`brief`, `day`, `options`, `week`, `survey`, `screen`, `size`, `draft`만 허용하며 `write_file`, `edit_file`, `record`, `freeze`, `week --review`는 차단), `./operate/invest`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/invest --store <경로> <명령>`을 사용합니다. 단계 1 읽기 전용 준비 파이프라인(`survey` → `screen` → `size` → `draft`)과 `mnf-obs` MCP(`survey_krx_market`, `screen_krx_symbols`, `size_mnf_plan`, `draft_mnf_plan`)는 원장 쓰기나 주문 승인 없이(`order_authorized: false`) 시장·업종 조사, 후보 압축, 3중 위험 한도 수량 계산, 미승인 계획 초안(`draft_unapproved` / `zero_capacity`)을 생성합니다. `ops/mnf_observer.py`는 고정 계획에 보유·활성 진입 후보가 있으면 지수 외에 종목 시세도 수집해 `open_gap`·`entry_check`·`intraday`에서 보유 보호와 사전 승인 진입 조건을 평가하고 익일 장전에 전일 확정 지수 일봉을 `outcome`으로 연결합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/invest_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
+`./operate/agy-ops`는 WSL에서 읽기 전용 Antigravity CLI 운용 세션을 열고(`brief`, `day`, `options`, `week`, `survey`, `screen`, `size`, `draft`만 허용하며 `write_file`, `edit_file`, `record`, `freeze`, `week --review`는 차단), `./operate/invest`는 포워드 자료를 기본값으로 읽습니다. 다른 저장소를 지정할 때는 `./operate/invest --store <경로> <명령>`을 사용합니다. 단계 1 읽기 전용 준비 파이프라인(`survey` → `screen` → `size` → `draft`)과 `mnf-obs` MCP(`survey_krx_market`, `screen_krx_symbols`, `size_mnf_plan`, `draft_mnf_plan`)는 원장 쓰기나 주문 승인 없이(`order_authorized: false`) 시장·업종 조사, 후보 압축, 3중 위험 한도 수량 계산, 미승인 계획 초안(`draft_unapproved` / `zero_capacity`)을 생성합니다. `runtime/ops/observer.py`는 고정 계획에 보유·활성 진입 후보가 있으면 지수 외에 종목 시세도 수집해 `open_gap`·`entry_check`·`intraday`에서 보유 보호와 사전 승인 진입 조건을 평가하고 익일 장전에 전일 확정 지수 일봉을 `outcome`으로 연결합니다. 원격 Hermes는 같은 운용 함수를 제한된 Unix 소켓으로 조회합니다. 인증된 개인 DM의 명시적 `/invest_decide`는 해당 요청의 연구 답변으로 기록합니다. [원격 인수 절차](../../docs/05_LOCAL_OPS_AND_VPS.md#investment-os-원격-인수-절차)
 
 ```bash
-python3 -B -m research.mnf survey --through "$prev_day"
-python3 -B -m research.mnf screen --through "$prev_day" --min-turnover 10000000000 005930 005380
-python3 -B -m research.mnf size "$risk_spec_file"
-python3 -B -m research.mnf draft "$draft_spec_file"
-python3 -B -m research.mnf freeze "$plan_file"
-python3 -B -m research.mnf record "$day" pre_open "$pre_open_file"
-python3 -B -m research.mnf brief "$day"
-python3 -B -m research.mnf options "$day" "$request_id" --focus request_evidence defer_new_risk
-python3 -B -m research.mnf record "$day" decision "$cio_decision_file"
-python3 -B -m research.mnf record "$day" intraday "$observation_file"
-python3 -B -m research.mnf day "$day"
-python3 -B -m research.mnf record "$day" post_close "$review_file"
-python3 -B -m research.mnf record "$day" outcome "$outcome_file"
-python3 -B -m research.mnf day "$day" --reveal
-python3 -B -m research.mnf freeze "$next_plan_file"
-python3 -B -m research.mnf week "$monday" --review "$week_file"
+python3 -B -m runtime.core.mnf_cli survey --through "$prev_day"
+python3 -B -m runtime.core.mnf_cli screen --through "$prev_day" --min-turnover 10000000000 005930 005380
+python3 -B -m runtime.core.mnf_cli size "$risk_spec_file"
+python3 -B -m runtime.core.mnf_cli draft "$draft_spec_file"
+python3 -B -m runtime.core.mnf_cli freeze "$plan_file"
+python3 -B -m runtime.core.mnf_cli record "$day" pre_open "$pre_open_file"
+python3 -B -m runtime.core.mnf_cli brief "$day"
+python3 -B -m runtime.core.mnf_cli options "$day" "$request_id" --focus request_evidence defer_new_risk
+python3 -B -m runtime.core.mnf_cli record "$day" decision "$cio_decision_file"
+python3 -B -m runtime.core.mnf_cli record "$day" intraday "$observation_file"
+python3 -B -m runtime.core.mnf_cli day "$day"
+python3 -B -m runtime.core.mnf_cli record "$day" post_close "$review_file"
+python3 -B -m runtime.core.mnf_cli record "$day" outcome "$outcome_file"
+python3 -B -m runtime.core.mnf_cli day "$day" --reveal
+python3 -B -m runtime.core.mnf_cli freeze "$next_plan_file"
+python3 -B -m runtime.core.mnf_cli week "$monday" --review "$week_file"
 ```
 
 ### 장전 브리핑

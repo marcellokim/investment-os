@@ -16,7 +16,7 @@ engineering improvement proposals linking **Hermes (operations desk)** to
 
 ## Four Mandatory Lesson Filters
 
-`research/lessons_backlog.py` rejects any record failing any filter:
+`runtime/core/lessons_backlog.py` rejects any record failing any filter:
 
 1. `root_cause_tag` in `{M, S, E, R, X, D, O}` (Market / Strategy / Execution /
    Risk / Exception / Data / Operations).
@@ -25,6 +25,17 @@ engineering improvement proposals linking **Hermes (operations desk)** to
 3. `applicability` & `summary`: concrete reusable condition (>= 10 chars) and
    summary (>= 8 chars); noise-only tags (`luck`, `pnl`, `운`, etc.) are rejected.
 4. `disposition` in `{keep_as_note, propose_prohibition, spawn_dev_backlog}`.
+
+## v2.2 Extended Fields & Auto-Spawn Alert
+
+- **`target_area`**: includes `"analysis"` for issues in `runtime/analysis/` engines
+  (`market_regime`, `fundamental`, `technical`, `microstructure`, `report_builder`).
+- **Triage metadata**: optional/structured `severity` (`critical` / `high` / `medium` / `low`),
+  `affected_files`, `proposed_patch_spec`, and `reproduction_ref`.
+- **Auto-spawn & immediate alert**: `should_auto_spawn_backlog()` flags qualifying recurring
+  or critical defects during pipeline/post-close runs, and
+  `runtime/ops/notify.py:send_backlog_alert` sends an immediate `[개발백로그]` Telegram alert
+  (`code_edit_authorized: false`, `order_authorized: false`).
 
 ## Backlog Lifecycle
 

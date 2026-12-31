@@ -1,5 +1,20 @@
 # 16 · Investment OS Omega — 100× 도약 아키텍처 및 자율 8계층 자가검증환경 청사진
 
+## v2.2 자가검증 확장 현황 (2026-12-31 KST)
+
+> 아래 본문은 2026-12-21 초기 청사진(경로는 현행 `runtime/`·`lab/` 기준으로 복구됨)이다. **v2.2 (`e69294c`) 기준 실제 검증 현황**은 다음과 같다.
+
+- **L1–L6 기본 게이트 (`./operate/self-verify`)**: ALL PASS. `L6`에 **`runtime_analysis_pure_stdlib_only`** AST 검사를 추가해 `runtime/analysis/`의 순수 Python stdlib 무의존성을 강제한다.
+- **L9 Parity Gate (`python3 -m lab.verify.parity_gate`)**: **11/11 PASS** (Phase 4에서 6개 → 11개 확장).
+- **5년 전종목 PIT OOS 캘리브레이션 (`runtime/analysis/calibrated_registry.json`, `v2.2-5y-pit-2026-12-29`)**:
+  - 단독 33기법 전원 `REPORT_ONLY` (하락장 IS 필터 부재 시 승격 0건 — 과적합 차단).
+  - 12개 조합 재검증 결과 **`T32+weekly_mtf`** 유일 승격 (`routing_025r_10r`: IS `227`건 `+0.809%`, OOS `153`건 `+1.681%`, `ex-top2 +0.797%`, PF `1.43`, `+0.475R`).
+  - G06 1R 포트폴리오 OOS (`1억 원` 시작, 왕복 비용 `0.28%`): `1억 2,949만 원` (`+29.50%`, CAGR `+14.87%`, MDD `22.55%`, `123`건).
+  - ML Ranker (`HistGradientBoostingRegressor`, `libgomp.so.1` 미설치 시 자동 폴백): OOS RankIC `+0.0991`, RankICIR `+0.7316`, 5일 Long-Short `+1.153%` (`REPORT_ONLY`).
+- **단위·통합 테스트 파일**: `tests/test_*.py` **39개**.
+
+---
+
 기준일: 2026-12-21 KST | 성격: 아키텍처·검증 로드맵 (비정본 — 투자 정책 정본은 [02](02_INVESTMENT_PLAYBOOK.md), 구축·승인 게이트 정본은 [03](03_INFRASTRUCTURE_SPEC.md)을 따른다)
 
 > 이 문서는 어떤 실계좌 키, 실주문 경로, 유료 서비스 또는 원격 배포도 활성화하지 않는다. 모든 연구·검증 모듈과 자가검증환경은 `order_authorized: False` 및 오프라인 전용 경계를 강제한다.
@@ -13,9 +28,9 @@
 | 영역 | 기존 기준선 (`HEAD`) | 기존 궁극 목표 (`docs/12`) | Investment OS Omega (100× 도약) |
 | --- | --- | --- | --- |
 | **검증 체계** | 개별 단위 테스트·고정 fixture | 마일스톤 1–7 수동·단계별 점검 | **자율 8계층 자가검증환경 (`./operate/self-verify`, `--deep`)**: 기본 L1–L6(2초 내 속성 퍼징·PIT 0·5거래일 카오스·KIS 와이어 트윈·5국면 절제·보안/프롬프트인젝션) + `--deep` **L7(Qlib `.bin` · `LGBMRanker` · LEAN Docker)** + **L8(전 생태계 통합: ingest/WS/Hermes DM/실 KIS 캐시/`kis-strategy`·`kis-code` MCP/`mnf_release` 타볼/소켓·게이트웨이·하트비트)** |
-| **KIS 주문·대사 계약** | `python-kis` 2.1.6 계약 불일치 확인 후 보류([10](10_KIS_CAPABILITY_MATRIX.md)) | 별도 SDK 또는 REST 어댑터 후속 인수 | **순수 표준 라이브러리 공식 KIS 계약 엔진 (`research/kis_contract.py`)**: 검증된 KIS XLSX `20261201` TR(`TTTC0012U`/`TTTC0011U`/`TTTC0013U`/`TTTC0081R`/`TTTC8434R`), `EXCG_ID_DVSN_CD=KRX`, `F/M` 커서 루프 차단, **POST 무재시도 + 미확인 의도 우선 대사**, `LIVE_NETWORK_BLOCKED = True` 하드 잠금 |
-| **CIO 권한 원장** | `rehearsal.py` 내 단순 SQLite 승인 행 | 독립 승인 경로와 `권한 원장` (형식 미정) | **HMAC-SHA256 + SHA-256 해시 체인 권한 원장 (`research/approval_ledger.py`)**: `draft → validated → approved → active → expired/revoked/killed`, SQLite 행 변조 즉시 탐지, 전역/종목별 Kill-Switch, 수량·가격 상한 소비 원자성 |
-| **전략·정량 연구** | MNF 단계 1 규율 + Qlib Ridge/SMA fixture | `02 §3` 8계층 + Qlib `.bin` → LEAN 비교 | **통합 다중 국면 전략 엔진 + Qlib `LGBMRanker` · LEAN 교차 연결**: 순수 표준 라이브러리 8계층(`research/strategy_engine.py`) + **Qlib `0.9.7` `.bin` × `LightGBM 4.7.0 LGBMRanker` (`research/scenarios/model.py`)** + **QuantConnect LEAN (`rootless Docker`, `--network=none`)** 동일 비용·체결 대조 |
+| **KIS 주문·대사 계약** | `python-kis` 2.1.6 계약 불일치 확인 후 보류([10](10_KIS_CAPABILITY_MATRIX.md)) | 별도 SDK 또는 REST 어댑터 후속 인수 | **순수 표준 라이브러리 공식 KIS 계약 엔진 (`runtime/core/kis_contract/`)**: 검증된 KIS XLSX `20261201` TR(`TTTC0012U`/`TTTC0011U`/`TTTC0013U`/`TTTC0081R`/`TTTC8434R`), `EXCG_ID_DVSN_CD=KRX`, `F/M` 커서 루프 차단, **POST 무재시도 + 미확인 의도 우선 대사**, `LIVE_NETWORK_BLOCKED = True` 하드 잠금 |
+| **CIO 권한 원장** | `rehearsal.py` 내 단순 SQLite 승인 행 | 독립 승인 경로와 `권한 원장` (형식 미정) | **HMAC-SHA256 + SHA-256 해시 체인 권한 원장 (`runtime/core/ledger/`)**: `draft → validated → approved → active → expired/revoked/killed`, SQLite 행 변조 즉시 탐지, 전역/종목별 Kill-Switch, 수량·가격 상한 소비 원자성 |
+| **전략·정량 연구** | MNF 단계 1 규율 + Qlib Ridge/SMA fixture | `02 §3` 8계층 + Qlib `.bin` → LEAN 비교 | **통합 다중 국면 전략 엔진 + Qlib `LGBMRanker` · LEAN 교차 연결**: 순수 표준 라이브러리 8계층(`runtime/core/strategy_engine.py`) + **Qlib `0.9.7` `.bin` × `LightGBM 4.7.0 LGBMRanker` (`lab/scenarios/model.py`)** + **QuantConnect LEAN (`rootless Docker`, `--network=none`)** 동일 비용·체결 대조 |
 | **과학적 반증·절제** | 단편적 백테스트·손계산 비교 | 필터 추가/제거 비교 및 반사실 제안(`02 §6.4`) | **결정론적 절제(L5) + Qlib/LEAN 심층 교차검증(L7, `--deep`)**: 5대 국면 × 6단계 필터 절제, MA(60–200) 곡면, 차단 반사실 R 산출, 그리고 `--deep`에서 **실제 Qlib `.bin` · Ridge · LGBMRanker 미래정보 0 감사 및 4전략 LEAN Docker 실측** 수행 |
 | **실패 정책** | 테스트 실패 시 수동 확인 | 게이트별 수동 점검 | **무관용 9+2 레드라인 하드 페일**: 기본 9대 레드라인 + `--deep` Qlib/LEAN 교차검증(`qlib_lean_cross_verified`) + 전 생태계 통합(`ecosystem_integrations_verified`) 위반 시 즉시 `FAIL` |
 
@@ -23,7 +38,7 @@
 
 ## 2. 자율 8계층 자가검증 아키텍처
 
-자가검증환경은 별도 장난감 모형이 아니라 실제 운용·연구 코드(`research/mnf_*`, `ops/mnf_*`, `research/scenarios/*`, `research/strategy_engine.py`, `research/approval_ledger.py`, `research/kis_contract.py`, `research/telemetry.py`)를 격리된 임시 저장소와 주입 시계·주입 소켓 아래에서 직접 구동한다.
+자가검증환경은 별도 장난감 모형이 아니라 실제 운용·연구 코드(`runtime/core/mnf_*`, `runtime/ops/*`, `lab/scenarios/*`, `runtime/core/strategy_engine.py`, `runtime/core/ledger/`, `runtime/core/kis_contract/`, `runtime/core/telemetry.py`)를 격리된 임시 저장소와 주입 시계·주입 소켓 아래에서 직접 구동한다.
 
 ```mermaid
 flowchart TB
@@ -42,7 +57,7 @@ flowchart TB
     L3 --> REAL_OPS["mnf_observer · mnf_gateway (AF_UNIX) · DeliveryQueue · rehearsal · mnf_backup · telemetry"]
     L4 --> REAL_KIS["kis_contract · approval_ledger · swing_replay"]
     L5 --> REAL_STRAT["strategy_engine (Decimal Backtest · 5 Regimes · 6 Ablations)"]
-    L6 --> REAL_SEC["ops/hermes_profile · ops/mnf_gateway · .agents/plugins/invos · mnf_release"]
+    L6 --> REAL_SEC["runtime/hermes/profile · runtime/ops/gateway.py · .agents/plugins/invos · mnf_release"]
     L7 --> REAL_QUANT["pyqlib (.bin) · Ridge · LightGBM LGBMRanker · QuantConnect LEAN Docker"]
     L8 --> REAL_ECO["mnf_ingest · 47-field WS · hermes_mnf · cached KIS · kis-strategy/code · release tarball · live health/heartbeat"]
 
@@ -61,14 +76,14 @@ flowchart TB
 
 ## 3. 자가검증 계층 명세 (L1–L6 기본 + `--deep` L7·L8)
 
-1. **L1 · 속성 기반 불변식 퍼징 (`research/verify/invariants.py`):** 고정 시드로 250건 이상 무작위·적대적 경계 입력을 생성해 `size_long_plan`, `plan_risk`, `check_protection_ratchet`, `portfolio_risk_summary`, `classify_exit_priority`, `strategy_engine`, `approval_ledger`의 수학적 불변식을 검증한다.
-2. **L2 · Point-in-Time 미래정보 0 감사 (`research/verify/pit_audit.py`):** `mnf_structure`, `mnf_screen`, `mnf_prep`, `mnf_operations(briefing/day_view)`, `mnf_review(reveal=False)`, `strategy_engine`에 미래 시점 봉/공시/성과를 +900% / -90% 극단 교란해도 `as_of` 기준 정본 JSON의 SHA-256 해시가 비트 단위로 동일함을 증명한다.
-3. **L3 · 다일 디지털 트윈 + 카오스 시뮬레이터 (`research/verify/flight_sim.py`):** 5거래일(월–금) 스윙 캠페인을 실제 `prep → freeze → observer(10분 주기) → gateway(AF_UNIX) → DeliveryQueue → rehearsal SQLite → backup → analyze_week(이중가림) → telemetry` 파이프라인으로 실행하며 `open_krw` 누락(`last` 폴백 금지), NTP 벽시계 역행, `fresh_until` 만료 경보 유지, 거래정지/경고, 보호가 하향 거부, `stop_today` `[계좌경보]` 분리, 제출 후 타임아웃·수기주문 충돌·백업 복원을 모두 주입해 복구를 확인한다.
-4. **L4 · KIS 공식 계약 적대적 와이어 트윈 (`research/verify/kis_wire_sim.py`):** KIS XLSX `20261201` TR/거래소코드/커서(`F/M` vs `D/E`)를 구현한 인메모리 적대적 KIS 서버에 대해 `TimeoutError`, `EGW00201`/`EGW00123`, 부분체결+취소, 커서 무한루프(`PaginationStalledError`), 체결량 역행(`ReconciliationRegressionError`), 변조/만료/회수/Kill-Switch 승인, 오프라인 네트워크 잠금(`LIVE_NETWORK_BLOCKED`) 8개 시나리오를 검증한다.
-5. **L5 · 과학적 반증·절제·민감도 엔진 (`research/verify/ablation.py`):** `B0` 동일비중 보유부터 `S5` TAA 통합까지 6단계 변형을 5대 국면(상승장, 폭락장, 횡보장, 갭쇼크, 섹터순환) × 260거래일에서 수수료·슬리피지·매도세·호가단위를 반영해 비교하고, `MA ∈ {60,80,100,120,150,200}` 안정성 곡면과 차단 매매 반사실 R을 산출한다(선택적으로 로컬 캐시된 KIS 일봉이 있으면 `exploratory_small_sample_not_live_proof` 라벨로 보조 점검).
-6. **L6 · 적대적 보안·프롬프트 인젝션·배포 무결성 게이트 (`research/verify/security_gate.py`):** 공시/뉴스/입력에 삽입된 10종 프롬프트 인젝션 페이로드가 `safe_evidence`·입력 검증·`SOUL.md` 경계를 뚫지 못함을 시험하고, `ops/hermes_profile/config.yaml`, `operate/agy-ops.settings.json`, `ops/mnf_release.py`의 무비밀·무거래MCP·파일 완결성을 감사한다.
-7. **L7 · Qlib + `LGBMRanker` + QuantConnect LEAN 심층 교차검증 게이트 (`--deep`, `research/verify/quant_gate.py`):** `.local/scenario-venv`(`pyqlib 0.9.7`, `lightgbm 4.7.0`)에서 Qlib `.bin` `1e-7` 라운드트립 정확성, Ridge 및 `LGBMRanker`의 purged split 미래정보 0 SHA-256 동치성, 그리고 rootless Docker QuantConnect LEAN(`--network=none`) 4전략(`trend`, `reversion`, `ridge`, `lgbm_ranker`) 동시 실행·캐시 재사용·`live_orders == 0`을 직접 실측한다.
-8. **L8 · 전 생태계 통합 검증 게이트 (`--deep`, `research/verify/ecosystem_gate.py`):** `mnf_ingest → observer` PIT 브리지, 47필드 KIS WebSocket 스키마·재연결, Hermes Telegram `/invest` 방화벽·표현, 로컬 캐시 실 KIS 일봉×`mnf_structure`×`strategy_engine`, `kis-strategy`/`kis-code` 오프라인 MCP 카탈로그, `mnf_release` 타볼 순수 표준 라이브러리 추출 기동, 읽기 전용 `kis-investment-market.sock` 헬스, `hermes-gateway.service` 및 `tests/mnf_heartbeat_acceptance.py`까지 8대 실연동을 종단 검증한다.
+1. **L1 · 속성 기반 불변식 퍼징 (`lab/verify/invariants.py`):** 고정 시드로 250건 이상 무작위·적대적 경계 입력을 생성해 `size_long_plan`, `plan_risk`, `check_protection_ratchet`, `portfolio_risk_summary`, `classify_exit_priority`, `strategy_engine`, `approval_ledger`의 수학적 불변식을 검증한다.
+2. **L2 · Point-in-Time 미래정보 0 감사 (`lab/verify/pit_audit.py`):** `mnf_structure`, `mnf_screen`, `mnf_prep`, `mnf_operations(briefing/day_view)`, `mnf_review(reveal=False)`, `strategy_engine`에 미래 시점 봉/공시/성과를 +900% / -90% 극단 교란해도 `as_of` 기준 정본 JSON의 SHA-256 해시가 비트 단위로 동일함을 증명한다.
+3. **L3 · 다일 디지털 트윈 + 카오스 시뮬레이터 (`lab/verify/flight_sim.py`):** 5거래일(월–금) 스윙 캠페인을 실제 `prep → freeze → observer(10분 주기) → gateway(AF_UNIX) → DeliveryQueue → rehearsal SQLite → backup → analyze_week(이중가림) → telemetry` 파이프라인으로 실행하며 `open_krw` 누락(`last` 폴백 금지), NTP 벽시계 역행, `fresh_until` 만료 경보 유지, 거래정지/경고, 보호가 하향 거부, `stop_today` `[계좌경보]` 분리, 제출 후 타임아웃·수기주문 충돌·백업 복원을 모두 주입해 복구를 확인한다.
+4. **L4 · KIS 공식 계약 적대적 와이어 트윈 (`lab/verify/kis_wire_sim.py`):** KIS XLSX `20261201` TR/거래소코드/커서(`F/M` vs `D/E`)를 구현한 인메모리 적대적 KIS 서버에 대해 `TimeoutError`, `EGW00201`/`EGW00123`, 부분체결+취소, 커서 무한루프(`PaginationStalledError`), 체결량 역행(`ReconciliationRegressionError`), 변조/만료/회수/Kill-Switch 승인, 오프라인 네트워크 잠금(`LIVE_NETWORK_BLOCKED`) 8개 시나리오를 검증한다.
+5. **L5 · 과학적 반증·절제·민감도 엔진 (`lab/verify/ablation.py`):** `B0` 동일비중 보유부터 `S5` TAA 통합까지 6단계 변형을 5대 국면(상승장, 폭락장, 횡보장, 갭쇼크, 섹터순환) × 260거래일에서 수수료·슬리피지·매도세·호가단위를 반영해 비교하고, `MA ∈ {60,80,100,120,150,200}` 안정성 곡면과 차단 매매 반사실 R을 산출한다(선택적으로 로컬 캐시된 KIS 일봉이 있으면 `exploratory_small_sample_not_live_proof` 라벨로 보조 점검).
+6. **L6 · 적대적 보안·프롬프트 인젝션·배포 무결성 게이트 (`lab/verify/security_gate.py`):** 공시/뉴스/입력에 삽입된 10종 프롬프트 인젝션 페이로드가 `safe_evidence`·입력 검증·`SOUL.md` 경계를 뚫지 못함을 시험하고, `runtime/hermes/profile/config.yaml`, `operate/agy-ops.settings.json`, `runtime/ops/release.py`의 무비밀·무거래MCP·파일 완결성을 감사한다.
+7. **L7 · Qlib + `LGBMRanker` + QuantConnect LEAN 심층 교차검증 게이트 (`--deep`, `lab/verify/quant_gate.py`):** `.local/scenario-venv`(`pyqlib 0.9.7`, `lightgbm 4.7.0`)에서 Qlib `.bin` `1e-7` 라운드트립 정확성, Ridge 및 `LGBMRanker`의 purged split 미래정보 0 SHA-256 동치성, 그리고 rootless Docker QuantConnect LEAN(`--network=none`) 4전략(`trend`, `reversion`, `ridge`, `lgbm_ranker`) 동시 실행·캐시 재사용·`live_orders == 0`을 직접 실측한다.
+8. **L8 · 전 생태계 통합 검증 게이트 (`--deep`, `lab/verify/ecosystem_gate.py`):** `mnf_ingest → observer` PIT 브리지, 47필드 KIS WebSocket 스키마·재연결, Hermes Telegram `/invest` 방화벽·표현, 로컬 캐시 실 KIS 일봉×`mnf_structure`×`strategy_engine`, `kis-strategy`/`kis-code` 오프라인 MCP 카탈로그, `mnf_release` 타볼 순수 표준 라이브러리 추출 기동, 읽기 전용 `kis-investment-market.sock` 헬스, `hermes-gateway.service` 및 `tests/mnf_heartbeat_acceptance.py`까지 8대 실연동을 종단 검증한다.
 
 ---
 

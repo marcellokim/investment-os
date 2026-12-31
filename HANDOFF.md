@@ -1,35 +1,53 @@
-# Investment OS · HANDOFF (v2.1 Pre-Production Refactor Complete)
+# Investment OS · HANDOFF (v2.2 MNF 3대 분석 축 1000% 흡수 완료)
 
-- **최종 갱신**: 2026-12-29 KST
-- **정본 (변경 0줄 유지)**:
-  - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md)
-  - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md)
+- **최종 갱신**: 2026-12-31 KST (기준 커밋: `e69294c`)
+- **정본 상태 (v2.2 변경 0줄)**:
+  - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md) (`2026-12-28` CIO 승인 개정 반영 후 v2.2 변경 0줄)
+  - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md) (원본 변경 0줄 유지)
 - **과거 이력 아카이브 (M1–M3 상세)**: [docs/archive/HANDOFF-2026-12-milestone1-3.md](docs/archive/HANDOFF-2026-12-milestone1-3.md)
+- **주요 커밋 체인 (v2.2)**:
+  - `7c24116`: Phase 0–1 — `runtime/analysis/` 기반, 5년 전종목 PIT 저장소, 분봉 누적기, 텔레그램 번들/백로그 확장, `L6` AST 게이트
+  - `aca7907`: `ECOS_M2` 통계코드 수정(`161Y005/M/BBHS00`), Phase 2 — 시장국면·펀더멘털 Hard Gate 엔진
+  - `0ec7045`: Phase 3 — MNF 33기법 엔진, Scenario IR v1.1, 5년 PIT OOS 절제·ML Ranker
+  - `83936be`: Phase 4 — WS 링버퍼, 3-스크린 미시구조 삼각검증, 리포트 빌더, 일일 번들 배선, `L9` 11/11 게이트
+  - `e69294c`: Track A+B — Hermes 실프로필(`28`도구) 동기화, 텔레그램 `.md` 번들 실수신·멱등성 수정, **`T32+weekly_mtf` 승격**
 
 ## 1. 물리 2-Plane 아키텍처
 - **`runtime/`** (Hermes 실전 배포 전용, 순수 Python 3.12 stdlib + `python3-cryptography`, **`lab/` 역의존 0건 AST 강제**):
-  - `runtime/core/`: 공통 프리머티브(`common.py`), 분해된 원장(`ledger/`), 오프라인 잠금 계약(`kis_contract/`), 규칙·패턴·IR·전략·CLI(`mnf_cli.py`)
-  - `runtime/broker/`: 통합 KIS TLS/Fernet/PII 스크럽(`kis_transport.py`), AF_UNIX IPC(`ipc.py`), 시세/실행 데몬, 공개 WS(`kis_ws_daemon.py --until-kst 15:35`), `sync_local_daemons.sh`
-  - `runtime/ops/`: 수집(`ingest.py`, KRX `sector_leaders` + ECB + OpenDART), 분해된 준비(`mnf_prep/`), 원스톱 일일 파이프라인(`daily_pipeline.py`), 포맷터(`formatters.py`), 알림(`notify.py`, `DeliveryQueue` 멱등 DM), 배포(`release.py`, `FILES=("runtime", "operate/invest")`)
-  - `runtime/hermes/`: `mnf_mcp.py`(23개 읽기전용 도구), `kis_market_mcp.py`, 프로필 블루프린트(`profile/config.yaml`, `kis-exec: enabled: false`), 로컬 타이머(`systemd/invos-*.{service,timer}`, `install_user_timers.sh`)
+  - `runtime/analysis/` (순수 stdlib 9모듈 + `calibrated_registry.json`, `L6` `runtime_analysis_pure_stdlib_only` AST 강제): `__init__.py`, `schema.py`, `params.py`, `pit_reader.py`, `market_regime.py`(`MNF-MKT-001~035`), `fundamental.py`(`MNF-FND-001~031`, 지주사/금융업 폴백), `technical.py`(33기법 `T01..T33`+스윙 보완 3종, `T18`/`T24` `dedup_key="retest_prior_high"`, 확정 ISO 주봉 MTF), `microstructure.py`(3-스크린·허매수 필터·`TRIANGLE_MISMATCH_WAIT`), `report_builder.py`, `calibrated_registry.json`
+  - `runtime/core/`: 공통 프리머티브(`common.py`), 분해된 원장(`ledger/`), 오프라인 잠금 계약(`kis_contract/`), 규칙·패턴(`P01_P08_TO_TECHNIQUE_MAP`)·IR v1.1(`scenario_ir.py`)·`lessons_backlog.py`(`"analysis"` 영역·`severity`·`should_auto_spawn_backlog`)·CLI(`mnf_cli.py`)
+  - `runtime/broker/`: 통합 KIS TLS/Fernet/PII 스크럽(`kis_transport.py`), AF_UNIX IPC(`ipc.py`), 시세/실행 데몬, 공개 WS 링버퍼(`kis_ws_daemon.py`, `deque(maxlen=180)` 체결·`deque(maxlen=60)` 호가·`09:00–09:05` 시초봉·누적 VWAP), `sync_local_daemons.sh`
+  - `runtime/ops/`: 수집(`ingest.py`, `--macro` 옵트인), FRED 12+ECOS 6+OpenDART(`inputs.py`), 분봉 누적기(`minute_accumulator.py`), 준비(`mnf_prep/`), 원스톱 파이프라인(`daily_pipeline.py`), 포맷터(`formatters.py`), 알림(`notify.py`, `send_daily_bundle`/`send_backlog_alert`, `doc_key = f"{key}:doc"` 멱등성), 배포(`release.py`)
+  - `runtime/hermes/`: `mnf_mcp.py`(**28개** 읽기전용 도구), `kis_market_mcp.py`, 프로필 블루프린트(`profile/config.yaml`, `kis-exec: enabled: false`), 로컬 타이머(`systemd/invos-*.{service,timer}`, `install_user_timers.sh`)
 - **`lab/`** (`agy` 개발·연구·백테스트·검증 전용, 배포 패키지 제외):
-  - `lab/scenarios/`: Qlib/LEAN 데이터셋, `krx_dataset.py` v1 & v2(`KS11` 20/60SMA 국면 + 확정 ISO 주봉 20SMA MTF + `hybrid_swing`), [3년 OOS v2 리포트](lab/scenarios/krx-3y-oos-v2-2026-12-29.md)
-  - `lab/verify/`: `L1–L9` 자체 검증 게이트(`security_gate.py` AST 역의존 0건 + `kis-exec: enabled: false`, `ecosystem_gate.py` 네이티브 Hermes)
+  - `lab/scenarios/`: `krx_pit_5y.py`(7테이블 SQLite WAL + Qlib export), `oos_ablation_5y.py`, [5년 PIT 절제 리포트](lab/scenarios/krx-5y-pit-ablation-report.md), 기존 [3년 OOS v2 리포트](lab/scenarios/krx-3y-oos-v2-2026-12-29.md)
+  - `lab/verify/`: `L1–L6` 자체 검증 게이트(`security_gate.py` AST 역의존 0건 + `runtime_analysis_pure_stdlib_only` + `kis-exec: enabled: false`), `L9` 정합 게이트(`parity_gate.py`, **11/11 PASS**), `ecosystem_gate.py`
   - `lab/mcp/`: `kis_code_mcp.py`, `kis_strategy_mcp.py`, `kis_research_mcp.py`
-  - `lab/study/`: 투자 코퍼스·과거 사례·복기 문서
-- **삭제 완료 레거시**: `ops/hermes_mnf/`, `ops/systemd/mnf-hermes.service`, `operate/mnf`, `ops/kis_market_{update,enroll}_local.sh`, `ops/kis-investment-market-prepare.{service,timer}`, `CODEX_HANDOFF.md`, `research/smoke-test.md`.
+  - `lab/study/`: [연구 저널](lab/study/README.md), MNF 6,744편 정본 명세([mnf-ai-spec.md](lab/study/investor-methods/mnf-ai-spec.md), [mnf-ai-rules.json](lab/study/investor-methods/mnf-ai-rules.json)), [유료 데이터 피드 비교](lab/study/premium-data-feeds-comparison-2026-12-30.md)
 
 ## 2. 실측 완료 상태
-- **루트 데몬 전환 완료 (`2026-12-29 13:21 KST`)**: `runtime/broker/sync_local_daemons.sh` 실행 완료 (`credentials untouched`, `operator=marce uid=1000`). `kis-investment-market.service` (`market-read-only` ok) · `kis-investment-exec.service` (`account-read-only` ok, `dev_live_locked: true`, `order_authorized: false`, Gate D `balance` `50,000원`).
-- **원스톱 일일 파이프라인 (`runtime/ops/daily_pipeline.py`)**: 실데이터 `pre-open` 드라이런 PASS (`sector_leaders: ok`, `KOSPI/KOSDAQ: ok`, Gate D 읽기전용 `balance: ok cash=50000`, `OpenDART: 2건`, `order_authorized: False`).
-- **3년 KRX 30종목 OOS v2 재캘리브레이션** (`dataset_id: e2a9d5d3...`, 728거래일):
-  - `v1` (5봉 고정): `enabled=['P08']` (`+2.3319%`, win `60.0%`)
-  - `v2` (국면 + 확정 주봉 MTF + `hybrid_swing` 15봉): `enabled=['P07']` (`339`거래, `+1.4270%`, ex-top2 `+0.7264%`, `P08`은 `-4.7900%`로 반전 탈락)
-- **로컬 자동화 (원격 M5/M6는 CIO 요청으로 보류)**:
-  - `hermes-gateway.service` (`invos` 프로필): `runtime/` 경로 동기화, `mnf-observation` 23도구, `kis-exec: enabled: false` 잠금
-  - 사용자 타이머(`systemd --user`, `Persistent=false`): `invos-pre-open.timer` (평일 `08:30 KST`), `invos-post-close.timer` (평일 `15:45 KST`), `invos-ws-intraday.timer` (평일 `08:55–15:35 KST`)
-- **보안·검증**: SSH `PasswordAuthentication no`, `ingest.env`/`invos/.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, `kis-trading-mcp` 부재.
+- **5년 전종목 PIT DB (`.local/datasets/krx-pit-5y/pit.sqlite3`, `676 MB`, gitignored)**:
+  - `daily_ohlcv`: `3,210,955` rows (`2022-01-03` ~ `2026-12-29`, `1,220` 거래일)
+  - `symbols_meta`: `2,987` 종목 (상장폐지 `315`, 관리이력 `523`, 금융업 `41`)
+  - `index_ohlcv`: `6,201` rows (`KS11`, `KQ11`, `US500`, `IXIC`, `SOXX`)
+  - `financials_pit`: `103,547` rows (OCF 포함 `1,367`) · `corporate_events`: `113` rows
+  - `macro_pit`: `14,809` rows / `18` 계열 (FRED 12 = `10,955` + 한국은행 ECOS 6 = `3,854`, `ECOS_M2`=`161Y005/M/BBHS00`, 오류 `0`건)
+  - Qlib 내보내기: `.local/datasets/krx-pit-5y/qlib_csv`
+- **5년 PIT OOS 캘리브레이션 (`runtime/analysis/calibrated_registry.json`, `v2.2-5y-pit-2026-12-29`)**:
+  - 분할: IS `2022-01-03`~`2024-12-30` / embargo `15`봉 / OOS `2025-01-23`~`2026-12-29`
+  - 단독 33기법 전원 `REPORT_ONLY` (하락장 IS 필터 부재로 단독 승격 0건 — 과적합 차단)
+  - 12개 조합(`+weekly_mtf` / `+market_permit`) 재검증 결과 **`T32+weekly_mtf`** 유일 승격 (`routing_025r_10r`): IS `227`건 `+0.809%`, OOS `153`건 `+1.681%`, `ex-top2 +0.797%`, PF `1.43`, `+0.475R`
+  - G06 1R 포트폴리오 OOS 시뮬레이션 (`1억 원` 시작, 왕복 비용 `0.28%`): `1억 2,949만 원` (`+29.50%`, CAGR `+14.87%`, MDD `22.55%`, `123`건)
+  - ML Ranker (`HistGradientBoostingRegressor`, `libgomp.so.1` 미설치 시 자동 폴백): OOS RankIC `+0.0991`, RankICIR `+0.7316`, 5일 Long-Short `+1.153%` (`REPORT_ONLY`)
+- **Hermes 실프로필 (`~/.hermes/profiles/invos/`) & 운영 서비스**:
+  - `hermes-gateway.service`: `active`, `mnf-observation` MCP 도구 **28개** (`order_authorized: false`, `kis-exec: enabled: false`, `.env 0600`)
+  - 텔레그램 요약 + `.md` 풀 리포트 번들(`send_daily_bundle`, `doc_key = f"{key}:doc"` 멱등성) 실수신 검증 완료
+  - 사용자 타이머 **4개** 활성(`systemd --user`, `Persistent=false`): `invos-pre-open.timer` (`08:10 KST`), `invos-ws-intraday.timer` (`08:50 KST`), `invos-post-close.timer` (`15:50 KST`), `invos-minute-archive.timer` (`15:55 KST`)
+  - 루트 데몬: `kis-investment-market.{socket,service}` `active`, `kis-investment-exec.socket` `active` (`account-read-only` 전용, `dev_live_locked: true`, `order_authorized: false`)
+- **검증 현황**: `./operate/self-verify` (`L1–L6` PASS + `L6 runtime_analysis_pure_stdlib_only`), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, 테스트 파일 **39개**
+- **보안**: SSH `PasswordAuthentication no`, `ingest.env`/`invos/.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, `kis-trading-mcp` 부재
 
 ## 3. 다음 검증
-1. 다음 거래일 평일 `08:30` / `08:55` / `15:45 KST` 자동 실행 결과 및 Telegram DM 요약 수신 확인 (주문 권한 없음).
-2. 필요 시 `lab/scenarios/krx-3y-oos-v2-2026-12-29.md` 기반으로 `P07` 전용 `G06` 1R 사이징 포트폴리오 시뮬레이션 추가 검토.
+1. 다음 거래일 실장 자동 실행(`08:10` 장전 · `08:50` WS/`inspect_ws_triangle` · `15:50` 장후 `.md` 번들 · `15:55` 분봉 누적) 결과 및 텔레그램 수신 실측.
+2. `T32+weekly_mtf` 포워드 관찰 누적 및 장중 3-스크린(`TRIANGLE_MISMATCH_WAIT`/허매수 필터) 실측 점검.
+3. 유료 데이터 피드 전환 조건 점검([유료 데이터 피드 비교](lab/study/premium-data-feeds-comparison-2026-12-30.md)), 원격 VPS 이관(Gate H) 및 실거래(Gate E/F) 별도 CIO 승인 대기.
