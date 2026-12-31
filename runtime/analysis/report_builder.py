@@ -287,6 +287,71 @@ _VETO_KO: dict[str, str] = {
     "fakeout_multi_signal_block": "가짜돌파 징후 다수",
 }
 
+_TRIANGLE_KO: dict[str, str] = {
+    "TRIANGLE_ALIGNED": "3-스크린 상승 정렬",
+    "TRIANGLE_MISMATCH_WAIT": "3-스크린 불일치 · 대기",
+    "TRIANGLE_PARTIAL": "부분 정렬 · 관찰",
+    "HARD_BLOCKED": "실시간 차단(호가스프레드/정지)",
+    "NO_LIVE_WS_DATA": "실시간 체결·호가 미수신",
+}
+
+_OPENING_KO: dict[str, str] = {
+    "SETTLED_HOLD": "장초반 안착",
+    "FAKE_GAP_FADE": "허수 갭 후 밀림(주의)",
+    "OPENING_VOLATILE": "장초반 급등락",
+    "DEVELOPING": "방향성 형성 중",
+    "UNKNOWN": "미확인",
+}
+
+_SEV_KO: dict[int, str] = {
+    4: "🔴 생존위반(4)",
+    3: "🟠 규율위반(3)",
+    2: "🟡 개선권고(2)",
+    1: "⚪ 관찰(1)",
+}
+
+_BACKLOG_SEV_KO: dict[str, str] = {
+    "critical": "🔴 긴급",
+    "high": "🟠 높음",
+    "medium": "🟡 보통",
+    "low": "⚪ 낮음",
+}
+
+_BACKLOG_STATUS_KO: dict[str, str] = {
+    "proposed": "제안",
+    "accepted": "수락",
+    "implemented": "구현완료",
+    "rejected": "보류",
+}
+
+_TAPE_BIAS_KO: dict[str, str] = {
+    "BULLISH": "매수 우위",
+    "BEARISH": "매도 우위",
+    "ABSORPTION": "매물 흡수(정체 주의)",
+    "NEUTRAL": "중립",
+    "UNKNOWN": "미확인",
+}
+
+_OB_BIAS_KO: dict[str, str] = {
+    "BULLISH": "매수잔량 우위",
+    "BEARISH": "매도잔량 우위",
+    "SPOOF_TAINTED": "허수벽 감지(주의)",
+    "NEUTRAL": "중립",
+    "UNKNOWN": "미확인",
+}
+
+_ERROR_LABEL_KO: dict[str, str] = {
+    "M": "시장·업종",
+    "S": "종목 선정",
+    "P": "진입 위치",
+    "E": "진입 규율",
+    "R": "비중·위험",
+    "L": "손절·재진입",
+    "H": "보유 관리",
+    "T": "익절·보호",
+    "O": "운용 과정",
+}
+
 
 def _esc(val: Any) -> str:
     return _html.escape(str(val or ""), quote=True)
@@ -861,6 +926,944 @@ def build_executive_pre_open_card(
     }
 
 
+def build_symbol_research_markdown(
+    symbol: str,
+    *,
+    name: str = "",
+    cutoff_day: str = "",
+    price_krw: float | int = 0,
+    change_pct: float = 0.0,
+    quote_source: str = "pit_close",
+    fundamental: dict[str, Any] | None = None,
+    technical: dict[str, Any] | None = None,
+    structural_levels: dict[str, Any] | None = None,
+    research_capital_krw: int = 10_000_000,
+    real_cash_krw: int = 0,
+    risk_r: float = 0.5,
+    sector_name: str = "",
+    market: str = "",
+    is_promoted: bool = False,
+    veto_reasons_korean: list[str] | None = None,
+) -> str:
+    """Build an institutional single-stock equity research Markdown report (pure stdlib)."""
+    sym = str(symbol).strip()
+    sname = name.strip() if name else sym
+    lbl = f"{sname}({sym})" if sname != sym else sym
+    fnd = fundamental if isinstance(fundamental, dict) else {}
+    f_ev = fnd.get("evidence") or {}
+    q = f_ev.get("company_quality") or {}
+    val_obj = f_ev.get("valuation") or {}
+    mult = val_obj.get("multiples") or {}
+    dil = f_ev.get("dilution_counts") or {}
+    lp = f_ev.get("latest_period") or {}
+    ev4 = f_ev.get("event_4part_packet") or {}
+    tec = technical if isinstance(technical, dict) else {}
+    t_ev = tec.get("evidence") or {}
+    mtf = t_ev.get("mtf_3role") or {}
+    b10 = t_ev.get("breakout_10s") or {}
+    fk7 = t_ev.get("fakeout_7") or {}
+    pbv = t_ev.get("pbv_zones") or {}
+    lvl = structural_levels if isinstance(structural_levels, dict) else {}
+
+    cur_px = float(price_krw or 0)
+    ec = int(lvl.get("entry_cap_krw") or round(cur_px))
+    sp = int(lvl.get("protect_stop_krw") or 0)
+    tp = int(lvl.get("target_1_krw") or 0)
+    eff_mkt = market or str(f_ev.get("market") or "-")
+    src_ko = "실시간 KIS" if quote_source == "live_kis" else "PIT 종가"
+    veto_list = list(veto_reasons_korean or [])
+    if veto_list:
+        tier_tag = "주의 · 진입 차단"
+    elif is_promoted:
+        tier_tag = "승격 후보 · T32+주봉MTF"
+    else:
+        tier_tag = "참고 · 관찰 전용"
+
+    mtf_raw = str(mtf.get("status") or "UNCONFIRMED")
+    mtf_ko = _MTF_KO.get(mtf_raw, "주봉 확인 중")
+    fnd_ko = "통과" if fnd.get("verdict") != "HARD_VETO" else "주의(재무 차단)"
+    canon_ids = list(t_ev.get("canonical_matched_ids") or [])
+    canon_ko = ", ".join(_TECH_KO.get(str(tid), str(tid)) for tid in canon_ids) or "없음"
+    b10_items = b10.get("items") or {}
+    b10_pass = b10.get("passed_count")
+    b10_tot = b10.get("total", 10)
+    active_fk_raw = list(fk7.get("active_signals") or [])
+    active_fk = [_FAKEOUT_7_KO.get(str(x), str(x)) for x in active_fk_raw]
+
+    def _pct_vs_cur(px: float | int) -> str:
+        if cur_px <= 0 or not px:
+            return "-"
+        return f"{(float(px) / cur_px - 1.0) * 100.0:+.1f}%"
+
+    per_v = mult.get("per")
+    pbr_v = mult.get("pbr")
+    high_val = (isinstance(per_v, (int, float)) and per_v > 40) or (isinstance(pbr_v, (int, float)) and pbr_v > 5)
+    air_below = [
+        ap for ap in (pbv.get("air_pockets") or [])
+        if isinstance(ap, dict) and float(ap.get("high") or 0) <= cur_px and (sp <= 0 or float(ap.get("high") or 0) >= sp * 0.90)
+    ]
+
+    checks: list[str] = []
+    if veto_list:
+        checks.append(f"차단 사유: {', '.join(veto_list)}")
+    if high_val:
+        checks.append(f"고밸류 프리미엄 구간 (PER {_fmt_num(per_v, '배', 1)} · PBR {_fmt_num(pbr_v, '배', 1)})")
+    if active_fk:
+        checks.append(f"가짜돌파 징후 {len(active_fk)}건 ({', '.join(active_fk[:2])})")
+    if air_below:
+        ap0 = air_below[-1]
+        checks.append(f"하단 에어포켓 `{int(ap0['low']):,}~{int(ap0['high']):,}원` (폭 {ap0.get('width_pct')}%)")
+
+    fs_label = "연결(CFS)" if lp.get("fs_div") == "CFS" else str(lp.get("fs_div") or "미확인")
+    cons_status = (ev4.get("expectation") or {}).get("status", "MISSING")
+    dcf_reason = (val_obj.get("dcf_3scenario") or {}).get("reason", "ok")
+    sec_meta = f"{eff_mkt} · {sector_name}" if sector_name else eff_mkt
+
+    md: list[str] = [
+        f"# Investment OS · 종목 심층 리서치 — {lbl}",
+        "",
+        f"**기준일:** `{cutoff_day or '미확인'}` | **시세 출처:** `{src_ko}` | **시장·업종:** `{sec_meta}` | **운용 권한:** 무주문 연구 모드 (`order_authorized: false`)",
+        "",
+        "---",
+        "",
+        "## 1. Executive Summary — 종목 핵심 진단",
+        "",
+        f"- **종합 등급:** **{tier_tag}**",
+        f"- **현재가:** **`{_fmt_krw_plain(cur_px)}`** ({change_pct:+.2f}%) · 진입상한 `{_fmt_krw_plain(ec)}` · 구조손절 `{_fmt_krw_plain(sp)}` · 1차목표 `{_fmt_krw_plain(tp)}`",
+        f"- **3중 타임프레임:** **{mtf_ko}** (확정 주봉 `{mtf.get('completed_weeks_used', '-')}주`) · 재무 **{fnd_ko}**",
+        f"- **구조 점수:** 10초 돌파 체크 **`{b10_pass if b10_pass is not None else '-'}/{b10_tot}`** · 가짜돌파 징후 **`{fk7.get('count', len(active_fk))}/7`**",
+        f"- **포착 기법:** {canon_ko}",
+        "",
+    ]
+    if checks:
+        md.append(f"> **⚠️ 핵심 체크:** {' · '.join(checks)}.")
+        md.append("")
+    else:
+        md.append("> **✅ 핵심 체크:** 재무 차단·고밸류·가짜돌파 다중 경보 없음. 가격 구조와 비중 규율을 준수하세요.")
+        md.append("")
+
+    # Section 2: 3-branch price scenario
+    md.extend([
+        "---",
+        "",
+        "## 2. 3분기 가격 시나리오 (강화 / 예상 / 무효화)",
+        "",
+        "| 시나리오 | 가격 | 현재가 대비 | 대응 원칙 |",
+        "| --- | ---: | ---: | --- |",
+        f"| **강화** (1차 목표 2.5R) | {_fmt_krw_plain(tp)} | {_pct_vs_cur(tp)} | 분할 익절 검토 · 잔여 물량 추세 추적 |",
+        f"| **예상** (진입 상한) | {_fmt_krw_plain(ec)} | {_pct_vs_cur(ec)} | 상한 초과 추격 금지 · 돌파 안착 확인 |",
+        f"| **현재가** (기준) | {_fmt_krw_plain(cur_px)} | +0.0% | 실시간 체결·호가 정합성 확인 |",
+        f"| **무효화** (구조 손절) | {_fmt_krw_plain(sp)} | {_pct_vs_cur(sp)} | 종가 하향 이탈 시 셋업 폐기 · 방어 우선 |",
+        "",
+    ])
+
+    # Section 3: OpenDART PIT Fundamentals & Valuation
+    val_note = "⚠️ **고밸류 프리미엄 구간** — 변동성 유의" if high_val else ("밸류에이션 부담 보통 수준" if isinstance(per_v, (int, float)) and per_v > 0 else "밸류에이션 산출 정보 부족")
+    md.extend([
+        "---",
+        "",
+        f"## 3. 펀더멘털 & 밸류에이션 (OpenDART PIT · `{lp.get('bsns_year', '-')}년` {fs_label})",
+        "",
+        f"공시 접수일: `{lp.get('rcept_dt', '미확인')}` · {val_note}",
+        "",
+        "| 항목 | 수치 | 해석 / 비고 |",
+        "| --- | ---: | --- |",
+        f"| 매출 성장률 (YoY) | {_fmt_num(q.get('rev_yoy_pct'), '%', 1, signed=True)} | 외형 성장 탄력 |",
+        f"| 영업이익률 | {_fmt_num(q.get('operating_margin_pct'), '%', 1)} | 본업 수익성 |",
+        f"| 부채비율 | {_fmt_num(q.get('debt_ratio_pct'), '%', 1)} | 재무 레버리지 안전도 |",
+        f"| ROE 프록시 | {_fmt_num(q.get('roe_proxy_pct'), '%', 2)} | 자본 효율성 |",
+        f"| 희석 이벤트 (1년 / 2년) | {dil.get('days_365', 0)}건 / {dil.get('days_730', 0)}건 | CB·BW·유상증자 오버행 |",
+        f"| PER | {_fmt_num(mult.get('per'), '배', 1)} | 이익 대비 주가 배수 |",
+        f"| PBR | {_fmt_num(mult.get('pbr'), '배', 1)} | 순자산 대비 주가 배수 |",
+        f"| PSR | {_fmt_num(mult.get('psr'), '배', 1)} | 매출 대비 주가 배수 |",
+        "",
+        f"- **결측 고지:** 컨센서스(`{cons_status}`), FCF(`{dcf_reason}`), 업종 중앙값 미연결",
+        "",
+    ])
+
+    # Section 4: Technicals, 10s breakout checklist, 7 fakeout signals, PBV
+    md.extend([
+        "---",
+        "",
+        "## 4. 기술적 구조 · 10초 돌파 체크 · 가짜돌파 · 매물대(PBV)",
+        "",
+        f"- **3중 타임프레임:** 확정 주봉 `{mtf.get('completed_weeks_used', '-')}주` · 일봉 `{mtf.get('middle_tf_daily', '-')}` · 진입 `{mtf.get('lower_tf_entry', '-')}` (`{mtf_raw}`)",
+        f"- **포착 기법:** {canon_ko}",
+        "",
+        "### 10초 돌파 체크리스트 (전체 10항목)",
+        "",
+        "| # | 점검 항목 | 결과 |",
+        "| :---: | --- | :---: |",
+    ])
+    for idx, (k, label_ko) in enumerate(_BREAKOUT_10S_KO.items(), 1):
+        md.append(f"| {idx} | {label_ko} | {_bool_badge(b10_items.get(k))} |")
+
+    md.extend([
+        "",
+        "### 가짜돌파 7징후 점검표",
+        "",
+        "| # | 징후 항목 | 상태 |",
+        "| :---: | --- | :---: |",
+    ])
+    active_fk_set = {str(x) for x in active_fk_raw}
+    for idx, (k, label_ko) in enumerate(_FAKEOUT_7_KO.items(), 1):
+        state = "⚠️ 감지" if k in active_fk_set else "✅ 정상"
+        md.append(f"| {idx} | {label_ko} | {state} |")
+
+    air_str = (
+        f"⚠️ 하단 거래공백(에어포켓) 존재: `{int(air_below[-1]['low']):,}~{int(air_below[-1]['high']):,}원` (폭 {air_below[-1].get('width_pct')}%)"
+        if air_below else "손절선 직하 뚜렷한 거래공백 없음"
+    )
+    md.extend([
+        "",
+        "### 매물대(PBV) 구조",
+        "",
+        f"- **최대 거래 가격대 (POC):** **`{_fmt_krw_plain(pbv.get('poc_price'))}`**",
+        f"- **에어포켓 점검:** {air_str}",
+        "",
+    ])
+
+    # Section 5: Multi-R sizing comparison table
+    per_share_risk = max(1, ec - sp)
+    pos_cap_krw = int(research_capital_krw * 0.25)
+    md.extend([
+        "---",
+        "",
+        "## 5. 다중 리스크(R) 사이징 비교표",
+        "",
+        f"연구자본 `{_fmt_krw_plain(research_capital_krw)}` · 정본 `1R = 1.5%` · 단일종목 상한 `25%` (`{_fmt_krw_plain(pos_cap_krw)}`) · Gate D 실계좌 `{_fmt_krw_plain(real_cash_krw)}`",
+        "",
+        "| 리스크 단계 | 허용손실 | 주당위험 | 연구 수량 | 매수금(비중) | 최대손실 | 실계좌 수량 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    cap_bound_notes: list[str] = []
+    for r_tier, r_desc in ((0.25, "보수"), (0.50, "기본"), (1.00, "표준")):
+        budget = int(research_capital_krw * 0.015 * r_tier)
+        qr, lr, cr = _calc_shares(research_capital_krw, r_tier, ec, sp)
+        wt = (cr / research_capital_krw * 100.0) if research_capital_krw > 0 else 0.0
+        q_real, _, _ = _calc_shares(real_cash_krw, r_tier, ec, sp) if real_cash_krw > 0 else (0, 0, 0)
+        real_cell = f"{q_real}주" if q_real > 0 else "부족"
+        by_risk = budget // per_share_risk if ec > 0 else 0
+        by_cap = pos_cap_krw // ec if ec > 0 else 0
+        mark = " *" if by_risk > by_cap and ec > 0 else ""
+        if mark:
+            cap_bound_notes.append(f"{r_tier:.2f}R")
+        marker_cur = " **(선택)**" if abs(r_tier - float(risk_r)) < 0.01 else ""
+        md.append(
+            f"| {r_tier:.2f}R ({r_desc}){marker_cur} | {_fmt_krw_plain(budget)} | {_fmt_krw_plain(per_share_risk)} | "
+            f"**{qr}주**{mark} | {_fmt_krw_plain(cr)} ({wt:.1f}%) | {_fmt_krw_plain(lr)} | {real_cell} |"
+        )
+    if cap_bound_notes:
+        md.append("")
+        md.append(f"> `*` 표시 구간({', '.join(cap_bound_notes)})은 **단일종목 비중 상한(25%)**이 먼저 적용되어 수량이 제한되었습니다.")
+    md.append("")
+
+    # Section 6: Audit trail & missing fields
+    rules = list(dict.fromkeys([*(fnd.get("rule_ids") or []), *(tec.get("rule_ids") or [])]))
+    missing = list(dict.fromkeys([*(fnd.get("missing_fields") or []), *(tec.get("missing_fields") or [])]))
+    md.extend([
+        "---",
+        "",
+        "## 6. 감사 추적 & 결측 고지",
+        "",
+        f"- **적용 규칙 ID:** `{', '.join(str(r) for r in rules[:20]) if rules else '없음'}`",
+        f"- **결측 항목:** `{', '.join(str(m) for m in missing[:15]) if missing else '없음'}`",
+        "",
+        "> **고지:** 본 리포트는 로컬 읽기 전용 KIS·KRX·OpenDART PIT 데이터 기반 연구·모니터링 자료입니다. **실주문 권한은 없습니다 (`order_authorized: false`).**",
+        "",
+    ])
+    return "\n".join(md)
+
+
+def build_symbol_inspect_card(
+    symbol: str,
+    *,
+    name: str = "",
+    cutoff_day: str = "",
+    price_krw: float | int = 0,
+    change_pct: float = 0.0,
+    quote_source: str = "pit_close",
+    fundamental: dict[str, Any] | None = None,
+    technical: dict[str, Any] | None = None,
+    structural_levels: dict[str, Any] | None = None,
+    research_capital_krw: int = 10_000_000,
+    real_cash_krw: int = 0,
+    sector_name: str = "",
+    market: str = "",
+    is_promoted: bool = False,
+    veto_reasons_korean: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build 390px mobile tree HTML card + brokerage-grade .md for 1-shot symbol inspection."""
+    sym = str(symbol).strip()
+    sname = name.strip() if name else sym
+    fnd = fundamental if isinstance(fundamental, dict) else {}
+    f_ev = fnd.get("evidence") or {}
+    q = f_ev.get("company_quality") or {}
+    mult = ((f_ev.get("valuation") or {}).get("multiples")) or {}
+    tec = technical if isinstance(technical, dict) else {}
+    t_ev = tec.get("evidence") or {}
+    mtf = t_ev.get("mtf_3role") or {}
+    b10 = t_ev.get("breakout_10s") or {}
+    fk7 = t_ev.get("fakeout_7") or {}
+    lvl = structural_levels if isinstance(structural_levels, dict) else {}
+    veto_list = list(veto_reasons_korean or [])
+
+    if veto_list:
+        icon, signal_ko = "🔴", "주의 · 보류"
+    elif is_promoted:
+        icon = "🟢"
+        prom = list(t_ev.get("routing_promoted_ids") or [])
+        signal_ko = _TECH_KO.get(str(prom[0]), "승격 후보") if prom else "승격 후보"
+    else:
+        icon, signal_ko = "🟡", "참고 · 관찰"
+
+    mtf_ko = _MTF_KO.get(str(mtf.get("status") or "UNCONFIRMED"), "주봉 확인 중")
+    fnd_ko = "통과" if fnd.get("verdict") != "HARD_VETO" else "주의(재무 차단)"
+    src_ko = "실시간 KIS" if quote_source == "live_kis" else "PIT 종가"
+    ec = int(lvl.get("entry_cap_krw") or round(float(price_krw or 0)))
+    sp = int(lvl.get("protect_stop_krw") or 0)
+    tp = int(lvl.get("target_1_krw") or 0)
+    qr, _lr, _cr = _calc_shares(research_capital_krw, 0.5, ec, sp) if ec > 0 and sp > 0 else (0, 0, 0)
+
+    sub_parts = [f"등급: <b>{_esc(signal_ko)}</b>"]
+    if sector_name:
+        sub_parts.append(_esc(sector_name))
+
+    lines = [
+        f"<b>{icon} {_esc(sname)}</b> <code>{_esc(sym)}</code> · <b>{_fmt_krw_plain(price_krw)}</b> ({change_pct:+.1f}%)",
+        " · ".join(sub_parts),
+        "",
+        "<b>📊 핵심 구조</b>",
+        f"└ 추세 {_esc(mtf_ko)} · 재무 {_esc(fnd_ko)}",
+        f"└ 돌파체크 <code>{b10.get('passed_count', '-')}/{b10.get('total', 10)}</code> · 가짜돌파 <code>{fk7.get('count', 0)}/7</code>",
+    ]
+    val_parts: list[str] = []
+    if q.get("rev_yoy_pct") is not None:
+        val_parts.append(f"매출 {_fmt_num(q.get('rev_yoy_pct'), '%', 1, signed=True)}")
+    if mult.get("per") is not None:
+        val_parts.append(f"PER {_fmt_num(mult.get('per'), '배', 1)}")
+    if mult.get("pbr") is not None:
+        val_parts.append(f"PBR {_fmt_num(mult.get('pbr'), '배', 1)}")
+    if val_parts:
+        lines.append(f"└ {' · '.join(val_parts)}")
+
+    lines.extend([
+        "",
+        "<b>🎯 가격 구조</b>",
+        f"└ 상한 <code>{ec:,}</code> · 손절 <code>{sp:,}</code> ({lvl.get('stop_pct', 0):+.1f}%)",
+        f"└ 목표 <code>{tp:,}</code> ({lvl.get('target_pct', 0):+.0f}%) · 연구(0.5R) <b>{qr}주</b>",
+    ])
+    if veto_list:
+        lines.extend(["", f"<blockquote>⚠️ 차단 사유: {_esc(', '.join(veto_list))}</blockquote>"])
+    lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · {_esc(cutoff_day or '미확인')} · {_esc(src_ko)}</blockquote>"])
+
+    detail_markdown = build_symbol_research_markdown(
+        sym,
+        name=sname,
+        cutoff_day=cutoff_day,
+        price_krw=price_krw,
+        change_pct=change_pct,
+        quote_source=quote_source,
+        fundamental=fnd,
+        technical=tec,
+        structural_levels=lvl,
+        research_capital_krw=research_capital_krw,
+        real_cash_krw=real_cash_krw,
+        sector_name=sector_name,
+        market=market,
+        is_promoted=is_promoted,
+        veto_reasons_korean=veto_list,
+    )
+    return {
+        "html_text": "\n".join(lines),
+        "detail_markdown": detail_markdown,
+        "order_authorized": False,
+    }
+
+
+def build_post_close_detail_markdown(
+    report: dict[str, Any],
+    *,
+    market_envelope: dict[str, Any] | None = None,
+    symbol_names: dict[str, str] | None = None,
+) -> str:
+    """Build STRICTLY DUAL-BLIND post-close process review Markdown (NO PnL/returns/totals)."""
+    day = str(report.get("day") or "")
+    obs = str(report.get("observed_at") or "")
+    hhmm = obs[11:16] if len(obs) >= 16 else "15:45"
+    acct = report.get("account") or {}
+    fills = report.get("daily_fills") or {}
+    names = dict(symbol_names or {})
+    m_ev = (market_envelope or {}).get("evidence") or {}
+    macro = m_ev.get("macro_7step") or {}
+    gate5 = m_ev.get("chart_last_5step_gate") or {}
+    regime_ko = _regime_label_ko(market_envelope)
+
+    md: list[str] = [
+        f"# Investment OS · 장후 과정 복기 리포트 ({day} · 이중가림)",
+        "",
+        f"**발행 시각:** `{day} {hhmm} KST` | **모드:** 이중가림 (과정 우선) | **운용 권한:** 무주문 연구 모드 (`order_authorized: false`)",
+        "",
+        "---",
+        "",
+        "## 1. Executive Summary — 장후 과정 복기 (이중가림)",
+        "",
+        f"- **시장 국면:** **{regime_ko}**",
+        f"- **보유 현황:** `{acct.get('holding_count', 0) if acct.get('status') == 'ok' else '미확인'}`종목 (보호 조건 점검 대기)",
+        f"- **당일 체결:** 주문 `{fills.get('tot_ord_qty', 0) if fills.get('status') == 'ok' else '미확인'}주` · 체결 `{fills.get('tot_ccld_qty', 0) if fills.get('status') == 'ok' else '미확인'}주` (`{fills.get('row_count', 0) if fills.get('status') == 'ok' else 0}`건)",
+        "- **성과 지표:** 🔒 과정 확정 후 공개",
+        "",
+        "> 🔒 **이중가림 원칙:** 손익·수익률·평가합계·지수 등락률은 **과정 확정 직후** 공개됩니다. 결과 편향 없이 계획 준수 여부만 먼저 판단하세요.",
+        "",
+    ]
+
+    # Section 2: Structural market check (no index change_pct!)
+    md.extend(["---", "", "## 2. 마감 시장 구조 점검 (손익 비노출)", ""])
+    if gate5:
+        md.extend([
+            "### Chart-Last 5단계 시장 허가 점검표",
+            "",
+            "| 단계 | 점검 항목 | 결과 |",
+            "| :---: | --- | :---: |",
+            f"| 1 | 지수 방향성 | {_bool_badge(gate5.get('1_index_direction'))} |",
+            f"| 2 | 거래대금 유입 | {_bool_badge(gate5.get('2_turnover_flow'))} |",
+            f"| 3 | 업종 지속성 | {_bool_badge(gate5.get('3_sector_persistence'))} |",
+            f"| 4 | 대장주 유지 | {_bool_badge(gate5.get('4_leader_retention'))} |",
+            f"| 5 | **최종 진입 게이트** | **{_bool_badge(gate5.get('5_chart_entry_allowed'), '✅ 개방', '🔒 잠김(보수)')}** |",
+            "",
+        ])
+    if macro:
+        style_ko = _STYLE_KO.get(str(macro.get("6_favored_style_sector") or ""), str(macro.get("6_favored_style_sector") or "미확인"))
+        fx_ko = _FX_PRESSURE_KO.get(str((macro.get("4_fx_and_flows") or {}).get("pressure") or ""), "중립")
+        md.extend([
+            f"- **매크로 스타일 / 환율 압력:** **{style_ko}** · {fx_ko}",
+            "",
+        ])
+    if not gate5 and not macro:
+        md.extend(["- 마감 시장 국면 세부 데이터 미연결 (기본 상태 확인 중)", ""])
+
+    # Section 3: Holdings & fills process table (PnL strictly masked)
+    md.extend(["---", "", "## 3. 보유 · 체결 과정 점검표 (손익 마스킹)", ""])
+    holdings = (acct.get("holdings") or []) if acct.get("status") == "ok" else []
+    if holdings:
+        md.extend([
+            "| 종목 | 수량 | 보호 점검 | 손익 |",
+            "| --- | ---: | :---: | :---: |",
+        ])
+        for h in holdings[:10]:
+            sym = str(h.get("symbol") or "")
+            lbl = _label(sym, names) if sym else str(h.get("name") or "미확인")
+            md.append(f"| **{lbl}** | {h.get('qty', '-')}주 | 대기 | 🔒 확정 후 공개 |")
+    else:
+        md.append("- 보유 종목 없음 (현금 비중 유지 · 보호선 위반 없음)")
+    md.extend([
+        "",
+        "| 구분 | 주문 수량 | 체결 수량 | 건수 | 평가합계 |",
+        "| --- | ---: | ---: | ---: | :---: |",
+        f"| 당일 대사 | {fills.get('tot_ord_qty', 0) if fills.get('status') == 'ok' else '-'}주 | "
+        f"{fills.get('tot_ccld_qty', 0) if fills.get('status') == 'ok' else '-'}주 | "
+        f"{fills.get('row_count', 0) if fills.get('status') == 'ok' else 0}건 | 🔒 확정 후 공개 |",
+        "",
+    ])
+
+    # Section 4: 4 MNF discipline check bullets & audit trail
+    rules = (market_envelope.get("rule_ids") or []) if isinstance(market_envelope, dict) else []
+    md.extend([
+        "---",
+        "",
+        "## 4. 과정 자가점검 & 감사 추적",
+        "",
+        "- **① 사전 계획 준수:** 진입 상한·손절선을 장중에 임의로 변경하지 않았는가?",
+        "- **② 비중·위험 규율:** 정본 `1R = 1.5%` 및 단일종목 `25%` 상한을 지켰는가?",
+        "- **③ 뇌동매매 배제:** 미승격 종목 추격·감정적 재진입이 없었는가?",
+        "- **④ 복기 정직성:** 결과 수익/손실과 무관하게 과정 이탈을 기록했는가?",
+        "",
+        f"- **적용 규칙 ID:** `{', '.join(str(r) for r in rules[:15]) if rules else 'MNF-REV-BLIND'}`",
+        "",
+        "> **고지:** 본 문서는 이중가림 과정 복기 자료이며 실주문 권한이 없습니다 (`order_authorized: false`).",
+        "",
+    ])
+    return "\n".join(md)
+
+
+def build_post_close_reveal_markdown(
+    report: dict[str, Any],
+    *,
+    symbol_names: dict[str, str] | None = None,
+    adherence_label: str = "계획 준수",
+    note: str = "",
+) -> str:
+    """Build unlocked post-close performance report Markdown sent AFTER process confirmation."""
+    day = str(report.get("day") or "")
+    indices = report.get("indices") or {}
+    acct = report.get("account") or {}
+    fills = report.get("daily_fills") or {}
+    names = dict(symbol_names or {})
+
+    md: list[str] = [
+        f"# Investment OS · 장후 성과 공개 리포트 ({day})",
+        "",
+        f"**과정 판정:** `{adherence_label}` | **운용 권한:** 무주문 연구 모드 (`order_authorized: false`)",
+        "",
+        "---",
+        "",
+        "## 1. 장후 성과 요약",
+        "",
+        f"- **확정 과정:** **{adherence_label}**" + (f" (메모: {note})" if note else ""),
+    ]
+    if acct.get("status") == "ok":
+        md.append(f"- **실계좌 평가합계:** **`{_fmt_krw_plain(acct.get('total_eval_krw'))}`** · 예수금 `{_fmt_krw_plain(acct.get('cash_krw'))}`")
+    else:
+        md.append("- **실계좌:** 조회 불가")
+    md.extend(["", "---", "", "## 2. 마감 지수 현황표", "", "| 지수 | 종가 | 등락률 |", "| --- | ---: | ---: |"])
+    for mkt in ("KOSPI", "KOSDAQ"):
+        info = indices.get(mkt) or {}
+        if info.get("status") == "ok":
+            md.append(f"| **{mkt}** | {_fmt_index_level(info.get('index_level'))} | {_fmt_signed_pct(info.get('change_pct'))} |")
+        else:
+            md.append(f"| **{mkt}** | 미확인 | - |")
+
+    md.extend(["", "---", "", "## 3. 보유 종목 평가손익 · 대사표", ""])
+    holdings = (acct.get("holdings") or []) if acct.get("status") == "ok" else []
+    if holdings:
+        md.extend(["| 종목 | 수량 | 평가손익률 |", "| --- | ---: | ---: |"])
+        for h in holdings[:10]:
+            sym = str(h.get("symbol") or "")
+            lbl = _label(sym, names) if sym else str(h.get("name") or "미확인")
+            md.append(f"| **{lbl}** | {h.get('qty', '-')}주 | {h.get('eval_pnl_pct', '-')}% |")
+    else:
+        md.append("- 보유 종목 없음")
+
+    md.extend([
+        "",
+        "---",
+        "",
+        "## 4. 당일 주문·체결 대사 & 고지",
+        "",
+        f"- **주문 / 체결:** `{fills.get('tot_ord_qty', 0) if fills.get('status') == 'ok' else '-'}주` / `{fills.get('tot_ccld_qty', 0) if fills.get('status') == 'ok' else '-'}주` (`{fills.get('row_count', 0) if fills.get('status') == 'ok' else 0}`건)",
+        "",
+        "> **고지:** 본 리포트는 과정 확정 이후 공개된 대사 자료입니다. **실주문 권한은 없습니다 (`order_authorized: false`).**",
+        "",
+    ])
+    return "\n".join(md)
+
+
+def build_intraday_alert_markdown(
+    alert_event: dict[str, Any],
+    *,
+    symbol_names: dict[str, str] | None = None,
+    frozen_plan: dict[str, Any] | None = None,
+    ws_triangle: dict[str, Any] | None = None,
+    quote: dict[str, Any] | None = None,
+    ws_snapshot: dict[str, Any] | None = None,
+) -> str:
+    """Build institutional intraday exception report Markdown with WS 3-screen triangle."""
+    kind = str(alert_event.get("kind") or "info")
+    sym = str(alert_event.get("symbol") or "")
+    lbl = _label(sym, symbol_names) if sym else "시장 전체"
+    severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "ws_stale"} else "info"))
+    sev_ko = "긴급(알림음 ON)" if severity == "urgent" else "참고(무음)"
+    msg = str(alert_event.get("message") or "장중 상태 변동 감지")
+    px_raw = alert_event.get("price_krw") if alert_event.get("price_krw") is not None else (quote or {}).get("price_krw")
+    cur_px = float(px_raw) if px_raw not in (None, "") else 0.0
+    kind_ko = {
+        "holding_stop": "보유 보호 경보",
+        "entry_trigger": "진입 조건 충족",
+        "vi_alert": "VI 변동성 알림",
+        "ws_stale": "실시간 시세 지연",
+    }.get(kind, "장중 참고 변화")
+
+    def _dist_str(ref_px: Any) -> str:
+        try:
+            rp = float(ref_px)
+            if cur_px <= 0 or rp <= 0:
+                return "-"
+            return f"{(cur_px / rp - 1.0) * 100.0:+.2f}%"
+        except (ValueError, TypeError):
+            return "-"
+
+    md: list[str] = [
+        f"# Investment OS · 장중 경보 리포트 — {lbl}",
+        "",
+        f"**경보 유형:** `{kind_ko}` | **심각도:** `{sev_ko}` | **운용 권한:** 무주문 연구 모드 (`order_authorized: false`)",
+        "",
+        "---",
+        "",
+        "## 1. Executive Summary — 장중 경보 요약",
+        "",
+        f"- **대상:** **{lbl}**",
+        f"- **유형 / 심각도:** **{kind_ko}** · {sev_ko}",
+        f"- **현재가:** **`{_fmt_krw_plain(cur_px) if cur_px > 0 else '미확인'}`**",
+        f"- **발생 사유:** {msg}",
+        "",
+        "> ⚠️ **대응 원칙:** 급박한 장중에도 사전 동결 계획과 3-스크린(차트·체결·호가) 정합성 확인 전 뇌동 대응을 금지합니다.",
+        "",
+        "---",
+        "",
+        "## 2. 실시간 시세 · VI · 동결 계획 대비 위치",
+        "",
+        "| 항목 | 수치 | 현재가 대비 거리 |",
+        "| --- | ---: | ---: |",
+        f"| 현재가 | {_fmt_krw_plain(cur_px) if cur_px > 0 else '미확인'} | 기준 |",
+    ]
+    if quote and quote.get("change_pct") is not None:
+        md.append(f"| 전일 대비 등락률 | {_fmt_signed_pct(quote.get('change_pct'))} | - |")
+    if quote is not None:
+        md.append(f"| VI 상태 | {'⚠️ 발동 중' if quote.get('vi_active') else '정상'} | - |")
+    if isinstance(frozen_plan, dict) and frozen_plan:
+        ec = frozen_plan.get("entry_cap_krw")
+        sp = frozen_plan.get("protect_stop_krw")
+        tp = frozen_plan.get("target_1_krw")
+        md.append(f"| 동결 진입 상한 | {_fmt_krw_plain(ec)} | {_dist_str(ec)} |")
+        md.append(f"| 동결 구조 손절 | {_fmt_krw_plain(sp)} | {_dist_str(sp)} |")
+        md.append(f"| 동결 1차 목표 | {_fmt_krw_plain(tp)} | {_dist_str(tp)} |")
+    else:
+        md.append("| 동결 계획 | 연결 없음 | - |")
+    if isinstance(ws_snapshot, dict):
+        age = ws_snapshot.get("age_seconds")
+        stale_txt = "지연(stale)" if ws_snapshot.get("stale") else "정상"
+        md.append(f"| WS 스냅샷 상태 | {ws_snapshot.get('status', '-')} ({stale_txt}) | {f'{age}초 전' if age is not None else '-'} |")
+
+    # Section 3: WS 3-screen triangle
+    md.extend(["", "---", "", "## 3. 실시간 3-스크린 삼각 검증 (Chart × Tape × Orderbook)", ""])
+    if isinstance(ws_triangle, dict):
+        tri_ev = ws_triangle.get("evidence") or {}
+        tri_status = str(tri_ev.get("triangle_status") or "NO_LIVE_WS_DATA")
+        opening = tri_ev.get("opening_behavior") or {}
+        tape = tri_ev.get("screen2_tape") or {}
+        ob = tri_ev.get("screen3_orderbook") or {}
+        vwap = tri_ev.get("vwap_krw")
+        md.extend([
+            f"- **종합 판정:** **{_TRIANGLE_KO.get(tri_status, tri_status)}** (`{ws_triangle.get('verdict', 'UNKNOWN')}`)",
+            "",
+            "| 검증 축 | 핵심 지표 | 상태 / 해석 |",
+            "| --- | --- | --- |",
+            f"| 장초반 거동 | 갭 {_fmt_num(opening.get('gap_pct'), '%', 2, signed=True)} · 시가범위 {_fmt_num(opening.get('opening_range_pct'), '%', 2)} | {_OPENING_KO.get(str(opening.get('state') or 'UNKNOWN'), '미확인')} |",
+            f"| 체결(Tape) | 매수주도율 {_fmt_num((tape.get('buy_share') or 0) * 100 if tape.get('buy_share') is not None else None, '%', 1)} · 진행 {_fmt_num(tape.get('price_progress_pct'), '%', 2, signed=True)} | {_TAPE_BIAS_KO.get(str(tape.get('tape_bias') or 'UNKNOWN'), '미확인')} |",
+            f"| 호가(Orderbook) | 스프레드 {_fmt_num(ob.get('spread_bps'), 'bps', 1)} · 매수/매도비 {_fmt_num(ob.get('bid_ask_ratio'), '', 2)} | {_OB_BIAS_KO.get(str(ob.get('orderbook_bias') or 'UNKNOWN'), '미확인')} (허수벽: {'⚠️ 감지' if ob.get('spoof_wall_detected') else '없음'}) |",
+            f"| VWAP 대비 | VWAP {_fmt_krw_plain(vwap) if vwap else '미확인'} | {_dist_str(vwap) if vwap else '-'} |",
+            "",
+        ])
+    else:
+        md.extend(["- 실시간 WS 3-스크린 미수신/비대상 (승인·보유 종목 전용 수집 또는 스냅샷 미연결)", ""])
+
+    # Section 4: Action checklist & audit trail
+    checklist_by_kind = {
+        "holding_stop": [
+            "호가 스프레드와 VI 발동 여부를 확인해 일시적 휩소인지 구조 이탈인지 구분한다.",
+            "종가·확정봉 기준 손절선 이탈 여부와 허용손실(`1R=1.5%`) 한도를 재확인한다.",
+            "감정적 물타기 금지 — `[🛡 보호 유지]` 또는 `[✂️ 축소/청산 검토]`로 대응을 기록한다.",
+        ],
+        "entry_trigger": [
+            "장초반 허수 갭 밀림 여부와 체결(Tape) 매수주도율 정합성을 확인한다.",
+            "동결된 진입 상한 초과 추격 여부를 점검하고, 초과 시 진입을 보류한다.",
+            "허수벽·스프레드 확대가 없으면 연구 원장에 `[✅ 계획 확인]`, 불확실하면 `[⏸ 오늘 보류]`한다.",
+        ],
+        "vi_alert": [
+            "VI 해제 직후 1~2분간 시초 체결량과 호가 공백을 관찰한다.",
+            "뉴스/공시 원인이 있는 급등락인지 OpenDART·거래소 공시를 확인한다.",
+            "계획 없는 신규 진입 금지 — 기존 보유·관심 종목 상태 변화만 체크한다.",
+        ],
+        "ws_stale": [
+            "장중 실시간 시세 지연 상태이므로 WS 호가·체결 기반 신규 진입 판단을 중지한다.",
+            "로컬 `kis-investment-market` 및 `kis-ws` 데몬 상태를 점검한다.",
+            "지연이 반복되면 자동 `Hermes → agy` 백로그 티켓 생성 여부를 확인한다.",
+        ],
+    }
+    steps = checklist_by_kind.get(kind, checklist_by_kind["vi_alert"])
+    tri_rules = (ws_triangle.get("rule_ids") or []) if isinstance(ws_triangle, dict) else []
+    md.extend([
+        "---",
+        "",
+        "## 4. CIO 대응 체크리스트 & 감사 추적",
+        "",
+        f"- **①** {steps[0]}",
+        f"- **②** {steps[1]}",
+        f"- **③** {steps[2]}",
+        "",
+        f"- **적용 규칙 ID:** `{', '.join(str(r) for r in tri_rules) if tri_rules else 'MNF-TEC-031'}`",
+        "",
+        "> **고지:** 본 경보는 실시간 모니터링 참고 자료이며 **실주문 권한은 없습니다 (`order_authorized: false`).**",
+        "",
+    ])
+    return "\n".join(md)
+
+
+def build_weekly_review_markdown(week_data: dict[str, Any]) -> str:
+    """Build dual-blind aware weekly review Markdown report (Z06 ticker/cost blind)."""
+    monday = str(week_data.get("monday") or "")
+    mode = str(week_data.get("review_mode") or "outcome_blind")
+    two2 = week_data.get("two_by_two") or {}
+    is_blind = bool(two2.get("blind", mode != "outcomes_revealed"))
+    sessions = list(week_data.get("sessions") or [])
+    missing = list(week_data.get("missing_sessions") or [])
+    surv = list(week_data.get("survival_violations") or [])
+    sev_counts = week_data.get("severity_counts") or {}
+    err_counts = week_data.get("error_counts") or {}
+    adh_pct = week_data.get("process_adherence_pct")
+    fw = week_data.get("freeze_window") or {}
+    z06 = list(week_data.get("portfolio_risk_blind_z06") or [])
+    prohibs = list(week_data.get("proposed_conditional_prohibitions") or [])
+    exp_map = week_data.get("expectancy_by_technique_grade")
+    dd = week_data.get("drawdown_metrics") or {}
+
+    md: list[str] = [
+        f"# Investment OS · 주간 복기 리포트 ({monday} 주간)",
+        "",
+        f"**모드:** `{'이중가림(성과 비공개)' if is_blind else '성과 공개'}` | **완료 세션:** `{len(sessions)}`건 | **운용 권한:** 무주문 연구 모드 (`order_authorized: false`)",
+        "",
+        "---",
+        "",
+        "## 1. Executive Summary — 주간 복기 요약",
+        "",
+        f"- **과정 준수율:** **`{adh_pct}%`**" if adh_pct is not None else "- **과정 준수율:** 집계 대기",
+        f"- **세션 현황:** 완료 `{len(sessions)}`건 · 누락 `{len(missing)}`건" + (f" (`{', '.join(missing[:5])}`)" if missing else ""),
+        f"- **생존위반 (심각도 4):** **`{len(surv)}`건** {'(⚠️ 점수 상한 캡 적용)' if week_data.get('process_score_capped_by_survival') else '(없음)'}",
+        f"- **Freeze Window (표본 보호):** `{'활성' if fw.get('active') else '해제'}` (`{fw.get('sample_count', 0)} / {fw.get('min_required', 10)}`건)",
+        "",
+    ]
+    if is_blind:
+        md.append("> 🔒 **이중가림 적용:** 2×2 성과 매트릭스, 기법별 기대값, 드로다운은 성과 공개 전까지 마스킹됩니다.")
+        md.append("")
+    elif surv:
+        md.append(f"> ⚠️ **생존위반 경고:** 심각도 4 위반 {len(surv)}건이 감지되었습니다. 다음 주 비중 상한 축소를 최우선 검토하세요.")
+        md.append("")
+
+    # Section 2: Severity counts & 2x2 matrix
+    md.extend([
+        "---",
+        "",
+        "## 2. 오류 심각도(4~1) & 2×2 과정-성과 매트릭스",
+        "",
+        "| 심각도 | 건수 |",
+        "| --- | ---: |",
+    ])
+    for s in (4, 3, 2, 1):
+        md.append(f"| {_SEV_KO[s]} | {sev_counts.get(str(s), 0)}건 |")
+    if err_counts:
+        top_errs = ", ".join(f"{k}({_ERROR_LABEL_KO.get(k[:1], '기타')}): {v}회" for k, v in sorted(err_counts.items()))
+        md.extend(["", f"- **오류 코드 분포:** {top_errs}"])
+
+    md.extend(["", "### 2×2 과정-성과 매트릭스", ""])
+    if is_blind or not isinstance(two2.get("matrix"), dict):
+        md.append("- 🔒 이중가림 (성과 공개 후 표시)")
+    else:
+        mx = two2["matrix"]
+        md.extend([
+            "| 과정 \\ 성과 | 양(+) 수익 R | 비양(0/-) R |",
+            "| --- | ---: | ---: |",
+            f"| **준수·적응** | {mx.get('followed_positive', 0)}건 | {mx.get('followed_nonpositive', 0)}건 |",
+            f"| **이탈** | {mx.get('deviation_positive', 0)}건 | {mx.get('deviation_nonpositive', 0)}건 |",
+        ])
+
+    # Section 3: Z06 ticker-blind & cost-blind portfolio risk table
+    md.extend(["", "---", "", "## 3. 종목·원가 블라인드 포트폴리오 위험표 (Z06)", ""])
+    if z06:
+        md.extend([
+            "| 슬롯 | 그룹 | 상태 | 보호선 거리 | 보유일 | 시간손절 |",
+            "| :---: | --- | --- | ---: | ---: | :---: |",
+        ])
+        for row in z06:
+            dist = f"{row.get('distance_to_protect_pct')}%" if row.get("distance_to_protect_pct") is not None else "-"
+            hdays = f"{row.get('holding_days')}일" if row.get("holding_days") is not None else "-"
+            ts = "⚠️ 도래" if row.get("time_stop_due") else "정상"
+            md.append(f"| `{row.get('slot', '-')}` | {row.get('group', '-')} | {row.get('state', '-')} | {dist} | {hdays} | {ts} |")
+    else:
+        md.append("- 현재 보유 슬롯 없음")
+
+    # Section 4: Expectancy & Drawdown
+    md.extend(["", "---", "", "## 4. 기법·국면별 기대값 & 드로다운", ""])
+    if is_blind or dd.get("blind"):
+        md.append("- 🔒 이중가림 (성과 공개 후 표시)")
+    else:
+        md.extend([
+            f"- **누적 R:** `{dd.get('cumulative_r', '0.00')}R` · **최대 낙폭(MDD):** `{dd.get('max_drawdown_r', '0.00')}R` · **표본:** `{dd.get('trade_count', 0)}`건",
+            "",
+        ])
+        if isinstance(exp_map, dict) and exp_map:
+            md.extend([
+                "| 기법 | 시장 국면 | 표본 | 승률 | 평균 R |",
+                "| --- | --- | ---: | ---: | ---: |",
+            ])
+            for row in exp_map.values():
+                md.append(
+                    f"| {row.get('technique_family', '-')} | {row.get('market_grade', '-')} | "
+                    f"{row.get('trades', 0)}건 | {row.get('win_rate_pct', '-')}% | {row.get('avg_r', '-')}R |"
+                )
+
+    # Section 5: Next-week conditional prohibitions
+    md.extend(["", "---", "", "## 5. 다음 주 조건부 금지 규칙 & 구조 제약", ""])
+    if prohibs:
+        for p in prohibs:
+            md.append(f"- {p}")
+    else:
+        md.append("- 반복 위반 클러스터 없음 (현행 규율 유지)")
+    md.extend([
+        "",
+        "> **고지:** 주간 복기는 연구·규율 점검 자료이며 **실주문 권한은 없습니다 (`order_authorized: false`).**",
+        "",
+    ])
+    return "\n".join(md)
+
+
+def build_weekly_review_card(
+    week_data: dict[str, Any],
+    *,
+    detail_action_id: str = "",
+) -> dict[str, Any]:
+    """Build 390px mobile tree HTML card + Markdown report for weekly review."""
+    monday = str(week_data.get("monday") or "")
+    two2 = week_data.get("two_by_two") or {}
+    is_blind = bool(two2.get("blind", week_data.get("review_mode") != "outcomes_revealed"))
+    sessions = list(week_data.get("sessions") or [])
+    surv = list(week_data.get("survival_violations") or [])
+    adh_pct = week_data.get("process_adherence_pct")
+    fw = week_data.get("freeze_window") or {}
+    prohibs = list(week_data.get("proposed_conditional_prohibitions") or [])
+    badge = "이중가림" if is_blind else "성과 공개"
+
+    lines = [
+        f"<b>📅 주간 복기 · {_esc(monday)} ({badge})</b>",
+        "",
+        "<b>📋 과정 요약</b>",
+        f"└ 완료 세션 <code>{len(sessions)}건</code> · 과정 준수율 <b>{adh_pct if adh_pct is not None else '-'}%</b>",
+        f"└ 생존위반(4) <code>{len(surv)}건</code> · 표본보호 <code>{fw.get('sample_count', 0)}/{fw.get('min_required', 10)}</code>",
+    ]
+    if is_blind:
+        lines.extend(["", "<blockquote>🔒 손익·기대값·드로다운은 성과 공개 후 표시됩니다.</blockquote>"])
+    if prohibs:
+        lines.extend(["", "<b>⚠️ 다음 주 금지 규칙</b>"])
+        for p in prohibs[:2]:
+            lines.append(f"└ {_esc(p)}")
+    lines.extend(["", "<blockquote>🔒 무주문 연구 모드 · 주간 규율 점검</blockquote>"])
+
+    buttons: list[list[dict[str, str]]] = []
+    if detail_action_id:
+        buttons.append([{"text": "🔍 주간 리포트 (.md)", "callback_data": f"invos:detail:{detail_action_id}"}])
+
+    detail_markdown = build_weekly_review_markdown(week_data)
+    return {
+        "html_text": "\n".join(lines),
+        "detail_text": (
+            f"<b>🔍 주간 복기 상세 ({_esc(monday)})</b>\n"
+            f"세션: <code>{len(sessions)}</code> · 준수율: <code>{adh_pct}%</code> · 생존위반: <code>{len(surv)}</code>\n"
+            "<i>주문 권한 없음 (order_authorized: false)</i>"
+        ),
+        "detail_markdown": detail_markdown,
+        "inline_buttons": buttons,
+        "order_authorized": False,
+    }
+
+
+def build_backlog_detail_markdown(backlog_data: dict[str, Any]) -> str:
+    """Build Hermes -> agy development backlog report Markdown."""
+    counts = backlog_data.get("counts") or {}
+    items = list(backlog_data.get("items") or [])
+    md: list[str] = [
+        "# Investment OS · Hermes → agy 개발 백로그",
+        "",
+        f"**제안:** `{counts.get('proposed', 0)}` | **수락:** `{counts.get('accepted', 0)}` | **구현완료:** `{counts.get('implemented', 0)}` | **보류:** `{counts.get('rejected', 0)}`",
+        "",
+        "> 🔒 Hermes는 제안만 가능하며 코드 자동 수정 권한은 없습니다 (`code_edit_authorized: false`, `order_authorized: false`).",
+        "",
+        "---",
+        "",
+        "## 1. Executive Summary — 백로그 현황",
+        "",
+        f"- **전체 조회 티켓:** **`{len(items)}`건** (제안 대기 `{counts.get('proposed', 0)}`건 · 구현 대기 `{counts.get('accepted', 0)}`건)",
+        "- **수락 권한:** CIO 명시 승인(`invos:backlog_ok`) → `agy` 개발 세션에서 구현",
+        "",
+        "---",
+        "",
+        "## 2. 백로그 티켓 현황표",
+        "",
+    ]
+    if items:
+        md.extend([
+            "| ID | 상태 | 심각도 | 영역 | 제목 | 근거 교훈 |",
+            "| --- | :---: | :---: | :---: | --- | --- |",
+        ])
+        for it in items:
+            bid = str(it.get("backlog_id") or "")
+            st = _BACKLOG_STATUS_KO.get(str(it.get("status") or ""), str(it.get("status") or "-"))
+            sv = _BACKLOG_SEV_KO.get(str(it.get("severity") or ""), str(it.get("severity") or "-"))
+            ev = ", ".join(str(x) for x in (it.get("evidence_lesson_ids") or [])[:3]) or "-"
+            md.append(f"| `{bid}` | {st} | {sv} | `{it.get('target_area', '-')}` | {it.get('title', '-')} | `{ev}` |")
+        md.extend(["", "---", "", "## 3. 티켓별 상세 명세", ""])
+        for it in items[:15]:
+            bid = str(it.get("backlog_id") or "")
+            md.extend([
+                f"### `{bid}` · {it.get('title', '-')}",
+                f"- **문제:** {it.get('problem_statement', '-')}",
+                f"- **완료 기준:** {', '.join(str(c) for c in (it.get('acceptance_criteria') or [])) or '-'}",
+            ])
+            if it.get("affected_files"):
+                md.append(f"- **대상 파일:** `{', '.join(str(f) for f in it['affected_files'])}`")
+            if it.get("proposed_patch_spec"):
+                md.append(f"- **패치 제안:** {it['proposed_patch_spec']}")
+            md.append("")
+    else:
+        md.extend(["- 현재 등록된 백로그 티켓이 없습니다.", ""])
+    return "\n".join(md)
+
+
+def build_backlog_board_card(
+    backlog_data: dict[str, Any],
+    *,
+    detail_action_id: str = "",
+) -> dict[str, Any]:
+    """Build 390px mobile tree HTML card with [👍 수락]/[🗑 보류] triage buttons."""
+    counts = backlog_data.get("counts") or {}
+    items = list(backlog_data.get("items") or [])
+    proposed = [it for it in items if it.get("status") == "proposed"]
+    accepted = [it for it in items if it.get("status") == "accepted"]
+
+    lines = [
+        "<b>🛠 Hermes → agy 개발 백로그</b>",
+        f"제안 <code>{counts.get('proposed', 0)}</code> · 수락 <code>{counts.get('accepted', 0)}</code> · 구현 <code>{counts.get('implemented', 0)}</code> · 보류 <code>{counts.get('rejected', 0)}</code>",
+    ]
+    focus = [*proposed, *accepted][:5]
+    if focus:
+        lines.extend(["", "<b>📋 대기 티켓</b>"])
+        for it in focus:
+            bid = str(it.get("backlog_id") or "")
+            short_id = bid[-8:] if len(bid) >= 8 else bid
+            st_ko = _BACKLOG_STATUS_KO.get(str(it.get("status") or ""), "-")
+            sv_ko = _BACKLOG_SEV_KO.get(str(it.get("severity") or ""), "")
+            lines.append(
+                f"• <b>{_esc(it.get('title', '-'))}</b> <code>{short_id}</code>\n"
+                f"  └ {_esc(st_ko)} · {_esc(sv_ko)} · {_esc(it.get('target_area', '-'))}"
+            )
+    else:
+        lines.extend(["", "대기 중인 백로그 티켓이 없습니다."])
+    lines.extend(["", "<blockquote>🔒 수락해도 코드는 자동 수정되지 않습니다 (code_edit_authorized: false).</blockquote>"])
+
+    buttons: list[list[dict[str, str]]] = []
+    for it in proposed[:3]:
+        bid = str(it.get("backlog_id") or "")
+        short_id = bid[-4:] if len(bid) >= 4 else bid
+        buttons.append([
+            {"text": f"👍 {short_id} 수락", "callback_data": f"invos:backlog_ok:{bid}"},
+            {"text": "🗑 보류", "callback_data": f"invos:backlog_rej:{bid}"},
+        ])
+    if detail_action_id:
+        buttons.append([{"text": "🔍 백로그 상세 (.md)", "callback_data": f"invos:detail:{detail_action_id}"}])
+
+    detail_markdown = build_backlog_detail_markdown(backlog_data)
+    return {
+        "html_text": "\n".join(lines),
+        "detail_text": (
+            f"<b>🔍 개발 백로그 상세</b>\n"
+            f"제안: <code>{counts.get('proposed', 0)}</code> · 수락: <code>{counts.get('accepted', 0)}</code>\n"
+            "<i>코드 자동 수정 없음 (code_edit_authorized: false)</i>"
+        ),
+        "detail_markdown": detail_markdown,
+        "inline_buttons": buttons,
+        "code_edit_authorized": False,
+        "order_authorized": False,
+    }
+
+
 def build_executive_post_close_card(
     report: dict[str, Any],
     *,
@@ -881,45 +1884,48 @@ def build_executive_post_close_card(
     names = dict(symbol_names or {})
 
     # Blind stage: NO PnL / return % / unrealized profit shown!
+    holding_str = f"{acct.get('holding_count', 0)}종목 · 보호선 점검 대기" if acct.get("status") == "ok" else "계좌 조회 대기"
+    fills_str = (
+        f"체결 <code>{fills.get('tot_ccld_qty', 0)}주</code> / 주문 {fills.get('tot_ord_qty', 0)}주 ({fills.get('row_count', 0)}건)"
+        if fills.get("status") == "ok"
+        else "체결 건수 확인 대기"
+    )
     lines = [
-        f"<b>📓 {hhmm} 장후 과정 복기 초안 · {_esc(day)}</b>",
-        "<i>※ 이중가림 모드: 손익·수익률은 과정 확정 직후 공개됩니다.</i>",
+        f"<b>📓 {hhmm} 장후 과정 복기 · {_esc(day)}</b>",
+        "<blockquote>🔒 이중가림 모드 · 손익·수익률은 과정 확정 직후 공개됩니다.</blockquote>",
         "",
+        "<b>📋 오늘 운용 현황</b>",
+        f"└ 보유 {holding_str}",
+        f"└ {fills_str}",
+        f"└ 시장 국면 <b>{_esc(_regime_label_ko(market_envelope))}</b>",
+        "",
+        "<b>🧭 과정 확정 요청</b>",
+        "└ 사전 계획 준수 여부만 먼저 확정해 주세요.",
+        "",
+        f"<blockquote>🔒 무주문 연구 모드 · {_esc(day)} {hhmm} KST</blockquote>",
     ]
-    if acct.get("status") == "ok":
-        lines.append(f"• 보유 종목 수: {acct.get('holding_count', 0)}종목 (보호 조건 점검 대기)")
-    else:
-        lines.append("• 보유 현황: 계좌 조회 대기")
-    if fills.get("status") == "ok":
-        lines.append(f"• 당일 주문 {fills.get('tot_ord_qty', 0)}주 · 체결 {fills.get('tot_ccld_qty', 0)}주 ({fills.get('row_count', 0)}건)")
-    else:
-        lines.append("• 당일 체결: 체결 건수 확인 대기")
-    lines.append(f"• 시장 국면: {_esc(_regime_label_ko(market_envelope))}")
-    lines.extend([
-        "",
-        "<b>오늘 과정 초안:</b> 사전 계획 기준 준수 여부만 먼저 확정해 주세요.",
-        f"🔒 <i>무주문 연구 모드 · {_esc(day)} {hhmm} KST</i>",
-    ])
     html_text = "\n".join(lines)
 
     # Reveal card (sent immediately after user clicks followed/deviation)
-    rev_lines = [f"<b>🔓 장후 성과 공개 · {_esc(day)}</b>"]
+    rev_lines = [f"<b>🔓 장후 성과 공개 · {_esc(day)}</b>", ""]
     idx_parts = []
     for mkt in ("KOSPI", "KOSDAQ"):
         info = indices.get(mkt) or {}
         if info.get("status") == "ok":
-            idx_parts.append(f"{mkt} {info.get('index_level')} ({info.get('change_pct')}%)")
+            idx_parts.append(f"{mkt} {_fmt_index_level(info.get('index_level'))} ({_fmt_signed_pct(info.get('change_pct'))})")
     if idx_parts:
-        rev_lines.append("마감 지수: " + _esc(" · ".join(idx_parts)))
+        rev_lines.extend(["<b>📊 마감 지수</b>", "└ " + _esc(" · ".join(idx_parts)), ""])
     if acct.get("status") == "ok":
-        rev_lines.append(
-            f"실계좌 평가합계: {_fmt_krw_plain(acct.get('total_eval_krw'))} · 예수금 {_fmt_krw_plain(acct.get('cash_krw'))}"
-        )
+        rev_lines.extend([
+            "<b>💼 계좌 대사</b>",
+            f"└ 평가합계 <code>{_fmt_krw_plain(acct.get('total_eval_krw'))}</code> · 예수금 <code>{_fmt_krw_plain(acct.get('cash_krw'))}</code>",
+        ])
         for h in (acct.get("holdings") or [])[:5]:
             sym = str(h.get("symbol") or "")
             lbl = _label(sym, names) if sym else str(h.get("name") or "")
-            rev_lines.append(f"• {_esc(lbl)}: {h.get('qty')}주 · 평가손익 {h.get('eval_pnl_pct')}%")
-    rev_lines.append("<i>복기 저장 완료 · 주문 권한 없음</i>")
+            rev_lines.append(f"└ {_esc(lbl)} · {h.get('qty')}주 · 평가손익 <b>{_esc(h.get('eval_pnl_pct'))}%</b>")
+        rev_lines.append("")
+    rev_lines.append("<blockquote>✅ 복기 저장 완료 · 무주문 연구 모드</blockquote>")
     outcome_reveal_html = "\n".join(rev_lines)
 
     buttons: list[list[dict[str, str]]] = []
@@ -941,16 +1947,26 @@ def build_executive_post_close_card(
 
     detail_lines = [
         f"<b>🔍 상세 근거 · 장후 복기 ({_esc(day)})</b>",
-        f"지수 상태: <code>{_esc({k: v.get('status') for k, v in indices.items()})}</code>",
+        "이중가림 상태: <code>손익·수익률 마스킹 유지</code>",
+        f"시장 국면: {_esc(_regime_label_ko(market_envelope))}",
     ]
     if isinstance(market_envelope, dict):
         detail_lines.append(f"규칙 ID: <code>{_esc(', '.join(str(r) for r in (market_envelope.get('rule_ids') or [])[:12]))}</code>")
     detail_lines.append("<i>주문 권한 없음 (order_authorized: false)</i>")
 
+    detail_markdown = build_post_close_detail_markdown(
+        report, market_envelope=market_envelope, symbol_names=names,
+    )
+    outcome_reveal_markdown = build_post_close_reveal_markdown(
+        report, symbol_names=names,
+    )
+
     return {
         "html_text": html_text,
         "outcome_reveal_html": outcome_reveal_html,
+        "outcome_reveal_markdown": outcome_reveal_markdown,
         "detail_text": "\n".join(detail_lines),
+        "detail_markdown": detail_markdown,
         "inline_buttons": buttons,
         "order_authorized": False,
     }
@@ -962,11 +1978,15 @@ def build_executive_intraday_alert_card(
     symbol_names: dict[str, str] | None = None,
     action_id: str = "",
     detail_action_id: str = "",
+    frozen_plan: dict[str, Any] | None = None,
+    ws_triangle: dict[str, Any] | None = None,
+    quote: dict[str, Any] | None = None,
+    ws_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build mobile intraday exception card with urgency-aware silent push and action buttons."""
+    """Build mobile 390px tree intraday exception card with urgency-aware silent push."""
     kind = str(alert_event.get("kind") or "info")
     sym = str(alert_event.get("symbol") or "")
-    lbl = _label(sym, symbol_names) if sym else "시장 전체"
+    sname = _short_name(sym, symbol_names) if sym else "시장 전체"
     severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "ws_stale"} else "info"))
     disable_notification = severity != "urgent"
     msg = str(alert_event.get("message") or "장중 상태 변동 감지")
@@ -978,13 +1998,29 @@ def build_executive_intraday_alert_card(
         "ws_stale": "🚨 실시간 시세 지연",
     }
     title = icons.get(kind, "🟡 장중 참고 변화")
+    head = f"<b>{title} · {_esc(sname)}</b>" + (f" <code>{_esc(sym)}</code>" if sym else "")
     lines = [
-        f"<b>{title} · {_esc(lbl)}</b>",
-        _esc(msg),
+        head,
+        "",
+        f"└ {_esc(msg)}",
     ]
-    if alert_event.get("price_krw") is not None:
-        lines.append(f"현재가: {_fmt_krw_plain(alert_event.get('price_krw'))}")
-    lines.append("<i>무주문 연구 모드 · 최종 판단은 CIO</i>")
+    px_raw = alert_event.get("price_krw") if alert_event.get("price_krw") is not None else (quote or {}).get("price_krw")
+    meta_parts: list[str] = []
+    if px_raw is not None:
+        meta_parts.append(f"현재가 <code>{_fmt_krw_plain(px_raw)}</code>")
+    if isinstance(frozen_plan, dict) and frozen_plan.get("protect_stop_krw") and px_raw:
+        try:
+            dist = (float(px_raw) / float(frozen_plan["protect_stop_krw"]) - 1.0) * 100.0
+            meta_parts.append(f"손절대비 {dist:+.1f}%")
+        except (ValueError, TypeError, ZeroDivisionError):
+            pass
+    if meta_parts:
+        lines.append(f"└ {' · '.join(meta_parts)}")
+    if isinstance(ws_triangle, dict):
+        tri_status = str((ws_triangle.get("evidence") or {}).get("triangle_status") or "")
+        if tri_status:
+            lines.append(f"└ 실시간 <b>{_esc(_TRIANGLE_KO.get(tri_status, tri_status))}</b>")
+    lines.extend(["", "<blockquote>🔒 무주문 연구 모드 · 최종 판단은 CIO</blockquote>"])
 
     buttons: list[list[dict[str, str]]] = []
     if kind == "entry_trigger" and action_id:
@@ -1012,9 +2048,18 @@ def build_executive_intraday_alert_card(
         f"세부: {_esc(alert_event.get('detail') or msg)}\n"
         "<i>주문 권한 없음 (order_authorized: false)</i>"
     )
+    detail_markdown = build_intraday_alert_markdown(
+        alert_event,
+        symbol_names=symbol_names,
+        frozen_plan=frozen_plan,
+        ws_triangle=ws_triangle,
+        quote=quote,
+        ws_snapshot=ws_snapshot,
+    )
     return {
         "html_text": "\n".join(lines),
         "detail_text": detail_text,
+        "detail_markdown": detail_markdown,
         "inline_buttons": buttons,
         "disable_notification": disable_notification,
         "order_authorized": False,
@@ -1025,8 +2070,10 @@ def build_plan_draft_card(
     draft_data: dict[str, Any],
     *,
     action_id: str = "",
+    detail_action_id: str = "",
+    detail_markdown: str = "",
 ) -> dict[str, Any]:
-    """Build single-tier (default 0.5R) plan draft card showing research capital + real cash."""
+    """Build single-tier (default 0.5R) 390px tree plan draft card."""
     sym = str(draft_data.get("symbol") or "")
     name = str(draft_data.get("name") or sym)
     risk_r = float(draft_data.get("risk_r") or 0.5)
@@ -1035,6 +2082,7 @@ def build_plan_draft_card(
     entry_cap = int(draft_data.get("entry_cap_krw") or 0)
     stop_px = int(draft_data.get("protect_stop_krw") or 0)
     target_px = int(draft_data.get("target_1_krw") or 0)
+    close_px = draft_data.get("close_krw")
     res_qty = int(draft_data.get("research_qty") or 0)
     res_loss = int(draft_data.get("research_max_loss_krw") or 0)
     res_cost = int(draft_data.get("research_total_cost_krw") or (res_qty * entry_cap))
@@ -1044,20 +2092,31 @@ def build_plan_draft_card(
     real_qty = int(draft_data.get("real_qty") or 0)
     expires = str(draft_data.get("expires_at") or "다음 거래일 마감")
 
-    real_str = f"{real_qty}주" if real_qty > 0 else "매수 불가 (자본 부족)"
+    stop_pct = draft_data.get("stop_pct")
+    if stop_pct is None and entry_cap > 0 and stop_px > 0:
+        stop_pct = round((stop_px / entry_cap - 1.0) * 100.0, 1)
+    tgt_pct = draft_data.get("target_pct")
+    if tgt_pct is None and entry_cap > 0 and target_px > 0:
+        tgt_pct = round((target_px / entry_cap - 1.0) * 100.0, 1)
+
+    head_px = f" · <b>{_fmt_krw_plain(close_px)}</b>" if close_px else ""
+    real_str = f"<b>{real_qty}주</b>" if real_qty > 0 else "매수 불가 (자본 부족)"
     lines = [
-        f"<b>📝 진입계획 초안 ({risk_r:.2g}R) · {_esc(name)}({sym})</b>",
-        f"• 진입 상한: {_fmt_krw_plain(entry_cap)}",
-        f"• 구조 손절: {_fmt_krw_plain(stop_px)}",
-        f"• 1차 목표: {_fmt_krw_plain(target_px)}",
-        f"• 유효 기한: {_esc(expires)}",
+        f"<b>📝 진입계획 초안 ({risk_r:.2g}R)</b>",
+        f"<b>{_esc(name)}</b> <code>{_esc(sym)}</code>{head_px}",
         "",
-        f"<b>수량 산정 (정본 1R=1.5% · 단일종목 상한 25%)</b>",
-        f"• 허용손실 {_fmt_krw_plain(risk_budget)} ({risk_r:.2g}R) ÷ 주당위험 {_fmt_krw_plain(per_share_risk)}",
-        f"• 연구자본 {_fmt_man(res_cap)}: <b>{res_qty}주</b> (매수금 {_fmt_man(res_cost)} · 비중 {res_weight:.1f}%, 최대손실 {_fmt_krw_plain(res_loss)})",
-        f"• Gate D 실계좌 {_fmt_man(real_cash)}: {real_str}",
+        "<b>🎯 가격 계획</b>",
+        f"└ 진입 상한 <code>{entry_cap:,}원</code>",
+        f"└ 구조 손절 <code>{stop_px:,}원</code>" + (f" ({float(stop_pct):+.1f}%)" if stop_pct is not None else ""),
+        f"└ 1차 목표 <code>{target_px:,}원</code>" + (f" ({float(tgt_pct):+.0f}%)" if tgt_pct is not None else ""),
+        f"└ 유효 기한 {_esc(expires)}",
         "",
-        "🔒 <i>계획 동결은 연구 원장 기록일 뿐 주문 승인이 아닙니다.</i>",
+        "<b>⚖️ 수량 산정</b> <i>(정본 1R=1.5% · 상한 25%)</i>",
+        f"└ 허용손실 <code>{_fmt_krw_plain(risk_budget)}</code> ÷ 주당위험 <code>{_fmt_krw_plain(per_share_risk)}</code>",
+        f"└ 연구({_fmt_man_short(res_cap)}) <b>{res_qty}주</b> ({_fmt_man_short(res_cost)} · {res_weight:.1f}% · 최대손실 {_fmt_krw_plain(res_loss)})",
+        f"└ 실계좌({_fmt_man_short(real_cash)}) {real_str}",
+        "",
+        "<blockquote>🔒 계획 동결은 연구 원장 기록일 뿐 주문 승인이 아닙니다.</blockquote>",
     ]
     buttons: list[list[dict[str, str]]] = []
     if action_id:
@@ -1066,6 +2125,13 @@ def build_plan_draft_card(
             {"text": "✏️ 조건 수정", "callback_data": f"invos:edit:{action_id}"},
             {"text": "❌ 취소", "callback_data": f"invos:cancel:{action_id}"},
         ])
+    row2: list[dict[str, str]] = []
+    if sym:
+        row2.append({"text": "📊 차트", "callback_data": f"invos:chart:{sym}"})
+    if detail_action_id:
+        row2.append({"text": "🔍 종목 리서치", "callback_data": f"invos:detail:{detail_action_id}"})
+    if row2:
+        buttons.append(row2)
     return {
         "html_text": "\n".join(lines),
         "detail_text": (
@@ -1074,6 +2140,7 @@ def build_plan_draft_card(
             f"연구자본: <code>{res_cap}</code> · 실계좌: <code>{real_cash}</code>\n"
             "<i>주문 권한 없음 (order_authorized: false)</i>"
         ),
+        "detail_markdown": detail_markdown,
         "inline_buttons": buttons,
         "order_authorized": False,
     }

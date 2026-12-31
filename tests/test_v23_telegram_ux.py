@@ -447,6 +447,259 @@ class V23TelegramUXTests(unittest.TestCase):
             self.assertEqual(res["reference_only"], [])
         self.assertLessEqual(len(res["top_chart_symbols"]), 3)
 
+    def test_symbol_research_markdown_and_upgraded_plan_draft_card(self) -> None:
+        from runtime.analysis.report_builder import build_symbol_inspect_card, build_symbol_research_markdown
+
+        fnd = {
+            "verdict": "PASS",
+            "rule_ids": ["MNF-FND-001"],
+            "missing_fields": ["consensus"],
+            "evidence": {
+                "market": "KOSDAQ",
+                "latest_period": {"bsns_year": 2026, "fs_div": "CFS", "rcept_dt": "2026-11-13"},
+                "company_quality": {"rev_yoy_pct": 18.4, "operating_margin_pct": 12.1, "debt_ratio_pct": 42.5, "roe_proxy_pct": 5.3},
+                "dilution_counts": {"days_365": 0, "days_730": 1},
+                "valuation": {"multiples": {"per": 52.3, "pbr": 6.8, "psr": 8.4}, "dcf_3scenario": {"reason": "non_positive_fcf"}},
+                "event_4part_packet": {"expectation": {"status": "MISSING"}},
+            },
+        }
+        tec = {
+            "verdict": "PASS",
+            "rule_ids": ["MNF-TEC-032"],
+            "missing_fields": [],
+            "evidence": {
+                "canonical_matched_ids": ["T32"],
+                "routing_promoted_ids": ["T32+weekly_mtf"],
+                "mtf_3role": {"completed_weeks_used": 48, "middle_tf_daily": "UP", "lower_tf_entry": "UP", "status": "ALIGNED_UP"},
+                "breakout_10s": {"passed_count": 8, "total": 10, "items": {"1_market_permission": True, "5_volume_confirmation": False}},
+                "fakeout_7": {"count": 1, "active_signals": ["long_upper_wick_weak_close"]},
+                "pbv_zones": {"poc_price": 120000.0, "air_pockets": [{"low": 360000.0, "high": 378000.0, "width_pct": 5.0}]},
+            },
+        }
+        lvl = {"entry_cap_krw": 414500, "protect_stop_krw": 390000, "target_1_krw": 475750, "stop_pct": -5.9, "target_pct": 14.8}
+        md = build_symbol_research_markdown(
+            "053800", name="안랩", cutoff_day="2026-12-29", price_krw=410000, change_pct=3.2,
+            quote_source="live_kis", fundamental=fnd, technical=tec, structural_levels=lvl,
+            research_capital_krw=10_000_000, real_cash_krw=50_000, risk_r=0.5,
+            sector_name="IT서비스", market="KOSDAQ", is_promoted=True,
+        )
+        for token in (
+            "## 1. Executive Summary",
+            "## 2. 3분기 가격 시나리오",
+            "## 3. 펀더멘털 & 밸류에이션",
+            "고밸류 프리미엄 구간",
+            "## 4. 기술적 구조 · 10초 돌파 체크",
+            "### 10초 돌파 체크리스트 (전체 10항목)",
+            "### 가짜돌파 7징후 점검표",
+            "긴 윗꼬리 약한 마감",
+            "360,000~378,000원",
+            "## 5. 다중 리스크(R) 사이징 비교표",
+            "0.25R (보수)", "0.50R (기본)", "1.00R (표준)",
+            "## 6. 감사 추적 & 결측 고지",
+            "order_authorized: false",
+        ):
+            self.assertIn(token, md)
+
+        insp = build_symbol_inspect_card(
+            "053800", name="안랩", cutoff_day="2026-12-29", price_krw=410000, change_pct=3.2,
+            fundamental=fnd, technical=tec, structural_levels=lvl, is_promoted=True,
+        )
+        self.assertIn("└ 추세", insp["html_text"])
+        self.assertIn("└ 돌파체크", insp["html_text"])
+        self.assertIn("## 5. 다중 리스크(R) 사이징 비교표", insp["detail_markdown"])
+
+        draft_card = build_plan_draft_card(
+            {"symbol": "053800", "name": "안랩", "close_krw": 410000, "risk_r": 0.5,
+             "research_capital_krw": 10_000_000, "real_cash_krw": 50_000,
+             "entry_cap_krw": 414500, "protect_stop_krw": 390000, "target_1_krw": 475750,
+             "research_qty": 3, "research_max_loss_krw": 73500, "research_total_cost_krw": 1243500},
+            action_id="plan123456",
+            detail_action_id="det1234567",
+            detail_markdown=md,
+        )
+        self.assertIn("└ 진입 상한", draft_card["html_text"])
+        self.assertIn("└ 허용손실", draft_card["html_text"])
+        flat_cb = [b["callback_data"] for row in draft_card["inline_buttons"] for b in row]
+        self.assertIn("invos:freeze_ok:plan123456", flat_cb)
+        self.assertIn("invos:chart:053800", flat_cb)
+        self.assertIn("invos:detail:det1234567", flat_cb)
+        self.assertEqual(draft_card["detail_markdown"], md)
+
+        with TemporaryDirectory() as tmp:
+            store = Path(tmp) / "daily"
+            p_res = mnf_mcp.prepare_plan_card_tool("005930", risk_r=0.5, store=store)
+            self.assertEqual(p_res["status"], "ok")
+            d_rec = ux_state.get_pending_action(store, p_res["detail_action_id"])
+            self.assertIsNotNone(d_rec)
+            self.assertIn("InvestmentOS_종목리포트_", d_rec["payload"]["report_filename"])
+            self.assertIn("## 5. 다중 리스크(R) 사이징 비교표", d_rec["payload"]["detail_markdown"])
+
+            i_res = mnf_mcp.inspect_symbol_card_tool("005930", render_chart=False, store=store)
+            self.assertEqual(i_res["status"], "ok")
+            self.assertIn("└ 돌파체크", i_res["html_text"])
+            i_rec = ux_state.get_pending_action(store, i_res["detail_action_id"])
+            self.assertIn("InvestmentOS_종목리포트_", i_rec["payload"]["report_filename"])
+            self.assertIn("## 2. 3분기 가격 시나리오", i_rec["payload"]["detail_markdown"])
+
+    def test_post_close_dual_blind_detail_and_unlocked_reveal_markdown(self) -> None:
+        plugin = _load_invos_ux_plugin()
+        report = {
+            "day": "2026-12-29",
+            "observed_at": "2026-12-29T15:45:00+09:00",
+            "indices": {"KOSPI": {"status": "ok", "index_level": "5139.09", "change_pct": "-2.05"}},
+            "account": {
+                "status": "ok", "holding_count": 1, "cash_krw": "50000", "total_eval_krw": "250000",
+                "holdings": [{"symbol": "005930", "name": "삼성전자", "qty": "1", "eval_pnl_pct": "+12.34"}],
+            },
+            "daily_fills": {"status": "ok", "tot_ord_qty": "0", "tot_ccld_qty": "0", "row_count": 0},
+        }
+        pc = build_executive_post_close_card(
+            report,
+            market_envelope={"verdict": "WAIT", "rule_ids": ["MNF-MKT-001"], "evidence": {"chart_last_5step_gate": {"1_index_direction": False, "5_chart_entry_allowed": False}}},
+            review_action_id="rev1234567",
+            detail_action_id="det1234567",
+        )
+        # Strict dual-blind guarantee on BOTH html_text AND detail_markdown
+        for leak in ("+12.34", "250,000", "-2.05"):
+            self.assertNotIn(leak, pc["html_text"])
+            self.assertNotIn(leak, pc["detail_markdown"])
+        self.assertIn("🔒 확정 후 공개", pc["detail_markdown"])
+        self.assertIn("└ 보유", pc["html_text"])
+        # Unlocked reveal markdown & html contain real numbers
+        for val in ("+12.34", "250,000", "-2.05%"):
+            self.assertIn(val, pc["outcome_reveal_markdown"])
+        self.assertIn("+12.34", pc["outcome_reveal_html"])
+        self.assertIn("250,000", pc["outcome_reveal_html"])
+
+        with TemporaryDirectory() as tmp:
+            store = Path(tmp) / "daily"
+            rev = ux_state.register_pending_action(
+                store, kind="post_close_review",
+                payload={"day": "2026-12-29", "outcome_reveal_html": pc["outcome_reveal_html"], "outcome_reveal_markdown": pc["outcome_reveal_markdown"]},
+            )
+            cb = plugin._dispatch_callback_sync(
+                f"invos:review_ok:{rev['action_id']}:followed",
+                chat_id="123456", repo_root=Path.cwd(), store=store, backlog_root=Path(tmp) / "bkl",
+            )
+            self.assertIn("250,000", cb["reveal_markdown"])
+            self.assertEqual(cb["reveal_filename"], "InvestmentOS_장후성과공개_2026-12-29.md")
+            self.assertFalse(cb["order_authorized"])
+
+    def test_intraday_alert_markdown_with_ws_3screen_and_frozen_plan(self) -> None:
+        tri = {
+            "verdict": "PASS",
+            "rule_ids": ["MNF-TEC-023", "MNF-TEC-031"],
+            "evidence": {
+                "triangle_status": "TRIANGLE_ALIGNED",
+                "opening_behavior": {"state": "SETTLED_HOLD", "gap_pct": 1.1, "opening_range_pct": 1.8},
+                "screen2_tape": {"tape_bias": "BULLISH", "buy_share": 0.68, "price_progress_pct": 0.45},
+                "screen3_orderbook": {"orderbook_bias": "BULLISH", "spread_bps": 4.2, "bid_ask_ratio": 1.45, "spoof_wall_detected": False},
+                "vwap_krw": 177500.0,
+            },
+        }
+        card = build_executive_intraday_alert_card(
+            {"kind": "entry_trigger", "symbol": "005930", "price_krw": 178500, "message": "고정 진입 상한 이하 진입 구간"},
+            symbol_names={"005930": "삼성전자"},
+            action_id="al123",
+            detail_action_id="detal1",
+            frozen_plan={"entry_cap_krw": 180000, "protect_stop_krw": 170000, "target_1_krw": 205000},
+            ws_triangle=tri,
+            quote={"price_krw": 178500, "change_pct": 1.42, "vi_active": False},
+            ws_snapshot={"status": "ok", "stale": False, "age_seconds": 12},
+        )
+        self.assertIn("└ 실시간 <b>3-스크린 상승 정렬</b>", card["html_text"])
+        self.assertIn("손절대비 +5.0%", card["html_text"])
+        for token in (
+            "## 2. 실시간 시세 · VI · 동결 계획 대비 위치",
+            "180,000원", "170,000원",
+            "## 3. 실시간 3-스크린 삼각 검증",
+            "3-스크린 상승 정렬", "장초반 안착", "68.0%", "4.2bps",
+            "## 4. CIO 대응 체크리스트",
+            "order_authorized: false",
+        ):
+            self.assertIn(token, card["detail_markdown"])
+
+    def test_weekly_review_and_backlog_board_cards_and_markdown(self) -> None:
+        from runtime.analysis.report_builder import build_backlog_board_card, build_weekly_review_card
+
+        wk_blind = {
+            "monday": "2026-12-21",
+            "review_mode": "outcome_blind",
+            "sessions": [{"day": "2026-12-21"}],
+            "missing_sessions": [],
+            "survival_violations": [],
+            "process_adherence_pct": "100.0",
+            "severity_counts": {"4": 0, "3": 0, "2": 1, "1": 0},
+            "error_counts": {"P1": 1},
+            "two_by_two": {"blind": True, "matrix": None},
+            "portfolio_risk_blind_z06": [{"slot": "POS-01", "group": "semis", "state": "open", "distance_to_protect_pct": "4.20", "holding_days": 3, "time_stop_due": False}],
+            "expectancy_by_technique_grade": None,
+            "drawdown_metrics": {"blind": True},
+            "proposed_conditional_prohibitions": ["진입 위치 점검"],
+            "freeze_window": {"active": True, "sample_count": 3, "min_required": 10},
+        }
+        wc_blind = build_weekly_review_card(wk_blind, detail_action_id="wkdet1")
+        self.assertIn("이중가림", wc_blind["html_text"])
+        self.assertIn("🔒 이중가림 (성과 공개 후 표시)", wc_blind["detail_markdown"])
+        self.assertIn("POS-01", wc_blind["detail_markdown"])
+        self.assertNotIn("005930", wc_blind["detail_markdown"])
+
+        wk_open = {
+            **wk_blind,
+            "review_mode": "outcomes_revealed",
+            "two_by_two": {"blind": False, "matrix": {"followed_positive": 3, "followed_nonpositive": 1, "deviation_positive": 0, "deviation_nonpositive": 1}},
+            "expectancy_by_technique_grade": {"T32|BULL": {"technique_family": "T32", "market_grade": "BULL", "trades": 4, "win_rate_pct": "75.0", "avg_r": "0.85"}},
+            "drawdown_metrics": {"blind": False, "cumulative_r": "3.40", "max_drawdown_r": "1.00", "trade_count": 4},
+        }
+        wc_open = build_weekly_review_card(wk_open, detail_action_id="wkdet2")
+        self.assertIn("성과 공개", wc_open["html_text"])
+        self.assertIn("3.40R", wc_open["detail_markdown"])
+        self.assertIn("0.85R", wc_open["detail_markdown"])
+
+        bkl_data = {
+            "status": "ok",
+            "counts": {"proposed": 1, "accepted": 0, "implemented": 0, "rejected": 0},
+            "items": [{
+                "backlog_id": "BL-20261229-abcdef12",
+                "title": "Fix intraday spread check",
+                "problem_statement": "Wide spread edge case",
+                "status": "proposed",
+                "severity": "high",
+                "target_area": "analysis",
+                "evidence_lesson_ids": ["LSN-20261229-11112222"],
+                "acceptance_criteria": ["unit test added"],
+            }],
+        }
+        bc = build_backlog_board_card(bkl_data, detail_action_id="bldet1")
+        self.assertFalse(bc["code_edit_authorized"])
+        self.assertFalse(bc["order_authorized"])
+        flat_cb = [b["callback_data"] for row in bc["inline_buttons"] for b in row]
+        self.assertIn("invos:backlog_ok:BL-20261229-abcdef12", flat_cb)
+        self.assertIn("invos:backlog_rej:BL-20261229-abcdef12", flat_cb)
+        self.assertIn("invos:detail:bldet1", flat_cb)
+        self.assertIn("Fix intraday spread check", bc["detail_markdown"])
+
+        # Filename sanitization + custom report title in _explain_detail_with_llm
+        plugin = _load_invos_ux_plugin()
+        with TemporaryDirectory() as tmp:
+            env = Path(tmp) / ".env"
+            env.write_text("", encoding="utf-8")
+            env.chmod(0o600)
+            out = plugin._explain_detail_with_llm(
+                "원본",
+                payload={
+                    "day": "2026-12-29",
+                    "detail_markdown": "# T\n\n## 1. 요약\n- **핵심:** 테스트 항목\n\n> 경고 문구\n\n---\n## 2. 상세\n표",
+                    "report_filename": "../../evil/my_report.txt",
+                    "report_title": "커스텀 리서치 요약",
+                },
+                env_path=env,
+            )
+            self.assertEqual(out["filename"], "my_report.txt.md")
+            self.assertNotIn("..", out["filename"])
+            self.assertIn("<b>▸ 커스텀 리서치 요약</b>", out["chat_html"])
+            self.assertIn("테스트 항목", out["chat_html"])
+
 
 if __name__ == "__main__":
     unittest.main()

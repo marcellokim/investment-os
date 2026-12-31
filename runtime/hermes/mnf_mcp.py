@@ -426,13 +426,62 @@ def draft_plan_tool(spec: dict, *, clock=None) -> dict:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
-def week_review_tool(monday: str, reveal_outcomes: bool = False, *, root: Path | None = None) -> dict:
+def week_review_tool(monday: str, reveal_outcomes: bool = False, *, root: Path | None = None, store: Path | None = None) -> dict:
     """Read-only dual-blind weekly review analysis (B08/Z06); never authorizes orders."""
     try:
         root_path = root.resolve() if root is not None else DEFAULT_ROOT.resolve()
-        return run_analyze_week(root_path, monday, reveal_outcomes=reveal_outcomes)
+        res = run_analyze_week(root_path, monday, reveal_outcomes=reveal_outcomes)
     except (OSError, KeyError, ValueError, TypeError, InvalidOperation) as exc:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+    try:
+        from runtime.analysis.report_builder import build_weekly_review_card
+        from runtime.ops import daily_pipeline, ux_state
+
+        card = build_weekly_review_card(res)
+        detail_aid = ''
+        if store is not None:
+            target_store = Path(store).resolve()
+            detail_rec = ux_state.register_pending_action(
+                target_store,
+                kind='detail_view',
+                payload={
+                    'day': monday,
+                    'phase': 'weekly_review',
+                    'detail_markdown': card['detail_markdown'],
+                    'report_filename': f'InvestmentOS_주간복기_{monday}.md',
+                    'report_title': f'주간 복기 요약 ({monday})',
+                },
+                detail_text=card['detail_text'],
+                ttl_minutes=720,
+            )
+            detail_aid = detail_rec['action_id']
+            card = build_weekly_review_card(res, detail_action_id=detail_aid)
+            ux_state.enqueue_reply_ui(target_store, buttons=card['inline_buttons'], caption=f'{monday} 주간 복기')
+        else:
+            target_store = daily_pipeline.DEFAULT_DAILY_STORE
+            if target_store.parent.is_dir():
+                detail_rec = ux_state.register_pending_action(
+                    target_store,
+                    kind='detail_view',
+                    payload={
+                        'day': monday,
+                        'phase': 'weekly_review',
+                        'detail_markdown': card['detail_markdown'],
+                        'report_filename': f'InvestmentOS_주간복기_{monday}.md',
+                        'report_title': f'주간 복기 요약 ({monday})',
+                    },
+                    detail_text=card['detail_text'],
+                    ttl_minutes=720,
+                )
+                detail_aid = detail_rec['action_id']
+                card = build_weekly_review_card(res, detail_action_id=detail_aid)
+                ux_state.enqueue_reply_ui(target_store, buttons=card['inline_buttons'], caption=f'{monday} 주간 복기')
+        res['html_text'] = card['html_text']
+        res['inline_buttons'] = card['inline_buttons']
+        res['detail_action_id'] = detail_aid
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return res
 
 
 def portfolio_risk_tool(spec: dict) -> dict:
@@ -652,13 +701,46 @@ def inspect_ws_triangle_tool(
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
-def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None) -> dict:
+def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None, store: Path | None = None) -> dict:
     """List Hermes->agy development backlog items and counts; read-only."""
     try:
         root = backlog_root.resolve() if backlog_root is not None else lessons_backlog.DEFAULT_BACKLOG_ROOT.resolve()
-        return lessons_backlog.list_backlog_items(root, status=status)
+        res = lessons_backlog.list_backlog_items(root, status=status)
     except (OSError, ValueError, TypeError) as exc:
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+    try:
+        from runtime.analysis.report_builder import build_backlog_board_card
+        from runtime.ops import daily_pipeline, ux_state
+
+        card = build_backlog_board_card(res)
+        detail_aid = ''
+        target_store = Path(store).resolve() if store is not None else (
+            daily_pipeline.DEFAULT_DAILY_STORE if daily_pipeline.DEFAULT_DAILY_STORE.parent.is_dir() else None
+        )
+        if target_store is not None:
+            detail_rec = ux_state.register_pending_action(
+                target_store,
+                kind='detail_view',
+                payload={
+                    'day': datetime.now(KST).date().isoformat(),
+                    'phase': 'backlog',
+                    'detail_markdown': card['detail_markdown'],
+                    'report_filename': 'InvestmentOS_개발백로그.md',
+                    'report_title': 'Hermes → agy 개발 백로그 요약',
+                },
+                detail_text=card['detail_text'],
+                ttl_minutes=720,
+            )
+            detail_aid = detail_rec['action_id']
+            card = build_backlog_board_card(res, detail_action_id=detail_aid)
+            if card['inline_buttons']:
+                ux_state.enqueue_reply_ui(target_store, buttons=card['inline_buttons'], caption='개발 백로그 빠른 실행')
+        res['html_text'] = card['html_text']
+        res['inline_buttons'] = card['inline_buttons']
+        res['detail_action_id'] = detail_aid
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return res
 
 
 def event_gap_options_tool(
@@ -1113,7 +1195,7 @@ def inspect_symbol_card_tool(
     from runtime.analysis.daily_scanner import compute_structural_levels
     from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
-    from runtime.analysis.report_builder import _MTF_KO, _TECH_KO, _VETO_KO
+    from runtime.analysis.report_builder import _MTF_KO, _TECH_KO, _VETO_KO, build_symbol_inspect_card
     from runtime.analysis.technical import analyze_symbol_technicals_from_pit
     from runtime.ops import chart_renderer, daily_pipeline, ux_state
 
@@ -1164,7 +1246,36 @@ def inspect_symbol_card_tool(
     fnd_ko = '통과' if fnd.get('verdict') != 'HARD_VETO' else '주의(재무 차단)'
     veto_list = [_VETO_KO.get(str(v), str(v)) for v in (*(fnd.get('hard_veto_reasons') or []), *(tec.get('hard_veto_reasons') or []))]
     promoted_ids = list(t_ev.get('routing_promoted_ids') or [])
+    is_prom = bool(promoted_ids) and not veto_list
     signal_ko = _TECH_KO.get(promoted_ids[0], '승격 조건 충족') if promoted_ids else ('참고 · 관찰' if not veto_list else '주의 · 보류')
+    quote_src = 'live_kis' if live_q else 'pit_close'
+
+    res_cap = ux_state.get_research_capital_krw(target_store)
+    real_cash = 0
+    try:
+        acct = daily_pipeline._read_account_balance(daily_pipeline.EXEC_SOCKET, caller=socket_caller)
+        if acct.get('status') == 'ok':
+            real_cash = int(float(str(acct.get('cash_krw') or 0).replace(',', '')))
+    except (OSError, ValueError, TypeError, RuntimeError):
+        real_cash = 0
+
+    card = build_symbol_inspect_card(
+        sym,
+        name=name,
+        cutoff_day=eff_day,
+        price_krw=cur_px,
+        change_pct=chg_pct,
+        quote_source=quote_src,
+        fundamental=fnd,
+        technical=tec,
+        structural_levels=levels,
+        research_capital_krw=res_cap,
+        real_cash_krw=real_cash,
+        sector_name=resolved.get('sector_name', ''),
+        market=resolved.get('market', ''),
+        is_promoted=is_prom,
+        veto_reasons_korean=veto_list,
+    )
 
     chart_path = ''
     media_dir = ''
@@ -1188,7 +1299,15 @@ def inspect_symbol_card_tool(
     ]
     detail_rec = ux_state.register_pending_action(
         target_store, kind='detail_view', symbol=sym,
-        payload={'symbol': sym, 'cutoff_day': eff_day},
+        payload={
+            'symbol': sym,
+            'day': eff_day or datetime.now(KST).date().isoformat(),
+            'cutoff_day': eff_day,
+            'phase': 'symbol_research',
+            'detail_markdown': card['detail_markdown'],
+            'report_filename': f'InvestmentOS_종목리포트_{name}_{sym}_{eff_day or "latest"}.md',
+            'report_title': f'{name}({sym}) 종목 리서치 요약',
+        },
         detail_text='\n'.join(detail_lines), chart_path=chart_path,
     )
     buttons = [[
@@ -1206,14 +1325,16 @@ def inspect_symbol_card_tool(
         'price_krw': int(round(cur_px)),
         'price_text': ux_state.format_krw(cur_px),
         'change_pct': chg_pct,
-        'quote_source': 'live_kis' if live_q else 'pit_close',
+        'quote_source': quote_src,
         'cutoff_day': eff_day,
         'summary_badge': signal_ko,
         'mtf_korean': mtf_ko,
         'fundamental_korean': fnd_ko,
-        'is_promoted': bool(promoted_ids) and not veto_list,
+        'is_promoted': is_prom,
         'veto_reasons_korean': veto_list,
         'structural_levels': levels,
+        'html_text': card['html_text'],
+        'detail_markdown': card['detail_markdown'],
         'detail_action_id': detail_rec['action_id'],
         'chart_path': chart_path,
         'media_directive': media_dir,
@@ -1236,8 +1357,10 @@ def prepare_plan_card_tool(
 ) -> dict:
     """Build a single-tier (default 0.5R) plan draft with research capital + Gate D cash."""
     from runtime.analysis.daily_scanner import compute_structural_levels
+    from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
-    from runtime.analysis.report_builder import _calc_shares, build_plan_draft_card
+    from runtime.analysis.report_builder import _VETO_KO, _calc_shares, build_plan_draft_card, build_symbol_research_markdown
+    from runtime.analysis.technical import analyze_symbol_technicals_from_pit
     from runtime.ops import daily_pipeline, ux_state
 
     target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
@@ -1270,6 +1393,13 @@ def prepare_plan_card_tool(
 
     live_q = _safe_quote_for_symbol(sym, socket_caller=socket_caller)
     cur_px = float((live_q or {}).get('price_krw') or (bars[-1]['close'] if bars else 0) or 0)
+    prev_px = float(bars[-2]['close']) if len(bars) >= 2 and float(bars[-2]['close'] or 0) > 0 else cur_px
+    chg_pct = round((cur_px / prev_px - 1.0) * 100.0, 2) if prev_px > 0 else 0.0
+    if live_q and live_q.get('change_pct') is not None:
+        try:
+            chg_pct = float(live_q['change_pct'])
+        except (ValueError, TypeError):
+            pass
     levels = compute_structural_levels(bars, cur_px if cur_px > 0 else None)
 
     cap_px = int(entry_cap_krw or levels.get('entry_cap_krw') or round(cur_px))
@@ -1277,6 +1407,8 @@ def prepare_plan_card_tool(
     if stop_px >= cap_px:
         stop_px = max(1, int(round(cap_px * 0.95)))
     tgt_px = int(target_price_krw or levels.get('target_1_krw') or round(cap_px + 2.5 * (cap_px - stop_px)))
+    stop_pct = round((stop_px / cap_px - 1.0) * 100.0, 1) if cap_px > 0 else 0.0
+    tgt_pct = round((tgt_px / cap_px - 1.0) * 100.0, 1) if cap_px > 0 else 0.0
 
     acct = daily_pipeline._read_account_balance(daily_pipeline.EXEC_SOCKET, caller=socket_caller)
     try:
@@ -1290,16 +1422,57 @@ def prepare_plan_card_tool(
     risk_budget = int(res_cap * 0.015 * r_val)
     per_share_risk = max(1, cap_px - stop_px)
 
+    fnd: dict = {}
+    tec: dict = {}
+    if eff_day:
+        try:
+            fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
+            tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
+        except (OSError, ValueError, RuntimeError, TypeError):
+            fnd, tec = {}, {}
+    veto_list = [_VETO_KO.get(str(v), str(v)) for v in (*(fnd.get('hard_veto_reasons') or []), *(tec.get('hard_veto_reasons') or []))]
+    is_prom = bool(((tec.get('evidence') or {}).get('routing_promoted_ids') or [])) and not veto_list
+
+    plan_levels = {
+        **levels,
+        'entry_cap_krw': cap_px,
+        'protect_stop_krw': stop_px,
+        'target_1_krw': tgt_px,
+        'stop_pct': stop_pct,
+        'target_pct': tgt_pct,
+    }
+    sym_md = build_symbol_research_markdown(
+        sym,
+        name=name,
+        cutoff_day=eff_day,
+        price_krw=cur_px,
+        change_pct=chg_pct,
+        quote_source='live_kis' if live_q else 'pit_close',
+        fundamental=fnd,
+        technical=tec,
+        structural_levels=plan_levels,
+        research_capital_krw=res_cap,
+        real_cash_krw=real_cash,
+        risk_r=r_val,
+        sector_name=resolved.get('sector_name', ''),
+        market=resolved.get('market', ''),
+        is_promoted=is_prom,
+        veto_reasons_korean=veto_list,
+    )
+
     draft_payload = {
         'symbol': sym,
         'name': name,
         'day': eff_day or datetime.now(KST).date().isoformat(),
+        'close_krw': int(round(cur_px)) if cur_px > 0 else 0,
         'risk_r': r_val,
         'research_capital_krw': res_cap,
         'real_cash_krw': real_cash,
         'entry_cap_krw': cap_px,
         'protect_stop_krw': stop_px,
         'target_1_krw': tgt_px,
+        'stop_pct': stop_pct,
+        'target_pct': tgt_pct,
         'research_qty': res_qty,
         'research_max_loss_krw': res_loss,
         'research_total_cost_krw': res_cost,
@@ -1313,7 +1486,31 @@ def prepare_plan_card_tool(
     rec = ux_state.register_pending_action(
         target_store, kind='plan_freeze', symbol=sym, payload=draft_payload, ttl_minutes=30,
     )
-    card = build_plan_draft_card(draft_payload, action_id=rec['action_id'])
+    detail_rec = ux_state.register_pending_action(
+        target_store,
+        kind='detail_view',
+        symbol=sym,
+        payload={
+            'symbol': sym,
+            'day': eff_day or datetime.now(KST).date().isoformat(),
+            'phase': 'symbol_research',
+            'detail_markdown': sym_md,
+            'report_filename': f'InvestmentOS_종목리포트_{name}_{sym}_{eff_day or "latest"}.md',
+            'report_title': f'{name}({sym}) 종목 리서치 요약',
+        },
+        detail_text=(
+            f'<b>🔍 계획 초안 상세 · {name}({sym})</b>\n'
+            f'리스크: <code>{r_val}R</code> · 상한: <code>{cap_px:,}</code> · 손절: <code>{stop_px:,}</code>\n'
+            '<i>주문 권한 없음 (order_authorized: false)</i>'
+        ),
+        ttl_minutes=60,
+    )
+    card = build_plan_draft_card(
+        draft_payload,
+        action_id=rec['action_id'],
+        detail_action_id=detail_rec['action_id'],
+        detail_markdown=sym_md,
+    )
     ux_state.update_pending_action(target_store, rec['action_id'], detail_text=card['detail_text'])
     ux_state.enqueue_reply_ui(
         target_store, buttons=card['inline_buttons'], caption=f'{name}({sym}) 계획 확정',
@@ -1321,6 +1518,7 @@ def prepare_plan_card_tool(
     return {
         'status': 'ok',
         'action_id': rec['action_id'],
+        'detail_action_id': detail_rec['action_id'],
         'draft': draft_payload,
         'html_text': card['html_text'],
         'inline_buttons': card['inline_buttons'],
@@ -1443,8 +1641,10 @@ def manage_ux_action_tool(
         ux_state.update_pending_action(target_store, action_id, status='confirmed')
         return {
             'status': 'ok',
+            'day': str(payload.get('day') or datetime.now(KST).date().isoformat()),
             'review_path': str(path),
             'outcome_reveal_html': payload.get('outcome_reveal_html', ''),
+            'outcome_reveal_markdown': payload.get('outcome_reveal_markdown', ''),
             'order_authorized': False,
         }
 

@@ -12,7 +12,7 @@
   - `83936be`: Phase 4 — WS 링버퍼, 3-스크린 미시구조 삼각검증, 리포트 빌더, 일일 번들 배선, `L9` 11/11 게이트
   - `e69294c`: Track A+B — Hermes 실프로필(`28`도구) 동기화, 텔레그램 `.md` 번들 실수신·멱등성 수정, **`T32+weekly_mtf` 승격**
   - `963d880`: 현행 문서·스킬 13개 v2.2 동기화
-  - v2.3: 텔레그램 원툴 Co-CIO UX (`ux_state`, `daily_scanner`, `chart_renderer` Malgun Gothic 2패널 PNG, 임원용 HTML 카드·이중가림 복기, `invos-ux` 네이티브 플러그인, `invos-intraday-guard` 타이머, `32`개 MCP 도구)
+  - v2.3–v2.3.4: 텔레그램 원툴 Co-CIO UX (`ux_state`, `daily_scanner`, `chart_renderer` Malgun Gothic 2패널 PNG, `invos-ux` 네이티브 플러그인, `invos-intraday-guard` 타이머, `32`개 MCP 도구) + **전체 6개 터치포인트 390px 트리 HTML 카드 및 증권사급 `.md` 리서치 리포트 통일** (장전 모닝 리서치, 종목 1-샷 심층 리서치, 진입계획 초안 `0.25R/0.50R/1.00R` 비교표, 장후 이중가림 과정 복기 + 확정 후 성과 공개 `.md`, 장중 경보 + WS 3-스크린 삼각검증 `.md`, 주간 복기 이중가림/Z06 + `Hermes -> agy` 개발 백로그 트리아지 보드)
 
 ## 1. 물리 2-Plane 아키텍처
 - **`runtime/`** (Hermes 실전 배포 전용, 순수 Python 3.12 stdlib + `python3-cryptography`, **`lab/` 역의존 0건 AST 강제**):

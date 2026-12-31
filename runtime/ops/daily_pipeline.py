@@ -514,7 +514,13 @@ def run_pre_open_brief(
             store_path,
             detail_rec["action_id"],
             detail_text=exec_card["detail_text"],
-            payload={"day": target_day, "phase": "pre_open", "detail_markdown": exec_card.get("detail_markdown", "")},
+            payload={
+                "day": target_day,
+                "phase": "pre_open",
+                "detail_markdown": exec_card.get("detail_markdown", ""),
+                "report_filename": f"InvestmentOS_리서치리포트_{target_day}.md",
+                "report_title": f"모닝 리서치 핵심 요약 ({target_day})",
+            },
         )
         chart_paths: list[Path] = []
         chart_caps: list[str] = []
@@ -706,7 +712,20 @@ def run_intraday_check(
 
     alerts_sent: list[dict] = []
     if notify and detected_alerts:
+        from runtime.analysis.microstructure import inspect_ws_triangle_from_snapshot
+
         name_map = ux_state.build_symbol_name_map(watch, db_path=pit_db_path)
+        approved_or_held: list[str] = []
+        if account.get("status") == "ok":
+            for h in account.get("holdings") or []:
+                hs = str(h.get("symbol") or "").strip()
+                if hs and hs not in approved_or_held:
+                    approved_or_held.append(hs)
+        if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
+            fps = str(frozen_plan["symbol"]).strip()
+            if fps and fps not in approved_or_held:
+                approved_or_held.append(fps)
+
         for ev in detected_alerts:
             sym = ev["symbol"]
             if not ux_state.should_emit_intraday_alert(
@@ -718,6 +737,18 @@ def run_intraday_check(
                 at=observed,
             ):
                 continue
+            ws_tri = None
+            if sym and sym in approved_or_held and ws_snapshot_path is not None and Path(ws_snapshot_path).is_file():
+                try:
+                    ws_tri = inspect_ws_triangle_from_snapshot(
+                        sym,
+                        approved_or_held_symbols=approved_or_held,
+                        snapshot_path=Path(ws_snapshot_path),
+                        data_cutoff=target_day,
+                    ).to_dict()
+                except (OSError, ValueError, RuntimeError, TypeError):
+                    ws_tri = None
+            sym_fp = frozen_plan if (isinstance(frozen_plan, dict) and frozen_plan.get("symbol") == sym) else None
             action_rec = ux_state.register_pending_action(
                 store_path,
                 kind="intraday_alert",
@@ -725,15 +756,32 @@ def run_intraday_check(
                 payload={"day": target_day, **ev},
             )
             detail_rec = ux_state.register_pending_action(
-                store_path, kind="detail_view", symbol=sym, payload=ev, detail_text=""
+                store_path, kind="detail_view", symbol=sym, payload={"day": target_day, **ev}, detail_text=""
             )
             card = build_executive_intraday_alert_card(
                 ev,
                 symbol_names=name_map,
                 action_id=action_rec["action_id"],
                 detail_action_id=detail_rec["action_id"],
+                frozen_plan=sym_fp,
+                ws_triangle=ws_tri,
+                quote=quote_map.get(sym),
+                ws_snapshot=ws_snap,
             )
-            ux_state.update_pending_action(store_path, detail_rec["action_id"], detail_text=card["detail_text"])
+            rep_lbl = name_map.get(sym, sym) if sym else "시장 전체"
+            ux_state.update_pending_action(
+                store_path,
+                detail_rec["action_id"],
+                detail_text=card["detail_text"],
+                payload={
+                    "day": target_day,
+                    "phase": "intraday",
+                    **ev,
+                    "detail_markdown": card.get("detail_markdown", ""),
+                    "report_filename": f"InvestmentOS_장중경보_{sym or 'MARKET'}_{target_day}_{hhmm}.md",
+                    "report_title": f"장중 경보 요약 ({rep_lbl})",
+                },
+            )
             photos: list[Path] = []
             if sym and ev["severity"] == "urgent":
                 p_out = store_path / "charts" / target_day / f"{sym}_alert_{hhmm}.png"
@@ -895,13 +943,24 @@ def run_post_close_review(
         ux_state.update_pending_action(
             store_path,
             review_rec["action_id"],
-            payload={"day": target_day, "note": "", "outcome_reveal_html": exec_card["outcome_reveal_html"]},
+            payload={
+                "day": target_day,
+                "note": "",
+                "outcome_reveal_html": exec_card["outcome_reveal_html"],
+                "outcome_reveal_markdown": exec_card.get("outcome_reveal_markdown", ""),
+            },
         )
         ux_state.update_pending_action(
             store_path,
             detail_rec["action_id"],
             detail_text=exec_card["detail_text"],
-            payload={"day": target_day, "phase": "post_close", "detail_markdown": exec_card.get("detail_markdown", "")},
+            payload={
+                "day": target_day,
+                "phase": "post_close",
+                "detail_markdown": exec_card.get("detail_markdown", ""),
+                "report_filename": f"InvestmentOS_장후복기_과정_{target_day}.md",
+                "report_title": f"장후 과정 복기 요약 ({target_day})",
+            },
         )
         chart_paths: list[Path] = []
         chart_caps: list[str] = []

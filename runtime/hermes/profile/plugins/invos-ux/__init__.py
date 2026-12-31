@@ -86,6 +86,21 @@ def _markdown_to_telegram_html(md_text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines)).strip()
 
 
+def _sanitize_md_filename(raw: str, fallback: str) -> str:
+    """Sanitize a suggested Markdown attachment filename (prevents path traversal)."""
+    cleaned = str(raw or "").strip().replace("\\", "/").split("/")[-1]
+    cleaned = cleaned.replace("..", "")
+    cleaned = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]+", "_", cleaned).strip(" ._")
+    if not cleaned:
+        return fallback
+    if not cleaned.lower().endswith(".md"):
+        cleaned = f"{cleaned}.md"
+    if len(cleaned) > 80:
+        stem = cleaned[:-3][:77].rstrip("._- ")
+        cleaned = f"{stem}.md" if stem else fallback
+    return cleaned
+
+
 def _explain_detail_with_llm(
     detail_text: str,
     payload: dict[str, Any] | None = None,
@@ -102,39 +117,47 @@ def _explain_detail_with_llm(
     day = str(p.get("day") or "latest")
     base_md = str(p.get("detail_markdown") or "").strip()
     plain_facts = base_md or re.sub(r"<[^>]+>", "", str(detail_text or "")).strip()
-    filename = f"InvestmentOS_리서치리포트_{day}.md"
+    filename = _sanitize_md_filename(
+        str(p.get("report_filename") or ""),
+        f"InvestmentOS_리서치리포트_{day}.md",
+    )
+    report_title = str(p.get("report_title") or f"모닝 리서치 핵심 요약 ({day})").strip()
 
     def _fallback() -> dict[str, str]:
         fallback_md = (
             base_md
             if base_md
-            else f"# 상세 근거 리포트 ({day})\n\n{plain_facts}\n\n> 주문 권한 없음 (`order_authorized: false`)\n"
+            else f"# {report_title}\n\n{plain_facts}\n\n> 주문 권한 없음 (`order_authorized: false`)\n"
         )
         # Render concise executive bullets extracted from Section 1 of the institutional report
         if base_md:
-            short_lines: list[str] = [f"<b>▸ 모닝 리서치 핵심 요약 ({html.escape(day)})</b>", ""]
+            short_lines: list[str] = [f"<b>▸ {html.escape(report_title)}</b>", ""]
             in_exec = False
+            bullet_count = 0
+            quote_line = ""
             for ln in base_md.splitlines():
                 s = ln.strip()
                 if s.startswith("## 1."):
                     in_exec = True
                     continue
-                if in_exec and s.startswith("### "):
+                if in_exec and (s.startswith("### ") or s.startswith("## ") or s == "---"):
                     break
-                if in_exec and s.startswith("- **"):
-                    short_lines.append("• " + _markdown_to_telegram_html(s[2:]))
-                elif in_exec and s.startswith("> "):
-                    short_lines.append("")
-                    short_lines.append(_markdown_to_telegram_html(s))
+                if in_exec and re.match(r"^[-*•]\s+", s) and bullet_count < 8:
+                    short_lines.append("• " + _markdown_to_telegram_html(re.sub(r"^[-*•]\s+", "", s)))
+                    bullet_count += 1
+                elif in_exec and s.startswith("> ") and not quote_line:
+                    quote_line = s
+            if quote_line:
+                short_lines.extend(["", _markdown_to_telegram_html(quote_line)])
             short_lines.extend([
                 "",
-                "<blockquote>📎 매크로 7단계 · 5대 지수 · OpenDART 재무 · 밸류에이션 · 매물대 · 10초 체크리스트 전체 리포트(.md)를 첨부했습니다.</blockquote>",
+                "<blockquote>📎 전체 정량 표 · 체크리스트 · 감사 추적은 첨부 마크다운(.md) 리포트에서 확인하세요.</blockquote>",
                 "<i>주문 권한 없음 (order_authorized: false)</i>",
             ])
             chat = "\n".join(short_lines)
         else:
             chat = (
-                f"<b>▸ 상세 근거 요약 ({html.escape(day)})</b>\n\n"
+                f"<b>▸ {html.escape(report_title)}</b>\n\n"
                 f"{detail_text}\n\n"
                 "<blockquote>📎 전체 내용은 첨부 마크다운(.md) 리포트를 확인하세요.</blockquote>\n"
                 "<i>주문 권한 없음 (order_authorized: false)</i>"
@@ -203,7 +226,7 @@ def _explain_detail_with_llm(
                     "<i>주문 권한 없음 (order_authorized: false)</i>"
                 )
                 full_md = (
-                    f"# Investment OS · 상세 근거 애널리스트 해설 ({day})\n\n"
+                    f"# {report_title}\n\n"
                     f"{md_prose}\n\n"
                     "---\n\n"
                     f"{base_md if base_md else plain_facts}\n"
@@ -370,9 +393,13 @@ def _dispatch_callback_sync(
         if res.get("status") != "ok":
             return {"toast": "만료됨", "reply_html": "⚠️ 복기 초안이 만료됐어요.", "order_authorized": False}
         reveal = res.get("outcome_reveal_html") or "<b>🔓 성과 공개 완료</b>"
+        rev_day = str(res.get("day") or "latest")
         return {
             "toast": "✅ 복기 저장 · 성과 공개",
             "reply_html": reveal,
+            "reveal_action_id": arg,
+            "reveal_markdown": res.get("outcome_reveal_markdown") or "",
+            "reveal_filename": _sanitize_md_filename(f"InvestmentOS_장후성과공개_{rev_day}.md", "InvestmentOS_장후성과공개.md"),
             "edit_append": f"\n\n<b>✅ {note} 확정 · 성과 공개됨</b>",
             "clear_buttons": True,
             "order_authorized": False,
@@ -497,6 +524,18 @@ def register(ctx) -> None:
                     parse_mode="HTML",
                     reply_markup=markup,
                 )
+            if result.get("reveal_markdown"):
+                rev_aid = _sanitize_md_filename(str(result.get("reveal_action_id") or "latest"), "latest.md")[:-3]
+                rev_path = store / "reports" / "reveal" / f"{rev_aid}.md"
+                rev_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                rev_path.write_text(str(result["reveal_markdown"]), encoding="utf-8")
+                with rev_path.open("rb") as fh:
+                    await app.bot.send_document(
+                        chat_id=chat_id,
+                        document=fh,
+                        filename=result.get("reveal_filename", "InvestmentOS_장후성과공개.md"),
+                        caption="📄 장후 성과 공개 마크다운 리포트 · 주문 권한 없음",
+                    )
             if result.get("edit_append") and query.message is not None:
                 try:
                     base_txt = query.message.text_html or query.message.text or ""
