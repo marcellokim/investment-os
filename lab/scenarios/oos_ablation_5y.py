@@ -215,38 +215,38 @@ def _build_pit_hard_veto_mask(data: dict[str, Any]) -> Any:
 
     # Capital impairment (equity <= 0 or equity/paid_in < 0.50) strictly from rcept_dt
     fin_df = data["fin_df"]
-    for sym, grp in fin_df.groupby("symbol", sort=False):
-        si = sym_idx.get(sym)
-        if si is None:
-            continue
-        is_fin = sym in fin_set
-        r_dts = grp["rcept_dt"].to_numpy()
-        eq = grp["total_equity"].to_numpy(dtype=np.float64)
-        pic = grp["paid_in_capital"].to_numpy(dtype=np.float64)
-        imp = (np.isfinite(eq) & (eq <= 0.0)) | (np.isfinite(eq) & np.isfinite(pic) & (pic > 0.0) & ((eq / pic) < 0.50))
-        if np.any(imp):
-            # Mark impaired intervals strictly starting on rcept_dt until next filing clears it
-            for k in range(len(r_dts)):
-                if not imp[k]:
-                    continue
-                t0 = int(np.searchsorted(days_arr, r_dts[k], side="left"))
-                t1 = int(np.searchsorted(days_arr, r_dts[k + 1], side="left")) if k + 1 < len(r_dts) else T
-                if t0 < t1:
-                    veto[t0:t1, si] = True
-        if not is_fin:
-            ops = grp["operating_profit"].to_numpy(dtype=np.float64)
-            ocfs = grp["ocf"].to_numpy(dtype=np.float64)
-            consec = 0
-            for k in range(len(r_dts)):
-                if np.isfinite(ops[k]) and ops[k] < 0:
-                    consec += 1
-                elif np.isfinite(ops[k]):
-                    consec = 0
-                if consec >= 4 and np.isfinite(ocfs[k]) and ocfs[k] < 0:
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for sym, grp in fin_df.groupby("symbol", sort=False):
+            si = sym_idx.get(sym)
+            if si is None:
+                continue
+            is_fin = sym in fin_set
+            r_dts = grp["rcept_dt"].to_numpy()
+            eq = grp["total_equity"].to_numpy(dtype=np.float64)
+            pic = grp["paid_in_capital"].to_numpy(dtype=np.float64)
+            imp = (np.isfinite(eq) & (eq <= 0.0)) | (np.isfinite(eq) & np.isfinite(pic) & (pic > 0.0) & ((eq / pic) < 0.50))
+            if np.any(imp):
+                for k in range(len(r_dts)):
+                    if not imp[k]:
+                        continue
                     t0 = int(np.searchsorted(days_arr, r_dts[k], side="left"))
                     t1 = int(np.searchsorted(days_arr, r_dts[k + 1], side="left")) if k + 1 < len(r_dts) else T
                     if t0 < t1:
                         veto[t0:t1, si] = True
+            if not is_fin:
+                ops = grp["operating_profit"].to_numpy(dtype=np.float64)
+                ocfs = grp["ocf"].to_numpy(dtype=np.float64)
+                consec = 0
+                for k in range(len(r_dts)):
+                    if np.isfinite(ops[k]) and ops[k] < 0:
+                        consec += 1
+                    elif np.isfinite(ops[k]):
+                        consec = 0
+                    if consec >= 4 and np.isfinite(ocfs[k]) and ocfs[k] < 0:
+                        t0 = int(np.searchsorted(days_arr, r_dts[k], side="left"))
+                        t1 = int(np.searchsorted(days_arr, r_dts[k + 1], side="left")) if k + 1 < len(r_dts) else T
+                        if t0 < t1:
+                            veto[t0:t1, si] = True
 
     # Repeated dilution (>=2 within 365 days) strictly after rcept_dt
     ev_df = data["ev_df"]
@@ -434,26 +434,27 @@ def _compute_signals_and_features(data: dict[str, Any]) -> tuple[dict[str, Any],
     lh_ll = np.isfinite(ph1) & np.isfinite(ph_prev) & np.isfinite(pl1) & np.isfinite(pl_prev) & (ph1 < ph_prev) & (pl1 < pl_prev)
 
     # All executable techniques (T18 & T24 share dedup_key = "retest_prior_high")
-    signals: dict[str, Any] = {
-        "T12": liquid & (C > hi20_prev) & (prev_C <= hi20_prev) & (rel_vol >= 1.2) & (c_pos >= 0.55),
-        "T14": liquid & (box_pct <= 15.0) & (C > hi20_prev) & (prev_C <= hi20_prev) & (c_pos >= 0.55),
-        "T15": liquid & np.isfinite(hi120_prev) & (C > hi120_prev) & (prev_C <= hi120_prev) & (rel_vol >= 1.15) & (c_pos >= 0.55),
-        "T17": liquid & had_prior_fail & (C > hi20_prev) & (c_pos >= 0.55),
-        "T18": liquid & retest_sig,
-        "T22": liquid & (sma20 > sma60) & had_down_3 & (C > prev_H) & up_close & (L >= sma20 * 0.96),
-        "T23": liquid & np.isfinite(sma20) & (np.abs(L - sma20) / sma20 <= 0.03) & (C >= sma20) & (prev_C <= sma20 * 1.03) & up_close,
-        "T26": liquid & has_marubozu & (C > prev_H) & up_close,
-        "T27": liquid & (vol_5_20 <= 0.90) & (C > prev_H) & up_close,
-        "T31": liquid & (C > sma20) & (sma20 > sma60) & (sma20 > sma20_lag5) & up_close,
-        "T32": liquid & hh_hl & up_close,
-        "T33": liquid & (sma5 > sma20) & (sma20 > sma60) & up_close,
-        "SWING_BOX_BOTTOM": liquid & (box_pct <= 16.0) & (lo20_prev > 0) & (np.abs(L - lo20_prev) / lo20_prev <= 0.03) & up_close,
-        "SWING_TREND_REVERSAL": liquid & (sma20 < sma60) & prev_below_20 & (C > sma20) & (rel_vol >= 1.25) & up_close,
-        "SWING_SQUEEZE_BREAKOUT": liquid & (range20_rel > 0) & ((range5_rel / range20_rel) <= 0.50) & (C > hi5_prev) & up_close,
-    }
-    # Legacy P01..P08 representative signals for direct continuity check vs 3y report
-    signals["P07_LEGACY"] = liquid & (sma20 < sma60) & prev_below_20 & (C > sma20) & (rel_vol >= 1.20) & up_close
-    signals["P08_LEGACY"] = liquid & (box_pct <= 22.0) & (C > hi20_prev) & (prev_C <= hi20_prev) & (rel_vol >= 1.25)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        signals: dict[str, Any] = {
+            "T12": liquid & (C > hi20_prev) & (prev_C <= hi20_prev) & (rel_vol >= 1.2) & (c_pos >= 0.55),
+            "T14": liquid & (box_pct <= 15.0) & (C > hi20_prev) & (prev_C <= hi20_prev) & (c_pos >= 0.55),
+            "T15": liquid & np.isfinite(hi120_prev) & (C > hi120_prev) & (prev_C <= hi120_prev) & (rel_vol >= 1.15) & (c_pos >= 0.55),
+            "T17": liquid & had_prior_fail & (C > hi20_prev) & (c_pos >= 0.55),
+            "T18": liquid & retest_sig,
+            "T22": liquid & (sma20 > sma60) & had_down_3 & (C > prev_H) & up_close & (L >= sma20 * 0.96),
+            "T23": liquid & np.isfinite(sma20) & (np.abs(L - sma20) / sma20 <= 0.03) & (C >= sma20) & (prev_C <= sma20 * 1.03) & up_close,
+            "T26": liquid & has_marubozu & (C > prev_H) & up_close,
+            "T27": liquid & (vol_5_20 <= 0.90) & (C > prev_H) & up_close,
+            "T31": liquid & (C > sma20) & (sma20 > sma60) & (sma20 > sma20_lag5) & up_close,
+            "T32": liquid & hh_hl & up_close,
+            "T33": liquid & (sma5 > sma20) & (sma20 > sma60) & up_close,
+            "SWING_BOX_BOTTOM": liquid & (box_pct <= 16.0) & (lo20_prev > 0) & (np.abs(L - lo20_prev) / lo20_prev <= 0.03) & up_close,
+            "SWING_TREND_REVERSAL": liquid & (sma20 < sma60) & prev_below_20 & (C > sma20) & (rel_vol >= 1.25) & up_close,
+            "SWING_SQUEEZE_BREAKOUT": liquid & (range20_rel > 0) & ((range5_rel / range20_rel) <= 0.50) & (C > hi5_prev) & up_close,
+        }
+        # Legacy P01..P08 representative signals for direct continuity check vs 3y report
+        signals["P07_LEGACY"] = liquid & (sma20 < sma60) & prev_below_20 & (C > sma20) & (rel_vol >= 1.20) & up_close
+        signals["P08_LEGACY"] = liquid & (box_pct <= 22.0) & (C > hi20_prev) & (prev_C <= hi20_prev) & (rel_vol >= 1.25)
 
     # Filter masks (1 = allowed)
     # 1. KS11 20/60SMA regime
@@ -479,18 +480,19 @@ def _compute_signals_and_features(data: dict[str, Any]) -> tuple[dict[str, Any],
     wk_ok = wk_ok_daily.ffill().fillna(1.0).to_numpy() > 0.5
 
     # 3. Fakeout veto (< 3 fakeout warnings)
-    fk1 = (H > hi20_prev) & (C < hi20_prev)
-    fk2 = (rng > 0) & ((upper_wick / rng) >= 0.45) & (c_pos <= 0.45)
-    fk3 = (rel_vol >= 1.8) & (body_pct <= 0.5)
-    fk4 = (prev_C > prev_O) & (np.where(prev_O > 0, prev_C / prev_O - 1.0, 0.0) >= 0.025) & (C < prev_C) & (H <= prev_H * 1.005)
-    fk5 = broke_recent & (C < prior_res * 0.99)
-    fk6 = lh_ll
-    fk7 = ~ks_ok
-    fk_cnt = fk1.astype(np.int8) + fk2.astype(np.int8) + fk3.astype(np.int8) + fk4.astype(np.int8) + fk5.astype(np.int8) + fk6.astype(np.int8) + fk7.astype(np.int8)
-    no_fakeout = fk_cnt < 3
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fk1 = (H > hi20_prev) & (C < hi20_prev)
+        fk2 = (rng > 0) & ((upper_wick / rng) >= 0.45) & (c_pos <= 0.45)
+        fk3 = (rel_vol >= 1.8) & (body_pct <= 0.5)
+        fk4 = (prev_C > prev_O) & (np.where(prev_O > 0, prev_C / prev_O - 1.0, 0.0) >= 0.025) & (C < prev_C) & (H <= prev_H * 1.005)
+        fk5 = broke_recent & (C < prior_res * 0.99)
+        fk6 = lh_ll
+        fk7 = ~ks_ok
+        fk_cnt = fk1.astype(np.int8) + fk2.astype(np.int8) + fk3.astype(np.int8) + fk4.astype(np.int8) + fk5.astype(np.int8) + fk6.astype(np.int8) + fk7.astype(np.int8)
+        no_fakeout = fk_cnt < 3
 
-    # 4. Volume 3-stage confirmation (non-climax, healthy rel_vol >= 1.1 or contraction pullback)
-    vol_ok = ~((rel_vol >= 2.8) & ((rng > 0) & (upper_wick / rng >= 0.45) | (body_pct < 0.0)))
+        # 4. Volume 3-stage confirmation (non-climax, healthy rel_vol >= 1.1 or contraction pullback)
+        vol_ok = ~((rel_vol >= 2.8) & ((rng > 0) & (upper_wick / rng >= 0.45) | (body_pct < 0.0)))
 
     # 5. PIT Fundamental Hard Gate
     fnd_ok = ~_build_pit_hard_veto_mask(data)
@@ -790,6 +792,33 @@ def _render_report_md(result: dict[str, Any]) -> str:
 
     lines += [
         "",
+        "## 1B. 기법 + 완료 주봉 MTF(`weekly_mtf`) + 재무 Hard Gate 결합 IS/OOS 재검증",
+        "",
+        "| 기법+MTF | IS 거래 | IS 평균% | OOS 거래 | OOS 승률 | OOS 평균% | OOS ex-top2% | OOS PF | OOS R | OOS MDD% | 판정 / 권한 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for tid, row in result.get("techniques_with_mtf", {}).items():
+        i_m, o_m, g = row["is"], row["oos"], row["gate"]
+        lines.append(
+            f"| `{tid}+weekly_mtf` | {i_m['trades']} | {i_m['avg_return_pct']:+.3f} | {o_m['trades']} | "
+            f"{o_m['win_rate']*100:.1f}% | {o_m['avg_return_pct']:+.3f} | {o_m['ex_top2_return_pct']:+.3f} | "
+            f"{o_m['profit_factor']:.2f} | {o_m['expectancy_r']:+.3f} | {o_m['max_drawdown_pct']:.2f} | "
+            f"`{g['authority']}` |"
+        )
+
+    wf = result.get("weekly_mtf_filter_check") or {}
+    if wf:
+        lines += [
+            "",
+            "## 1C. `weekly_mtf` 필터 단독 승격 검증 (IS·OOS 동시 개선 여부)",
+            "",
+            f"- 기준선(`baseline_union`): IS `{wf['baseline_is']['avg_return_pct']:+.3f}%` (PF `{wf['baseline_is']['profit_factor']:.2f}`) / OOS `{wf['baseline_oos']['avg_return_pct']:+.3f}%` (PF `{wf['baseline_oos']['profit_factor']:.2f}`, ex-top2 `{wf['baseline_oos']['ex_top2_return_pct']:+.3f}%`)",
+            f"- `+weekly_mtf`: IS `{wf['with_mtf_is']['avg_return_pct']:+.3f}%` (PF `{wf['with_mtf_is']['profit_factor']:.2f}`) / OOS `{wf['with_mtf_oos']['avg_return_pct']:+.3f}%` (PF `{wf['with_mtf_oos']['profit_factor']:.2f}`, ex-top2 `{wf['with_mtf_oos']['ex_top2_return_pct']:+.3f}%`)",
+            f"- 판정: `oos_passed={wf['oos_passed']}` / 권한: **`{wf['authority']}`**",
+        ]
+
+    lines += [
+        "",
         "## 2. 단일 필터 Ablation (기준: `T12` / `T23` / `T18` / `SWING_TREND_REVERSAL` 통합 vs 개별 필터)",
         "",
         "| 구성 | OOS 거래 | OOS 승률 | OOS 평균% | OOS ex-top2% | OOS PF | OOS R |",
@@ -887,8 +916,39 @@ def run_ablation(db_path: Path, report_path: Path, registry_path: Path) -> dict[
         else:
             report_only.append(tid)
 
+    # Section 1B: technique + completed weekly_mtf + PIT fundamental_hard_gate
+    tech_mtf_results: dict[str, Any] = {}
+    for tid, sig in signals.items():
+        gated_sig = sig & filters["weekly_mtf"] & filters["fundamental_hard_gate"]
+        it_t, it_s = np.where(gated_sig & is_mask & np.isfinite(ret_pct))
+        ot_t, ot_s = np.where(gated_sig & oos_mask & np.isfinite(ret_pct))
+        is_m = _summarize_trade_arrays(ret_pct[it_t, it_s], r_mult[it_t, it_s], it_t)
+        oos_m = _summarize_trade_arrays(ret_pct[ot_t, ot_s], r_mult[ot_t, ot_s], ot_t)
+        gate = evaluate_promotion_gate(is_m, oos_m)
+        tech_mtf_results[tid] = {"is": is_m, "oos": oos_m, "gate": gate}
+
+        feat_key = f"technical.{tid}+weekly_mtf"
+        registry_features[feat_key] = {
+            "oos_passed": gate["oos_passed"],
+            "authority": gate["authority"],
+            "is": is_m,
+            "oos": oos_m,
+            "reject_reasons": gate["reject_reasons"],
+        }
+        if gate["authority"] == "routing_025r_10r":
+            promoted_routing.append(f"{tid}+weekly_mtf")
+        elif gate["authority"] == "ranking":
+            promoted_ranking.append(f"{tid}+weekly_mtf")
+        else:
+            report_only.append(f"{tid}+weekly_mtf")
+
     # Filter ablation on union baseline (T12, T18, T23, SWING_TREND_REVERSAL)
     base_union = signals["T12"] | signals["T18"] | signals["T23"] | signals["SWING_TREND_REVERSAL"]
+    bi_t, bi_s = np.where(base_union & is_mask & np.isfinite(ret_pct))
+    wi_t, wi_s = np.where((base_union & filters["weekly_mtf"]) & is_mask & np.isfinite(ret_pct))
+    baseline_is_m = _summarize_trade_arrays(ret_pct[bi_t, bi_s], r_mult[bi_t, bi_s], bi_t)
+    with_mtf_is_m = _summarize_trade_arrays(ret_pct[wi_t, wi_s], r_mult[wi_t, wi_s], wi_t)
+
     filter_combos = {
         "baseline_unfiltered": base_union,
         "+ks11_regime": base_union & filters["ks11_regime"],
@@ -910,18 +970,37 @@ def run_ablation(db_path: Path, report_path: Path, registry_path: Path) -> dict[
         ot_t, ot_s = np.where(fmask & oos_mask & np.isfinite(ret_pct))
         filter_ablation[fname] = _summarize_trade_arrays(ret_pct[ot_t, ot_s], r_mult[ot_t, ot_s], ot_t)
 
-    # G06 1R portfolio simulation on promoted techniques (or top IS technique if none promoted)
+    # Section 1C: weekly_mtf_filter standalone promotion check (must improve BOTH IS and OOS!)
+    mtf_improves_both = (
+        with_mtf_is_m["avg_return_pct"] > baseline_is_m["avg_return_pct"]
+        and filter_ablation["+weekly_mtf"]["avg_return_pct"] > filter_ablation["baseline_unfiltered"]["avg_return_pct"]
+        and filter_ablation["+weekly_mtf"]["ex_top2_return_pct"] > 0.0
+    )
+    weekly_mtf_filter_check = {
+        "baseline_is": baseline_is_m,
+        "with_mtf_is": with_mtf_is_m,
+        "baseline_oos": filter_ablation["baseline_unfiltered"],
+        "with_mtf_oos": filter_ablation["+weekly_mtf"],
+        "oos_passed": bool(mtf_improves_both),
+        "authority": "ranking" if mtf_improves_both else "REPORT_ONLY",
+    }
+    registry_features["technical.weekly_mtf_filter"] = weekly_mtf_filter_check
+
+    # G06 1R portfolio simulation on promoted techniques (raw or +weekly_mtf; fallback top IS+MTF if none)
     chosen = promoted_routing + promoted_ranking
     if chosen:
         pf_mask = np.zeros_like(base_union)
-        for tid in chosen:
-            pf_mask |= signals[tid]
-        pf_mask &= filters["fundamental_hard_gate"]
-        pf_label = f"promoted:{','.join(chosen)}+fnd_hard_gate"
+        for key in chosen:
+            if key.endswith("+weekly_mtf"):
+                tid = key.removesuffix("+weekly_mtf")
+                pf_mask |= (signals[tid] & filters["weekly_mtf"] & filters["fundamental_hard_gate"])
+            else:
+                pf_mask |= (signals[key] & filters["fundamental_hard_gate"])
+        pf_label = f"promoted:{','.join(chosen)}"
     else:
-        best_is = max(signals.keys(), key=lambda k: tech_results[k]["is"]["avg_return_pct"])
-        pf_mask = signals[best_is] & filters["fundamental_hard_gate"]
-        pf_label = f"fallback_top_IS:{best_is}+fnd_hard_gate (none_promoted)"
+        best_is_mtf = max(tech_mtf_results.keys(), key=lambda k: tech_mtf_results[k]["is"]["avg_return_pct"])
+        pf_mask = signals[best_is_mtf] & filters["weekly_mtf"] & filters["fundamental_hard_gate"]
+        pf_label = f"fallback_top_IS_mtf:{best_is_mtf}+weekly_mtf+fnd_hard_gate (none_promoted)"
 
     print("[ablation] running G06 1R OOS portfolio simulation...", flush=True)
     g06_pf = _simulate_g06_portfolio_oos(
@@ -965,6 +1044,8 @@ def run_ablation(db_path: Path, report_path: Path, registry_path: Path) -> dict[
         "cost_pct": ROUND_TRIP_COST_PCT,
         "max_hold_bars": MAX_HOLD_BARS,
         "techniques": tech_results,
+        "techniques_with_mtf": tech_mtf_results,
+        "weekly_mtf_filter_check": weekly_mtf_filter_check,
         "filter_ablation": filter_ablation,
         "g06_portfolio_oos": g06_pf,
         "ml_ranker": ml_res,

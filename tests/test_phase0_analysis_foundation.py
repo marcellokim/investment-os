@@ -157,6 +157,7 @@ class Phase0AnalysisFoundationTests(unittest.TestCase):
             self.assertEqual(b1["document_status"], "sent")
             self.assertFalse(b1["order_authorized"])
 
+            report.write_text("# 풀 리포트\n\n관측 시각 변경됨\n", encoding="utf-8")
             b2 = notify.send_daily_bundle(
                 root,
                 key="daily:2026-12-30:post_close",

@@ -230,6 +230,60 @@ class Phase3TechnicalAndAblationTests(unittest.TestCase):
             env = analyze_symbol_technicals_from_pit_check(db, bars[-1]["date"])
             self.assertFalse(env.order_authorized)
 
+    def test_weekly_mtf_combo_promotion_requires_aligned_weekly_up(self) -> None:
+        from datetime import date, timedelta
+
+        # Build 130 bars trending steadily UP (weekly UP & ALIGNED)
+        up_bars = []
+        cur = date(2025, 1, 2)
+        px = 10000.0
+        while len(up_bars) < 130:
+            if cur.weekday() < 5:
+                px *= 1.004
+                up_bars.append({
+                    "date": cur.isoformat(),
+                    "open": round(px * 0.996, 2),
+                    "high": round(px * 1.01, 2),
+                    "low": round(px * 0.994, 2),
+                    "close": round(px, 2),
+                    "volume": 120000.0,
+                })
+            cur += timedelta(days=1)
+
+        reg = {
+            "version": "v-test",
+            "order_authorized": False,
+            "features": {
+                "technical.T31+weekly_mtf": {"oos_passed": True, "authority": "ranking"},
+                "technical.T32+weekly_mtf": {"oos_passed": True, "authority": "routing_025r_10r"},
+                "technical.T33+weekly_mtf": {"oos_passed": True, "authority": "ranking"},
+            },
+        }
+        up_env = analyze_symbol_technicals("005930", up_bars, data_cutoff=up_bars[-1]["date"], registry=reg)
+        self.assertEqual(up_env.evidence["mtf_3role"]["higher_tf_weekly"], "UP")
+        self.assertEqual(up_env.evidence["mtf_3role"]["status"], "ALIGNED")
+        self.assertTrue(any(x.endswith("+weekly_mtf") for x in up_env.evidence["promoted_matched_ids"]))
+
+        # Downward bars: weekly MTF NOT UP -> MUST NOT activate +weekly_mtf promotion
+        dn_bars = []
+        cur = date(2025, 1, 2)
+        px = 20000.0
+        while len(dn_bars) < 130:
+            if cur.weekday() < 5:
+                px *= 0.992 if len(dn_bars) < 126 else 1.012
+                dn_bars.append({
+                    "date": cur.isoformat(),
+                    "open": round(px * 0.995, 2),
+                    "high": round(px * 1.01, 2),
+                    "low": round(px * 0.99, 2),
+                    "close": round(px, 2),
+                    "volume": 120000.0,
+                })
+            cur += timedelta(days=1)
+        dn_env = analyze_symbol_technicals("005930", dn_bars, data_cutoff=dn_bars[-1]["date"], registry=reg)
+        self.assertEqual(dn_env.evidence["promoted_matched_ids"], [])
+        self.assertEqual(dn_env.routing_tier, "REPORT_ONLY")
+
 
 def analyze_symbol_technicals_from_pit_check(db: Path, cutoff: str):
     return analyze_symbol_technicals_from_pit("005930", cutoff, db_path=db)

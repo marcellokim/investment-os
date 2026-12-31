@@ -725,11 +725,23 @@ def analyze_symbol_technicals(
 
     res = evaluate_all_33_techniques(bars, end=end, context=context)
     canonical = res["canonical_matched_ids"]
-    promoted_hits = [tid for tid in canonical if is_feature_promoted(f"technical.{tid}", registry=reg)]
-    routing_promoted_hits = [
-        tid for tid in promoted_hits
-        if (reg.get("features", {}).get(f"technical.{tid}") or {}).get("authority") == "routing_025r_10r"
-    ]
+    mtf_up_aligned = (
+        res["mtf_3role"]["higher_tf_weekly"] == "UP"
+        and res["mtf_3role"]["status"] == "ALIGNED"
+    )
+    promoted_hits: list[str] = []
+    routing_promoted_hits: list[str] = []
+    for tid in canonical:
+        base_key = f"technical.{tid}"
+        mtf_key = f"technical.{tid}+weekly_mtf"
+        if is_feature_promoted(base_key, registry=reg):
+            promoted_hits.append(tid)
+            if (reg.get("features", {}).get(base_key) or {}).get("authority") == "routing_025r_10r":
+                routing_promoted_hits.append(tid)
+        elif mtf_up_aligned and is_feature_promoted(mtf_key, registry=reg):
+            promoted_hits.append(f"{tid}+weekly_mtf")
+            if (reg.get("features", {}).get(mtf_key) or {}).get("authority") == "routing_025r_10r":
+                routing_promoted_hits.append(f"{tid}+weekly_mtf")
 
     hard_veto_reasons: list[str] = []
     if res["fakeout_7"]["hard_fakeout_veto"]:

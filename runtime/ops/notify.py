@@ -226,8 +226,7 @@ def send_daily_bundle(
                 document_status = "not_configured"
             else:
                 token, chat_id = creds
-                digest = sha256(doc_path.read_bytes()).hexdigest()[:12]
-                doc_key = f"{key}:doc:{digest}"
+                doc_key = f"{key}:doc"
                 queue = DeliveryQueue(Path(store) / "delivery.sqlite3")
                 if queue.status(doc_key) is not None:
                     document_status = "duplicate_skipped"
