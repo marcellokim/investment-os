@@ -232,6 +232,128 @@ def run_l9_ir_parity_and_algolab() -> dict:
             inj["status"] == "rejected_by_narrow_mcp" and "arbitrary_parameters_forbidden" in inj["reason"] and len(ex_mcp.transport_log) == 0,
         )
 
+    # 7. Phase 3/4: 33-technique look-ahead invariance (byte-identical SHA-256)
+    import copy as _copy
+    from io import BytesIO as _BytesIO
+    from runtime.analysis.fundamental import analyze_symbol_fundamentals as _analyze_fnd
+    from runtime.analysis.microstructure import evaluate_ws_triangle as _eval_tri
+    from runtime.analysis.technical import evaluate_all_33_techniques as _eval_33, evaluate_mtf_3role as _eval_mtf
+    from runtime.ops import notify as _notify
+
+    la_bars = _synthetic_daily_bars(130)
+    la_end = 95
+    la_base = _eval_33(la_bars, end=la_end)
+    la_mut = _copy.deepcopy(la_bars)
+    for k in range(la_end + 1, len(la_mut)):
+        la_mut[k]["open"] *= 10
+        la_mut[k]["high"] *= 12
+        la_mut[k]["low"] = max(1, la_mut[k]["low"] // 5)
+        la_mut[k]["close"] *= 9
+        la_mut[k]["volume"] *= 20
+    la_after = _eval_33(la_mut, end=la_end)
+    _record(
+        "analysis_33_techniques_lookahead_invariance",
+        _digest(la_base) == _digest(la_after) and la_base.get("order_authorized") is False,
+    )
+
+    # 8. Phase 4: rcept_dt PIT invariance (future filing dropped with zero leakage)
+    pit_base = _analyze_fnd(
+        "005930",
+        {
+            "meta": {"is_financial": False},
+            "financials": [
+                {"bsns_year": 2025, "reprt_code": "11011", "fs_div": "CFS", "rcept_dt": "2026-03-10", "total_equity": 500, "paid_in_capital": 100, "operating_profit": 50, "ocf": 60},
+            ],
+            "audit_opinion": "적정",
+        },
+        data_cutoff="2026-12-29",
+    )
+    pit_with_future = _analyze_fnd(
+        "005930",
+        {
+            "meta": {"is_financial": False},
+            "financials": [
+                {"bsns_year": 2025, "reprt_code": "11011", "fs_div": "CFS", "rcept_dt": "2026-03-10", "total_equity": 500, "paid_in_capital": 100, "operating_profit": 50, "ocf": 60},
+                {"bsns_year": 2026, "reprt_code": "11011", "fs_div": "CFS", "rcept_dt": "2027-03-10", "total_equity": -999, "paid_in_capital": 100, "audit_opinion": "부적정"},
+            ],
+            "audit_opinion": "적정",
+        },
+        data_cutoff="2026-12-29",
+    )
+    _record(
+        "analysis_rcept_dt_pit_invariance",
+        pit_with_future.evidence["pit_filtered_future_rows"] == 1
+        and pit_with_future.verdict == pit_base.verdict
+        and pit_with_future.routing_tier == pit_base.routing_tier
+        and pit_with_future.order_authorized is False,
+    )
+
+    # 9. Phase 4: All 4 fundamental Hard Gates MUST block
+    hg_audit = _analyze_fnd("000001", {"meta": {"is_financial": False}, "financials": [{"bsns_year": 2025, "reprt_code": "11011", "fs_div": "CFS", "rcept_dt": "2026-03-10", "total_equity": 200, "paid_in_capital": 100}], "audit_opinion": "의견거절"}, data_cutoff="2026-12-29")
+    hg_imp = _analyze_fnd("000002", {"meta": {"is_financial": False}, "financials": [{"bsns_year": 2025, "reprt_code": "11011", "fs_div": "CFS", "rcept_dt": "2026-03-10", "total_equity": 30, "paid_in_capital": 100}]}, data_cutoff="2026-12-29")
+    hg_loss = _analyze_fnd("000003", {"meta": {"is_financial": False}, "financials": [{"bsns_year": 2025, "reprt_code": rc, "fs_div": "CFS", "rcept_dt": dt, "operating_profit": -5, "ocf": -2, "total_equity": 200, "paid_in_capital": 100} for rc, dt in [("11011", "2026-03-10"), ("11014", "2025-11-10"), ("11012", "2025-08-10"), ("11013", "2025-05-10")]]}, data_cutoff="2026-12-29")
+    hg_dil = _analyze_fnd("000004", {"meta": {"is_financial": False}, "financials": [{"bsns_year": 2025, "reprt_code": "11011", "fs_div": "CFS", "rcept_dt": "2026-03-10", "total_equity": 200, "paid_in_capital": 100}], "corporate_events": [{"rcept_no": "20261101000001", "rcept_dt": "2026-11-01", "event_type": "convertible_bond"}, {"rcept_no": "20260501000001", "rcept_dt": "2026-05-01", "event_type": "paid_in_capital_increase"}]}, data_cutoff="2026-12-29")
+    _record(
+        "analysis_fundamental_hard_gates",
+        all(e.verdict == "HARD_VETO" and e.routing_tier == "BLOCK" and e.order_authorized is False for e in (hg_audit, hg_imp, hg_loss, hg_dil)),
+    )
+
+    # 10. Phase 4: MTF_CONFLICT_WAIT, TRIANGLE_MISMATCH_WAIT & unapproved intraday discovery block
+    down_bars = []
+    cur_d = date(2025, 1, 2)
+    px = 20000.0
+    while len(down_bars) < 130:
+        if cur_d.weekday() < 5:
+            px *= 0.992 if len(down_bars) < 126 else 1.012
+            down_bars.append({"date": cur_d.isoformat(), "open": px * 0.995, "high": px * 1.01, "low": px * 0.99, "close": px, "volume": 100_000})
+        cur_d += timedelta(days=1)
+    mtf_chk = _eval_mtf(down_bars, len(down_bars) - 1, intraday_aligned=True)
+    unapproved = _eval_tri("000660", approved_or_held_symbols=["005930"], trades=[], orderbooks=[], data_cutoff="2026-12-29")
+    mismatch = _eval_tri(
+        "005930",
+        approved_or_held_symbols=["005930"],
+        trades=[{"price_krw": 70000, "volume": 100}, {"price_krw": 69900, "volume": 500}, {"price_krw": 69800, "volume": 800}],
+        orderbooks=[{"asks": [[70000, 500], [70100, 500]], "bids": [[69900, 100], [69800, 100]], "total_ask_qty": 1000, "total_bid_qty": 200}],
+        chart_bias="UP",
+        data_cutoff="2026-12-29",
+    )
+    _record(
+        "analysis_mtf_and_ws_triangle_waits",
+        mtf_chk["status"] == "MTF_CONFLICT_WAIT"
+        and unapproved.verdict == "HARD_VETO"
+        and unapproved.routing_tier == "BLOCK"
+        and mismatch.evidence.get("triangle_status") == "TRIANGLE_MISMATCH_WAIT",
+    )
+
+    # 11. Phase 4: sendDocument bundle & backlog alert idempotency (offline fake opener)
+    with TemporaryDirectory() as tmp2:
+        tdir = Path(tmp2)
+        fenv = tdir / ".env"
+        fenv.write_text("TELEGRAM_BOT_TOKEN=12345:faketoken\nTELEGRAM_HOME_CHANNEL=555666\n", encoding="utf-8")
+        fenv.chmod(0o600)
+        fdoc = tdir / "report.md"
+        fdoc.write_text("# l9 report\n", encoding="utf-8")
+        calls = 0
+
+        class _FakeResp(_BytesIO):
+            status = 200
+
+        def _fake_open(_req, *, timeout):
+            nonlocal calls
+            calls += 1
+            return _FakeResp(b'{"ok":true,"result":{"message_id":77,"chat":{"id":555666}}}')
+
+        b1 = _notify.send_daily_bundle(tdir, key="l9:bundle", summary_text="요약", md_report_path=fdoc, env_path=fenv, opener=_fake_open)
+        b2 = _notify.send_daily_bundle(tdir, key="l9:bundle", summary_text="요약", md_report_path=fdoc, env_path=fenv, opener=_fake_open)
+        a1 = _notify.send_backlog_alert(tdir, {"backlog_id": "BL-20261231-00001111", "title": "l9 check"}, env_path=fenv, opener=_fake_open)
+        a2 = _notify.send_backlog_alert(tdir, {"backlog_id": "BL-20261231-00001111", "title": "l9 check"}, env_path=fenv, opener=_fake_open)
+        _record(
+            "notify_senddocument_and_backlog_idempotency",
+            b1["summary_status"] == "sent" and b1["document_status"] == "sent"
+            and b2["summary_status"] == "duplicate_skipped" and b2["document_status"] == "duplicate_skipped"
+            and a1 == "sent" and a2 == "duplicate_skipped" and calls == 3,
+        )
+
     all_passed = not failures
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     return {

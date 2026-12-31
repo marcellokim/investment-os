@@ -151,6 +151,7 @@ mcp_servers:
         - analyze_market_regime
         - analyze_symbol_fundamentals
         - analyze_symbol_technicals
+        - inspect_ws_triangle
       resources: false
       prompts: false
     sampling:

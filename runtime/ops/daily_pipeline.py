@@ -144,7 +144,12 @@ WS_STALE_SECONDS = 300
 
 
 def _compute_snapshot_freshness(data: dict, *, reference_at: str | None = None) -> tuple[int | None, bool]:
-    raw_ts = data.get("updated_at") or data.get("last_seen_event_at")
+    raw_ts = (
+        data.get("updated_at")
+        or data.get("updated_at_kst")
+        or data.get("last_seen_event_at")
+        or data.get("last_event_at")
+    )
     if not isinstance(raw_ts, str) or not raw_ts.strip():
         return None, True
     try:
@@ -286,6 +291,77 @@ def _format_post_close_md(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _collect_pit_analysis(
+    cutoff: str,
+    symbols: list[str],
+    *,
+    pit_db_path: Path | None = None,
+) -> tuple[dict | None, list[dict]]:
+    from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
+    from runtime.analysis.market_regime import analyze_market_regime_from_pit
+    from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
+    from runtime.analysis.technical import analyze_symbol_technicals_from_pit
+
+    db = Path(pit_db_path) if pit_db_path is not None else DEFAULT_PIT_DB
+    conn = open_readonly(db)
+    if conn is None:
+        return None, []
+    try:
+        eff_cutoff = latest_trading_day(conn, on_or_before=cutoff) or cutoff
+    finally:
+        conn.close()
+    mkt_env = analyze_market_regime_from_pit(eff_cutoff, db_path=db).to_dict()
+    sym_rows: list[dict] = []
+    for sym in symbols[:10]:
+        fnd = analyze_symbol_fundamentals_from_pit(sym, eff_cutoff, db_path=db).to_dict()
+        tec = analyze_symbol_technicals_from_pit(sym, eff_cutoff, db_path=db).to_dict()
+        sym_rows.append({
+            "symbol": sym,
+            "hard_veto": fnd.get("verdict") == "HARD_VETO" or tec.get("verdict") == "HARD_VETO",
+            "fundamental": fnd,
+            "technical": tec,
+        })
+    return mkt_env, sym_rows
+
+
+def _maybe_spawn_auto_backlog(
+    event: dict,
+    *,
+    backlog_root: Path | None,
+    notify_store: Path,
+    notify: bool,
+    telegram_env_path: Path | None,
+    telegram_opener,
+) -> dict | None:
+    if backlog_root is None:
+        return None
+    from runtime.core import lessons_backlog
+
+    decision = lessons_backlog.should_auto_spawn_backlog(event)
+    if not decision["spawn"]:
+        return None
+    lsn = lessons_backlog.record_lesson(backlog_root, {
+        "root_cause_tag": "D",
+        "traceability": {"day": str(event.get("day") or now()[:10])},
+        "applicability": f"When operational anomaly '{event.get('kind')}' occurs during daily pipeline",
+        "summary": str(event.get("detail") or event.get("kind"))[:160],
+        "disposition": "spawn_dev_backlog",
+    })
+    ticket = lessons_backlog.propose_backlog_item(backlog_root, {
+        "title": f"Auto anomaly: {event.get('kind')}",
+        "problem_statement": str(event.get("detail") or f"Repeated anomaly detected: {event.get('kind')}"),
+        "evidence_lesson_ids": [lsn["lesson_id"]],
+        "target_area": decision["suggested_target_area"],
+        "severity": decision["suggested_severity"],
+        "acceptance_criteria": ["anomaly root cause resolved and verified offline"],
+    })
+    if notify:
+        ticket["alert_status"] = mnf_notify.send_backlog_alert(
+            notify_store, ticket, env_path=telegram_env_path, opener=telegram_opener
+        )
+    return ticket
+
+
 def run_pre_open_brief(
     store: Path,
     day_iso: str | None = None,
@@ -301,8 +377,14 @@ def run_pre_open_brief(
     telegram_env_path: Path | None = None,
     telegram_opener=None,
     prefer_cached_ingest: bool = False,
+    pit_db_path: Path | None = None,
+    include_analysis: bool = True,
+    dry_run: bool = False,
+    auto_backlog_root: Path | None = None,
 ) -> dict:
-    """Run one-stop pre-open briefing (ingest + KIS index + Gate D read-only balance)."""
+    """Run one-stop pre-open briefing (ingest + KIS index + Gate D read-only balance + PIT analysis)."""
+    from runtime.analysis.report_builder import build_daily_reports
+
     observed = now()
     target_day = session(day_iso or observed[:10])
     prior_iso = session(prior_session or previous_weekday(target_day))
@@ -332,6 +414,14 @@ def run_pre_open_brief(
             ingest_path, ingest_snap = cached_path, cached_snap
     indices = _read_market_indices(market_socket, caller=socket_caller)
     account = _read_account_balance(exec_socket, caller=socket_caller)
+    market_env = None
+    sym_analyses: list[dict] = []
+    if include_analysis:
+        try:
+            market_env, sym_analyses = _collect_pit_analysis(prior_iso, watch, pit_db_path=pit_db_path)
+        except (OSError, ValueError, RuntimeError):
+            market_env, sym_analyses = None, []
+
     report = {
         "phase": "pre_open",
         "day": target_day,
@@ -345,19 +435,39 @@ def run_pre_open_brief(
         "dart_exceptions": ingest_snap.get("exceptions") or [],
         "indices": indices,
         "account": account,
+        "market_regime_analysis": market_env,
+        "symbol_analyses": sym_analyses,
         "order_authorized": False,
     }
-    md = _format_pre_open_md(report)
+    built = build_daily_reports("pre_open", report, market_envelope=market_env, symbol_analyses=sym_analyses)
+    md = built["full_markdown"]
     paths = _persist_daily(store_path, target_day, "pre_open", report, md)
     report["artifact_paths"] = paths
-    if notify:
-        report["notify_status"] = mnf_notify.send_daily_summary(
+    if notify and not dry_run:
+        bundle = mnf_notify.send_daily_bundle(
             store_path,
             key=f"daily:{target_day}:pre_open",
-            text=md,
+            summary_text=built["summary_text"],
+            md_report_path=Path(paths["markdown"]),
+            caption=built["caption"],
             env_path=telegram_env_path,
             opener=telegram_opener,
         )
+        report["notify_bundle"] = bundle
+        report["notify_status"] = bundle["summary_status"]
+    elif dry_run:
+        report["notify_status"] = "dry_run_skipped"
+    if auto_backlog_root is not None and all(v.get("status") != "ok" for v in indices.values()):
+        ticket = _maybe_spawn_auto_backlog(
+            {"kind": "data_missing_repeated", "repeat_count": 3, "day": target_day, "detail": "All index snapshots unavailable in pre_open brief"},
+            backlog_root=auto_backlog_root,
+            notify_store=store_path,
+            notify=(notify and not dry_run),
+            telegram_env_path=telegram_env_path,
+            telegram_opener=telegram_opener,
+        )
+        if ticket is not None:
+            report["auto_backlog_ticket"] = ticket
     return report
 
 
@@ -412,8 +522,14 @@ def run_post_close_review(
     notify: bool = False,
     telegram_env_path: Path | None = None,
     telegram_opener=None,
+    pit_db_path: Path | None = None,
+    include_analysis: bool = True,
+    dry_run: bool = False,
+    auto_backlog_root: Path | None = None,
 ) -> dict:
-    """Run one-stop post-close review draft (indices + Gate D balance & fills reconciliation)."""
+    """Run one-stop post-close review draft (indices + Gate D reconciliation + PIT analysis bundle)."""
+    from runtime.analysis.report_builder import build_daily_reports
+
     observed = now()
     target_day = session(day_iso or observed[:10])
     watch = list(symbols or DEFAULT_WATCH_SYMBOLS)
@@ -423,6 +539,14 @@ def run_post_close_review(
     indices = _read_market_indices(market_socket, caller=socket_caller)
     account = _read_account_balance(exec_socket, caller=socket_caller)
     fills = _read_daily_fills(exec_socket, yyyymmdd, yyyymmdd, caller=socket_caller)
+    market_env = None
+    sym_analyses: list[dict] = []
+    if include_analysis:
+        try:
+            market_env, sym_analyses = _collect_pit_analysis(target_day, watch, pit_db_path=pit_db_path)
+        except (OSError, ValueError, RuntimeError):
+            market_env, sym_analyses = None, []
+
     report = {
         "phase": "post_close",
         "day": target_day,
@@ -431,19 +555,39 @@ def run_post_close_review(
         "indices": indices,
         "account": account,
         "daily_fills": fills,
+        "market_regime_analysis": market_env,
+        "symbol_analyses": sym_analyses,
         "order_authorized": False,
     }
-    md = _format_post_close_md(report)
+    built = build_daily_reports("post_close", report, market_envelope=market_env, symbol_analyses=sym_analyses)
+    md = built["full_markdown"]
     paths = _persist_daily(store_path, target_day, "post_close", report, md)
     report["artifact_paths"] = paths
-    if notify:
-        report["notify_status"] = mnf_notify.send_daily_summary(
+    if notify and not dry_run:
+        bundle = mnf_notify.send_daily_bundle(
             store_path,
             key=f"daily:{target_day}:post_close",
-            text=md,
+            summary_text=built["summary_text"],
+            md_report_path=Path(paths["markdown"]),
+            caption=built["caption"],
             env_path=telegram_env_path,
             opener=telegram_opener,
         )
+        report["notify_bundle"] = bundle
+        report["notify_status"] = bundle["summary_status"]
+    elif dry_run:
+        report["notify_status"] = "dry_run_skipped"
+    if auto_backlog_root is not None and all(v.get("status") != "ok" for v in indices.values()):
+        ticket = _maybe_spawn_auto_backlog(
+            {"kind": "data_missing_repeated", "repeat_count": 3, "day": target_day, "detail": "All index snapshots unavailable in post_close review"},
+            backlog_root=auto_backlog_root,
+            notify_store=store_path,
+            notify=(notify and not dry_run),
+            telegram_env_path=telegram_env_path,
+            telegram_opener=telegram_opener,
+        )
+        if ticket is not None:
+            report["auto_backlog_ticket"] = ticket
     return report
 
 
@@ -459,11 +603,12 @@ def main(argv=None) -> int:
         p.add_argument("--env-file", type=Path, default=mnf_ingest.DEFAULT_USER_ENV)
         p.add_argument("--ws-snapshot", type=Path, default=DEFAULT_WS_SNAPSHOT)
         p.add_argument("--notify", action="store_true")
+        p.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.phase == "pre-open":
         res = run_pre_open_brief(
             args.store, args.day, prior_session=args.prior_session, symbols=args.symbols,
-            env_file=args.env_file, notify=args.notify,
+            env_file=args.env_file, notify=args.notify, dry_run=args.dry_run,
         )
     elif args.phase == "intraday":
         res = run_intraday_check(
@@ -471,7 +616,7 @@ def main(argv=None) -> int:
         )
     else:
         res = run_post_close_review(
-            args.store, args.day, symbols=args.symbols, env_file=args.env_file, notify=args.notify,
+            args.store, args.day, symbols=args.symbols, env_file=args.env_file, notify=args.notify, dry_run=args.dry_run,
         )
     print(json.dumps(res, ensure_ascii=False))
     return 0

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from base64 import b64encode
+from collections import deque
 from datetime import datetime
 from hashlib import sha1
 import json
@@ -76,6 +77,10 @@ class PublicQuoteDaemon:
             s: {"ticks_received": 0, "orderbooks_received": 0, "last_seen_price_krw": None, "last_seen_event_at": None}
             for s in self.symbols
         }
+        self._trade_ring: dict[str, deque[dict]] = {s: deque(maxlen=180) for s in self.symbols}
+        self._orderbook_ring: dict[str, deque[dict]] = {s: deque(maxlen=60) for s in self.symbols}
+        self._vwap_state: dict[str, dict] = {s: {"cum_pv": 0.0, "cum_vol": 0} for s in self.symbols}
+        self._opening_bar: dict[str, dict | None] = {s: None for s in self.symbols}
 
     def _subscribe_message(self, approval_key: str, tr_id: str, symbol: str) -> str:
         if tr_id not in ALLOWED_TR_IDS:
@@ -146,12 +151,49 @@ class PublicQuoteDaemon:
             msg = sub.receive_orderbook(generation, frame, now_kst)
             if msg and msg.orderbooks:
                 self._metrics[symbol]["orderbooks_received"] += len(msg.orderbooks)
+                for ob in msg.orderbooks:
+                    self._orderbook_ring[symbol].append({
+                        "hour": ob.hour,
+                        "asks": [[p, q] for p, q in ob.asks],
+                        "bids": [[p, q] for p, q in ob.bids],
+                        "total_ask_qty": ob.total_ask_qty,
+                        "total_bid_qty": ob.total_bid_qty,
+                        "session": ob.session,
+                    })
             return msg
         msg = sub.receive(generation, frame, now_kst)
         if msg and msg.ticks:
             self._metrics[symbol]["ticks_received"] += len(msg.ticks)
             self._metrics[symbol]["last_seen_price_krw"] = msg.ticks[-1].price_krw
             self._metrics[symbol]["last_seen_event_at"] = msg.ticks[-1].event_at.isoformat()
+            for tick in msg.ticks:
+                self._trade_ring[symbol].append({
+                    "at": tick.event_at.isoformat(),
+                    "price_krw": tick.price_krw,
+                    "volume": tick.volume,
+                    "session": tick.session,
+                    "halted": tick.halted,
+                })
+                if tick.session == "regular" and tick.volume > 0:
+                    st_v = self._vwap_state[symbol]
+                    st_v["cum_pv"] += float(tick.price_krw) * float(tick.volume)
+                    st_v["cum_vol"] += int(tick.volume)
+                    hhmmss = tick.event_at.astimezone(KST).strftime("%H%M%S")
+                    if "090000" <= hhmmss < "090500":
+                        bar = self._opening_bar[symbol]
+                        if bar is None:
+                            self._opening_bar[symbol] = {
+                                "open": tick.price_krw,
+                                "high": tick.price_krw,
+                                "low": tick.price_krw,
+                                "close": tick.price_krw,
+                                "volume": tick.volume,
+                            }
+                        else:
+                            bar["high"] = max(bar["high"], tick.price_krw)
+                            bar["low"] = min(bar["low"], tick.price_krw)
+                            bar["close"] = tick.price_krw
+                            bar["volume"] += tick.volume
         return msg
 
     def build_snapshot(self) -> dict:
@@ -167,6 +209,8 @@ class PublicQuoteDaemon:
             if st["last_event_at"] and (latest_event is None or st["last_event_at"] > latest_event):
                 latest_event = st["last_event_at"]
             ob = sub.last_orderbook
+            v_st = self._vwap_state[sym]
+            vwap_krw = round(v_st["cum_pv"] / v_st["cum_vol"], 2) if v_st["cum_vol"] > 0 else None
             symbol_states[sym] = {
                 **st,
                 "last_price_krw": sub.last_tick.price_krw if sub.last_tick else None,
@@ -174,6 +218,14 @@ class PublicQuoteDaemon:
                 "best_bid_krw": ob.bids[0][0] if ob else None,
                 "backfill_count": sub.backfill_count,
                 "last_backfill_at": sub.last_backfill_at.isoformat() if sub.last_backfill_at else None,
+                "ring_buffer": {
+                    "trades_buffered": len(self._trade_ring[sym]),
+                    "orderbooks_buffered": len(self._orderbook_ring[sym]),
+                    "vwap_krw": vwap_krw,
+                    "opening_bar_0900_0905": dict(self._opening_bar[sym]) if self._opening_bar[sym] else None,
+                    "recent_trades": list(self._trade_ring[sym])[-30:],
+                    "recent_orderbooks": list(self._orderbook_ring[sym])[-15:],
+                },
                 **self._metrics[sym],
             }
 

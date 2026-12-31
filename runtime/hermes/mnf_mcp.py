@@ -626,6 +626,32 @@ def analyze_symbol_technicals_tool(
         return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
 
 
+def inspect_ws_triangle_tool(
+    symbol: str,
+    approved_symbols: list[str],
+    chart_bias: str = 'NEUTRAL',
+    snapshot_path: str = '',
+) -> dict:
+    """Inspect 3-screen triangle (Chart × Tape × Orderbook) strictly for approved/held symbols."""
+    from runtime.analysis.microstructure import inspect_ws_triangle_from_snapshot
+
+    try:
+        if not isinstance(symbol, str) or not re.fullmatch(r'[0-9]{6}', symbol):
+            raise ValueError('symbol must be a six-digit KRX stock code')
+        if not isinstance(approved_symbols, list) or any(not isinstance(s, str) for s in approved_symbols):
+            raise ValueError('approved_symbols must be a list of six-digit KRX stock codes')
+        snap = Path(snapshot_path).resolve() if snapshot_path.strip() else None
+        env = inspect_ws_triangle_from_snapshot(
+            symbol,
+            approved_or_held_symbols=approved_symbols,
+            snapshot_path=snap,
+            chart_bias=chart_bias,
+        )
+        return {'status': 'ok', **env.to_dict()}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'status': 'invalid_request', 'reason': str(exc), 'order_authorized': False}
+
+
 def list_backlog_tool(status: str | None = None, *, backlog_root: Path | None = None) -> dict:
     """List Hermes->agy development backlog items and counts; read-only."""
     try:
@@ -881,6 +907,21 @@ def main() -> None:
     def analyze_symbol_technicals(symbol: str, data_cutoff: str = '', db_path: str = '') -> dict:
         """Analyze 33 MNF techniques, 7 fakeout signals, PBV SR/air pockets, and 3-role MTF."""
         return analyze_symbol_technicals_tool(symbol, data_cutoff=data_cutoff, db_path=db_path)
+
+    @mcp.tool()
+    def inspect_ws_triangle(
+        symbol: str,
+        approved_symbols: list[str],
+        chart_bias: str = 'NEUTRAL',
+        snapshot_path: str = '',
+    ) -> dict:
+        """Inspect WS 3-screen triangle (Chart/Tape/Orderbook) strictly for approved/held symbols."""
+        return inspect_ws_triangle_tool(
+            symbol,
+            approved_symbols=approved_symbols,
+            chart_bias=chart_bias,
+            snapshot_path=snapshot_path,
+        )
 
     @mcp.tool()
     def list_dev_backlog(status: str | None = None) -> dict:

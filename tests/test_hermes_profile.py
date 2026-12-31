@@ -38,6 +38,7 @@ EXPECTED_MNF_OBS_TOOLS = {
     "analyze_market_regime",
     "analyze_symbol_fundamentals",
     "analyze_symbol_technicals",
+    "inspect_ws_triangle",
 }
 EXPECTED_KIS_CODE_TOOLS = {
     "search_etfetn_api",
