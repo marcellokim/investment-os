@@ -29,12 +29,15 @@
   - `lab/study/`: [연구 저널](lab/study/README.md), MNF 6,744편 정본 명세([mnf-ai-spec.md](lab/study/investor-methods/mnf-ai-spec.md), [mnf-ai-rules.json](lab/study/investor-methods/mnf-ai-rules.json)), [유료 데이터 피드 비교](lab/study/premium-data-feeds-comparison-2026-12-30.md)
 
 ## 2. 실측 완료 상태
-- **5년 전종목 PIT DB (`.local/datasets/krx-pit-5y/pit.sqlite3`, `676 MB`, gitignored)**:
-  - `daily_ohlcv`: `3,210,955` rows (`2022-01-03` ~ `2026-12-29`, `1,220` 거래일)
-  - `symbols_meta`: `2,987` 종목 (상장폐지 `315`, 관리이력 `523`, 금융업 `41`)
-  - `index_ohlcv`: `6,201` rows (`KS11`, `KQ11`, `US500`, `IXIC`, `SOXX`)
-  - `financials_pit`: `103,547` rows (OCF 포함 `1,367`) · `corporate_events`: `113` rows
-  - `macro_pit`: `14,809` rows / `18` 계열 (FRED 12 = `10,955` + 한국은행 ECOS 6 = `3,854`, `ECOS_M2`=`161Y005/M/BBHS00`, 오류 `0`건)
+- **10년 전종목 PIT DB (`.local/datasets/krx-pit-5y/pit.sqlite3`, `1.4 GB`, gitignored; 5년 원본 `pit.sqlite3.bak-5y` 보존)**:
+  - `daily_ohlcv`: `5,980,346` rows (`2017-01-02` ~ `2026-12-29`, `2,449` 거래일, 오류 `0`건)
+  - `symbols_meta`: `3,171` 종목 (상장폐지 `499`, 관리이력 `688`, 금융업 `41`, 액면분할 `4,050`건 연속 소급 조정)
+  - `index_ohlcv`: `12,436` rows (`KS11`·`KQ11` `2,450`, `US500`·`IXIC`·`SOXX` `2,512`)
+  - `financials_pit`: `174,250` rows (`2016–2026` `rcept_dt` PIT, 오류 `0`건; OCF 포함 `1,367`) · `corporate_events`: `113` rows
+  - `macro_pit`: `28,582` rows / `18` 계열 (FRED 12 = `20,845` + 한국은행 ECOS 6 = `7,736`, 오류 `0`건)
+  - **10년 생존편향 제거 실증 리포트 (운영 모델/`calibrated_registry.json` 미변경, CIO 승인 대기)**:
+    - [9폴드 ML 벤치마크(2018–2026)](lab/scenarios/ml-anti-overfit-10y-benchmark.md): 기존 `LGBMRanker` 과적합 확정(유지율 `0.246`, NW `t=+1.98`, Bonf `p=0.286`, Top10% `-0.110%`) vs **`LGBMRegressor`** (OOS IC `+0.1233`, 유지율 `0.820`, NW `t=+26.82`, 9/9 양수, 10년 G06 `+8.66% CAGR`) · `CatBoostRegressor` (OOS IC `+0.1246`, L/S `+1.636%`, 9/9 양수) · `Ens_Clean3` (유지율 `0.871`, 9/9 양수) · `Ridge` (유지율 `0.971`, 9/9 양수)
+    - [10년 MNF 스트레스 테스트](lab/scenarios/krx-10y-pit-mnf-report.md): `T32+weekly_mtf`만 `routing_025r_10r` 통과(양수 `6/9`, 2024 `+1.36%`, 단 2018 `-3.76%`·2022 `-2.21%`로 10년 G06 `-0.98% CAGR / 55.83% MDD`), `SWING_TREND_REVERSAL+mtf+ks11` 양수 `3/9` (`-9.43% CAGR / 88.23% MDD`)
   - **수급 PIT (`investor_flow_pit`)**: 상위 300종목 × 5년 **`300/300` 성공(`0` 실패), `326,004`행** (`2022-01-01 ~ 2026-12-29`, 생존편향 주의 명시)
   - **ML 랭커 점수 (`ml_rank_scores`)**: **`lgbm_ranker_v24`** (`LightGBM 4.7.0` native, 무-sudo `libgomp` 심볼릭링크, 30피처 = OHLCV 22 + OpenDART 4 + 수급 4), `552,194`행 적재
     - OOS RankIC `+0.0394` · RankICIR `+0.3546` · Top 10% 5일 순수익 `+1.180%` · Bottom 10% `-0.742%` · **L/S 스프레드 `+1.922%`**

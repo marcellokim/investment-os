@@ -111,13 +111,15 @@ def _load_matrices_and_features(
             inv_df = pd.DataFrame(columns=["day", "symbol", "foreign_net_krw", "inst_net_krw"])
 
         # OpenDART PIT financials (strictly keyed by rcept_dt)
+        fin_start_day = f"{max(2015, int(start_day[:4]) - 1)}-01-01"
         fin_df = pd.read_sql_query(
             """SELECT symbol, rcept_dt AS day, bsns_year, reprt_code, fs_div,
                       revenue, operating_profit, total_liabilities, total_equity
                FROM financials_pit
-               WHERE rcept_dt IS NOT NULL AND rcept_dt >= '2021-01-01'
+               WHERE rcept_dt IS NOT NULL AND rcept_dt >= ?
                ORDER BY symbol, rcept_dt, fs_div DESC""",
             conn,
+            params=[fin_start_day],
         )
     finally:
         conn.close()

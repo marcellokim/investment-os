@@ -299,3 +299,15 @@ class V24EcosystemTests(unittest.TestCase):
         for f in folds:
             self.assertGreaterEqual(f["test_start"] - f["train_idxs"][-1], mb.TOTAL_GAP_BARS)
             self.assertGreaterEqual(f["gap_bars"], 21)
+
+        # 10-year synthetic calendar (2017..2026) -> 9 expanding folds (2018..2026), every gap >= 21
+        synth_10y = []
+        for yr in range(2017, 2027):
+            for mo in range(1, 13):
+                for d in range(1, 22):
+                    synth_10y.append(f"{yr}-{mo:02d}-{d:02d}")
+        folds_10y = mb.build_expanding_folds(synth_10y, test_years=tuple(range(2018, 2027)))
+        self.assertEqual([f["year"] for f in folds_10y], list(range(2018, 2027)))
+        for f in folds_10y:
+            self.assertGreaterEqual(f["test_start"] - f["train_idxs"][-1], mb.TOTAL_GAP_BARS)
+            self.assertGreaterEqual(f["gap_bars"], 21)

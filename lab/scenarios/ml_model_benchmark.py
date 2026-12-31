@@ -394,14 +394,28 @@ def _run_track(
     return {"track": track_name, "n_feats": n_feats, "pooled": pooled, "per_year": per_year, "top10_masks": top10_masks}
 
 
+def _regime_label(yr: int) -> str:
+    tags = {
+        2018: "무역전쟁",
+        2020: "코로나",
+        2022: "금리인상",
+        2024: "하락장",
+    }
+    return tags.get(yr, "OOS")
+
+
 def _render_report(
     res_clean: dict[str, Any],
-    res_flow: dict[str, Any],
+    res_flow: dict[str, Any] | None,
     g06_clean: dict[str, dict[str, Any]],
     folds: list[dict[str, Any]],
     pkg_versions: dict[str, str],
+    *,
+    start_day: str = "2022-01-01",
+    end_day: str = "2026-12-29",
 ) -> str:
     now_kst = _now_kst()
+    span_yr = max(1, int(end_day[:4]) - int(start_day[:4]) + 1)
     # Check verdict on clean survivorship-free track
     base = res_clean["pooled"]["LGBMRanker"]
     better_clean = []
@@ -411,21 +425,27 @@ def _render_report(
         s = res_clean["pooled"][name]
         ls_2024 = res_clean["per_year"].get("2024", {}).get(name, {}).get("ls_pct", -999.0)
         base_2024 = res_clean["per_year"].get("2024", {}).get("LGBMRanker", {}).get("ls_pct", -999.0)
+        need_pos = max(3, int(math.ceil(len(folds) * 0.75)))
         if (
             s["rank_ic"] > base["rank_ic"]
             and s["nw_tstat"] > base["nw_tstat"]
             and s["decay_oos_over_is"] >= base["decay_oos_over_is"]
-            and s["pos_folds"] >= 3
+            and s["pos_folds"] >= need_pos
             and ls_2024 >= base_2024
         ):
             better_clean.append(name)
 
+    fold_hdr_list = ", ".join(
+        f"`{f['year']}`{' ' + _regime_label(f['year']) if f['year'] in (2018, 2020, 2022, 2024) else ''}"
+        for f in folds
+    )
     lines = [
-        "# KRX 5년 PIT 과적합 방지 Walk-Forward ML 모델 벤치마크 보고서",
+        f"# KRX {span_yr}년 PIT 과적합 방지 Walk-Forward ML 모델 벤치마크 보고서",
         "",
         f"- 생성 시각 (KST): `{now_kst}`",
+        f"- 데이터 범위: **`{start_day} ~ {end_day}`** ({span_yr}년, 생존편향 제거 전종목 PIT)",
         f"- 패키지: `LightGBM {pkg_versions['lightgbm']}` · `CatBoost {pkg_versions['catboost']}` · `scikit-learn {pkg_versions['sklearn']}` · `Qlib {pkg_versions['qlib']}`",
-        f"- 검증 설계: **Expanding Walk-Forward 4개 연도 OOS 폴드** (`2023`, `2024` 하락장, `2025`, `2026`), Purge `{PURGE_BARS}`봉 + Embargo `{EMBARGO_BARS}`봉 = **최소 `{TOTAL_GAP_BARS}`거래일 갭**, 테스트 폴드 하이퍼파라미터 튜닝 **0회**, 다중검정 Bonferroni(`N={len(MODEL_NAMES)}`) + Newey-West HAC(`lag=5`) 보정",
+        f"- 검증 설계: **Expanding Walk-Forward {len(folds)}개 연도 OOS 폴드** ({fold_hdr_list}), Purge `{PURGE_BARS}`봉 + Embargo `{EMBARGO_BARS}`봉 = **최소 `{TOTAL_GAP_BARS}`거래일 갭**, 테스트 폴드 하이퍼파라미터 튜닝 **0회**, 다중검정 Bonferroni(`N={len(MODEL_NAMES)}`) + Newey-West HAC(`lag=5`) 보정",
         "- **`order_authorized: False`** (순수 읽기 전용 연구 벤치마크 — 운영 모델 파일 미수정)",
         "",
         "## 0. 핵심 결론 (Executive Verdict)",
@@ -433,11 +453,11 @@ def _render_report(
     ]
     if better_clean:
         lines.append(
-            f"- 생존편향 없는 **Clean 26피처** 기준 `LGBMRanker`를 **RankIC · NW t-stat · IS→OOS 유지율 · 2024 하락장** 모두에서 상회한 후보: **{', '.join(f'`{x}`' for x in better_clean)}**"
+            f"- 생존편향 없는 **Clean 26피처** 기준 `LGBMRanker`를 **RankIC · NW t-stat · IS→OOS 유지율 · 2024 하락장 · 다중 폴드** 모두에서 상회한 후보: **{', '.join(f'`{x}`' for x in better_clean)}**"
         )
     else:
         lines.append(
-            "- 생존편향 없는 **Clean 26피처** 기준 모든 엄격 기준(RankIC, NW t-stat, IS→OOS 유지율, 2024 하락장 방어, 3/4 이상 양수 폴드)을 동시에 상회한 단일 교체 후보 없음 → 보수적 유지 또는 10년 PIT 확장 우선 권장."
+            "- 생존편향 없는 **Clean 26피처** 기준 모든 엄격 기준(RankIC, NW t-stat, IS→OOS 유지율, 2024 하락장 방어, 75% 이상 양수 폴드)을 동시에 상회한 단일 교체 후보 없음 → 보수적 유지 권장."
         )
 
     lines.extend([
@@ -459,7 +479,7 @@ def _render_report(
         )
 
     lines.extend(["", "### 연도별 Regime 안정성 (`clean_26_pit`, L/S 5일 순수익% / RankIC)", ""])
-    yr_hdr = " | ".join(f"{yr} ({'하락장' if yr == 2024 else 'OOS'})" for yr in [f["year"] for f in folds])
+    yr_hdr = " | ".join(f"{f['year']} ({_regime_label(f['year'])})" for f in folds)
     lines.append(f"| 모델 | {yr_hdr} |")
     lines.append("| --- | " + " | ".join("---:" for _ in folds) + " |")
     for name in MODEL_NAMES:
@@ -470,24 +490,25 @@ def _render_report(
             cells.append(f"{y['ls_pct']:+.3f}% ({y['rank_ic']:+.4f})" if y else "-")
         lines.append(f"| `{name}` | " + " | ".join(cells) + " |")
 
-    lines.extend([
-        "",
-        "## 2. Track B — `with_flow_30` (+Top-300 수급 4피처 · 생존편향 주의) vs Clean Delta",
-        "",
-        "> [!WARNING]",
-        "> `investor_flow_pit`는 현재 상장 상위 300종목 기준(`2022–2026`)이므로 Track B 수치는 **생존편향 상한(optimistic upper bound)**일 수 있습니다. 실전 교체 판단은 반드시 Track A(`clean_26_pit`) 기준으로 하세요.",
-        "",
-        "| 모델 | Clean IC | +Flow IC | ΔIC | Clean L/S% | +Flow L/S% | ΔL/S% | +Flow NW t | +Flow 유지율 | +Flow 양수폴드 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ])
-    for name in MODEL_NAMES:
-        c = res_clean["pooled"][name]
-        fl = res_flow["pooled"][name]
-        lines.append(
-            f"| `{name}` | {c['rank_ic']:+.4f} | {fl['rank_ic']:+.4f} | {fl['rank_ic']-c['rank_ic']:+.4f} | "
-            f"{c['ls_pct']:+.3f}% | {fl['ls_pct']:+.3f}% | {fl['ls_pct']-c['ls_pct']:+.3f}% | "
-            f"{fl['nw_tstat']:+.2f} | {fl['decay_oos_over_is']:.3f} | {fl['pos_folds']}/{fl['total_folds']} |"
-        )
+    if res_flow is not None:
+        lines.extend([
+            "",
+            "## 2. Track B — `with_flow_30` (+Top-300 수급 4피처 · 생존편향 주의) vs Clean Delta",
+            "",
+            "> [!WARNING]",
+            "> `investor_flow_pit`는 현재 상장 상위 300종목 기준(`2022–2026`)이므로 Track B 수치는 **생존편향 상한(optimistic upper bound)**일 수 있습니다. 실전 교체 판단은 반드시 Track A(`clean_26_pit`) 기준으로 하세요.",
+            "",
+            "| 모델 | Clean IC | +Flow IC | ΔIC | Clean L/S% | +Flow L/S% | ΔL/S% | +Flow NW t | +Flow 유지율 | +Flow 양수폴드 |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for name in MODEL_NAMES:
+            c = res_clean["pooled"][name]
+            fl = res_flow["pooled"][name]
+            lines.append(
+                f"| `{name}` | {c['rank_ic']:+.4f} | {fl['rank_ic']:+.4f} | {fl['rank_ic']-c['rank_ic']:+.4f} | "
+                f"{c['ls_pct']:+.3f}% | {fl['ls_pct']:+.3f}% | {fl['ls_pct']-c['ls_pct']:+.3f}% | "
+                f"{fl['nw_tstat']:+.2f} | {fl['decay_oos_over_is']:.3f} | {fl['pos_folds']}/{fl['total_folds']} |"
+            )
 
     lines.extend([
         "",
@@ -503,11 +524,10 @@ def _render_report(
 
     lines.extend([
         "",
-        "## 4. 5년 기간(`2022–2026`) 한계에 대한 정직한 평가",
+        "## 4. 기간·국면 커버리지 평가",
         "",
-        "- **누락된 극단 국면:** 2022~2026년 5년 데이터에는 **2018년 미·중 무역전쟁 하락장**, **2020년 코로나 폭락/유동성 폭등**이 없음.",
-        "- **표본 수 착시 주의:** 종목 수(`~2,983`)는 많지만 거시 국면(regime) 샘플은 사실상 **1.5사이클** 수준. 따라서 `IS IC` 대비 `OOS IC` 유지율(`decay_oos_over_is`)이 `0.5` 미만이거나 `2024` 하락장 폴드가 깨지면 과적합 신호.",
-        "- **올바른 10년 확장 경로:** 현재 상장 종목만 과거를 긁는 Naver/Yahoo 대신, **KRX 일별 시세 스냅샷(상폐 포함) + OpenDART `2015+` `rcept_dt` PIT**로 `2017–2026` 10년 DB를 확장해야 생존편향 없이 진짜 거시 국면 검증 가능.",
+        "- **10년(`2017–2026`) 확장 시 포함 국면:** `2018` 미·중 무역전쟁 하락장 · `2020` 코로나 폭락/유동성 폭등 · `2022` 금리인상 하락장 · `2024` KRX 디커플링 하락장 · `2025–2026` 반등/상승장 (총 **3+ 완전 거시 사이클**).",
+        "- **주의:** 수급 피처(`investor_flow_pit`)는 `2022–2026` 상위 300종목 한정이라 10년 깨끗한 생존편향 검증은 반드시 `--clean-only` (`clean_26_pit`) 기준으로 판단.",
         "",
     ])
     return "\n".join(lines)
@@ -516,10 +536,14 @@ def _render_report(
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--start", default="2017-01-01")
+    parser.add_argument("--years", default="", help="Comma-separated test years; default auto-detect after first year.")
+    parser.add_argument("--clean-only", action="store_true", help="Run only survivorship-free clean_26_pit track.")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON)
     args = parser.parse_args(argv)
 
+    import gc  # noqa: PLC0415
     import catboost  # noqa: PLC0415
     import lightgbm  # noqa: PLC0415
     import sklearn  # noqa: PLC0415
@@ -537,16 +561,27 @@ def main(argv=None) -> int:
         "sklearn": sklearn.__version__,
         "qlib": qlib_ver,
     }
-    print(f"[bench] loading PIT matrices ({pkg_versions})...", flush=True)
-    data = qml._load_matrices_and_features(args.db)
-    folds = build_expanding_folds(data["days"])
-    print(f"[bench] folds={[f['year'] for f in folds]} gap>={TOTAL_GAP_BARS}d", flush=True)
+    print(f"[bench] loading PIT matrices start={args.start} ({pkg_versions})...", flush=True)
+    data = qml._load_matrices_and_features(args.db, start_day=args.start)
+    if args.years.strip():
+        target_years = tuple(int(y.strip()) for y in args.years.split(",") if y.strip())
+    else:
+        all_yrs = sorted({int(d[:4]) for d in data["days"]})
+        target_years = tuple(all_yrs[1:]) if len(all_yrs) > 1 else TEST_YEARS
+    folds = build_expanding_folds(data["days"], test_years=target_years)
+    print(f"[bench] days={data['days'][0]}..{data['days'][-1]} ({data['T']}d x {data['N']}s) folds={[f['year'] for f in folds]} gap>={TOTAL_GAP_BARS}d", flush=True)
 
     res_clean = _run_track("clean_26_pit", 26, data, folds)
-    res_flow = _run_track("with_flow_30", 30, data, folds)
+    res_flow = None if args.clean_only else _run_track("with_flow_30", 30, data, folds)
 
-    # G06 1R portfolio check on clean_26_pit across 2023-2026
-    print("[bench] simulating G06 1R OOS portfolios (2023-2026, clean_26_pit)...", flush=True)
+    # Free large feature tensor before loading ab_data matrices (important on 10y RAM footprint)
+    data_days = list(data["days"])
+    data_syms = list(data["symbols"])
+    del data["X"], data["liquid"], data["fwd_5d"]
+    gc.collect()
+
+    # G06 1R portfolio check on clean_26_pit across all OOS folds
+    print(f"[bench] simulating G06 1R OOS portfolios ({folds[0]['year']}-{folds[-1]['year']}, clean_26_pit)...", flush=True)
     conn = sqlite3.connect(f"file:{args.db.resolve()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
@@ -556,15 +591,14 @@ def main(argv=None) -> int:
     ret_pct, r_mult, init_risk_pct = ab._compute_hybrid_forward_outcomes(
         ab_data["O"], ab_data["H"], ab_data["L"], ab_data["C"]
     )
-    # Align top10 masks by (day, symbol) into ab_data shape
     import numpy as np  # noqa: PLC0415
 
-    day_map = {d: i for i, d in enumerate(data["days"])}
-    sym_map = {s: i for i, s in enumerate(data["symbols"])}
+    day_map = {d: i for i, d in enumerate(data_days)}
+    sym_map = {s: i for i, s in enumerate(data_syms)}
     ab_t_idx = [day_map.get(d, -1) for d in ab_data["days"]]
     ab_s_idx = [sym_map.get(s, -1) for s in ab_data["symbols"]]
     oos_start_idx = folds[0]["test_start"]
-    oos_start_day = data["days"][oos_start_idx]
+    oos_start_day = data_days[oos_start_idx]
     ab_oos_start = next((i for i, d in enumerate(ab_data["days"]) if d >= oos_start_day), 0)
 
     g06_clean: dict[str, dict[str, Any]] = {}
@@ -585,19 +619,24 @@ def main(argv=None) -> int:
             oos_start_idx=ab_oos_start, label=f"clean26:{name}",
         )
 
-    md = _render_report(res_clean, res_flow, g06_clean, folds, pkg_versions)
+    md = _render_report(
+        res_clean, res_flow, g06_clean, folds, pkg_versions,
+        start_day=data_days[0], end_day=data_days[-1],
+    )
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(md, encoding="utf-8")
 
     payload = {
         "generated_at_kst": _now_kst(),
+        "range": f"{data_days[0]}..{data_days[-1]}",
+        "clean_only": bool(args.clean_only),
         "packages": pkg_versions,
         "purge_bars": PURGE_BARS,
         "embargo_bars": EMBARGO_BARS,
         "total_gap_bars": TOTAL_GAP_BARS,
         "folds": [{k: v for k, v in f.items() if k not in ("train_idxs", "test_idxs")} for f in folds],
         "clean_26_pit": {k: v for k, v in res_clean.items() if k != "top10_masks"},
-        "with_flow_30": {k: v for k, v in res_flow.items() if k != "top10_masks"},
+        "with_flow_30": ({k: v for k, v in res_flow.items() if k != "top10_masks"} if res_flow is not None else None),
         "g06_clean_26": g06_clean,
         "order_authorized": False,
     }

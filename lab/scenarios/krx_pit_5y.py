@@ -1293,8 +1293,10 @@ def main(argv=None) -> int:
             print("[pit] FRED/ECOS macro backfill", flush=True)
             summary["macro"] = backfill_macro(conn, start_d, end_d, ecos_key=ecos_key)
         if not args.skip_dart:
-            print("[pit] OpenDART multi-account PIT backfill", flush=True)
-            summary["dart_multi"] = backfill_dart_multi(conn, dart_key)
+            dart_multi_years = tuple(range(max(2015, start_d.year - 1), end_d.year + 1))
+            dart_detail_years = tuple(range(max(2015, start_d.year), end_d.year + 1))
+            print(f"[pit] OpenDART multi-account PIT backfill years={dart_multi_years[0]}..{dart_multi_years[-1]}", flush=True)
+            summary["dart_multi"] = backfill_dart_multi(conn, dart_key, years=dart_multi_years)
             if args.detail_top_n > 0 and args.max_dart_requests > 0:
                 print(f"[pit] OpenDART detail backfill top_n={args.detail_top_n}", flush=True)
                 summary["dart_detail"] = backfill_dart_detail(
@@ -1304,6 +1306,7 @@ def main(argv=None) -> int:
                     end=end_d,
                     top_n=args.detail_top_n,
                     max_requests=args.max_dart_requests,
+                    years=dart_detail_years,
                 )
         summary["stats"] = db_stats(conn)
         summary["order_authorized"] = False
