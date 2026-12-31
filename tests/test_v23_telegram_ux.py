@@ -146,7 +146,10 @@ class V23TelegramUXTests(unittest.TestCase):
         self.assertIn("5,177.8", c_prom["html_text"])
         self.assertIn("+2.27%", c_prom["html_text"])
         self.assertIn("└ 손절", c_prom["html_text"])
-        self.assertIn("| 구분 | 종목(코드) |", c_prom["detail_markdown"])
+        self.assertIn("## 1. Executive Summary", c_prom["detail_markdown"])
+        self.assertIn("## 3. 승격 후보 종합 비교표", c_prom["detail_markdown"])
+        self.assertIn("## 4. 종목별 심층 리서치 노트", c_prom["detail_markdown"])
+        self.assertIn("| 구분 | 종목(코드) | 시장 |", c_prom["detail_markdown"])
         self.assertNotIn("SK하이닉스", c_prom["html_text"])
         self.assertIn("실계좌 부족", c_prom["html_text"])
         self.assertIn("연구자본", c_prom["html_text"])
@@ -352,6 +355,84 @@ class V23TelegramUXTests(unittest.TestCase):
             self.assertIn("<b>▸ 제목 &lt;x&gt;</b>", converted)
             self.assertIn("• <b>강조</b> <code>코드</code>", converted)
             self.assertIn("<blockquote>인용</blockquote>", converted)
+
+    def test_institutional_detail_markdown_contains_real_research_evidence(self) -> None:
+        from runtime.analysis.report_builder import build_institutional_detail_markdown
+
+        report = {
+            "day": "2026-12-29",
+            "observed_at": "2026-12-29T08:30:00+09:00",
+            "account": {"status": "ok", "cash_krw": "50000"},
+            "sector_leaders": {"KOSPI": {"top_sectors_by_turnover": [{"industry_name": "전기·전자", "breadth_ratio": 0.65}]}},
+            "dart_exceptions": [{"scope": "053800", "reason": "분기보고서 정정"}],
+        }
+        market_env = {
+            "verdict": "WAIT",
+            "rule_ids": ["MNF-MKT-001", "MNF-MKT-012"],
+            "missing_fields": ["global_cds"],
+            "evidence": {
+                "alignment_status": "COUNTER_TREND_PULLBACK",
+                "theme_stage": "EMERGENCE",
+                "suggested_exposure_guidance": "보수적 축소(0.25R 후보)",
+                "chart_last_5step_gate": {"1_index_direction": False, "2_turnover_flow": True, "3_sector_persistence": True, "4_leader_retention": True, "5_chart_entry_allowed": False},
+                "macro_7step": {
+                    "1_growth_direction": {"state": "EXPANSIVE", "unrate": 4.0, "unrate_yoy_chg": -0.4},
+                    "2_inflation_driver": {"state": "STICKY_MODERATE", "us_cpi_yoy_pct": 3.42, "kr_cpi_yoy_pct": 3.01},
+                    "3_rates_and_curve": {"curve_state": "FLAT_POSITIVE", "dgs10": 5.04, "dgs2": 4.85, "t10y2y": 0.19, "ecos_base_rate": 3.0, "ecos_ktb3y": 3.47, "ecos_ktb10y": 3.627, "us_kr_10y_spread_pp": 1.413},
+                    "4_fx_and_flows": {"ecos_usdkrw": 1335.4, "ecos_usdkrw_60d_chg": 3.0, "dtwexbgs": 125.37, "dtwexbgs_60d_chg": 3.71, "pressure": "USD_STRENGTH_HEADWIND"},
+                    "5_liquidity_and_credit": {"ecos_m2_yoy_pct": 5.54, "sofr_or_fedfunds": 4.22, "vix": 15.43, "ig_oas": 0.96, "stress_flags": ["fx_headwind"]},
+                    "6_favored_style_sector": "GROWTH_CYCLICAL_LEADERS",
+                },
+                "korea_external_transmission": {
+                    "high_top10_turnover_concentration": True,
+                    "indices": {
+                        "KS11": {"present": True, "close": 5139.09, "ret_1d_pct": -2.05, "ret_5d_pct": -0.22, "above_sma20": False, "above_sma60": False},
+                        "US500": {"present": True, "close": 7418.97, "ret_1d_pct": 0.15, "ret_5d_pct": 0.80, "above_sma20": True, "above_sma60": False},
+                    },
+                },
+            },
+        }
+        scan = {
+            "scanned_count": 120,
+            "holdings": [],
+            "promoted": [{
+                "symbol": "053800", "name": "안랩", "market": "KOSDAQ", "close_krw": 410000, "change_pct": 14.5,
+                "structural_levels": {"entry_cap_krw": 414500, "protect_stop_krw": 385000, "target_1_krw": 488500, "stop_pct": -6.1, "target_pct": 19.1},
+                "fundamental": {"evidence": {
+                    "market": "KOSDAQ",
+                    "latest_period": {"bsns_year": 2026, "fs_div": "CFS", "rcept_dt": "2026-11-13"},
+                    "company_quality": {"rev_yoy_pct": 23.12, "operating_margin_pct": 13.76, "debt_ratio_pct": 33.97, "roe_proxy_pct": 1.98},
+                    "dilution_counts": {"days_365": 0, "days_730": 0},
+                    "valuation": {"multiples": {"per": 88.59, "pbr": 12.12, "psr": 17.04}, "dcf_3scenario": {"reason": "non_positive_or_missing_fcf"}},
+                    "event_4part_packet": {"expectation": {"status": "MISSING"}},
+                }},
+                "technical": {"evidence": {
+                    "canonical_matched_ids": ["T12", "T32"],
+                    "mtf_3role": {"completed_weeks_used": 56, "middle_tf_daily": "UP", "lower_tf_entry": "UP", "status": "ALIGNED"},
+                    "breakout_10s": {"passed_count": 8, "total": 10, "items": {"1_market_permission": False, "5_volume_confirmation": False, "4_structure_breakout": True}},
+                    "fakeout_7": {"count": 1, "active_signals": ["market_sector_retreat"]},
+                    "pbv_zones": {"poc_price": 119087.5, "air_pockets": [{"low": 369475.0, "high": 384650.0, "width_pct": 4.11}]},
+                }},
+            }],
+            "reference_only": [],
+        }
+        md = build_institutional_detail_markdown(report, scan_result=scan, market_envelope=market_env, research_capital_krw=10_000_000)
+        for token in (
+            "## 1. Executive Summary",
+            "Chart-Last 5단계",
+            "## 2. 매크로 7단계",
+            "5.04%", "1,335.4원", "15.43",
+            "S&P 500", "KOSPI",
+            "## 3. 승격 후보 종합 비교표",
+            "## 4. 종목별 심층 리서치 노트",
+            "안랩(053800)", "23.1%", "13.8%", "34.0%",
+            "88.6배", "12.1배", "고밸류 프리미엄 구간",
+            "시장 허가", "거래량 확인",
+            "에어포켓", "369,475~384,650원",
+            "## 5. 주도 업종 · 공시 · 감사 추적",
+            "order_authorized: false",
+        ):
+            self.assertIn(token, md)
 
     def test_scan_daily_universe_live_pit_readonly(self) -> None:
         if not DEFAULT_PIT_DB.is_file():

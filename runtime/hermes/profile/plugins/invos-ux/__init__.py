@@ -102,7 +102,7 @@ def _explain_detail_with_llm(
     day = str(p.get("day") or "latest")
     base_md = str(p.get("detail_markdown") or "").strip()
     plain_facts = base_md or re.sub(r"<[^>]+>", "", str(detail_text or "")).strip()
-    filename = f"detail_{day}.md"
+    filename = f"InvestmentOS_리서치리포트_{day}.md"
 
     def _fallback() -> dict[str, str]:
         fallback_md = (
@@ -110,18 +110,25 @@ def _explain_detail_with_llm(
             if base_md
             else f"# 상세 근거 리포트 ({day})\n\n{plain_facts}\n\n> 주문 권한 없음 (`order_authorized: false`)\n"
         )
-        # Render concise structured chat summary from base_md (no raw HTML entities/code dumps!)
+        # Render concise executive bullets extracted from Section 1 of the institutional report
         if base_md:
-            short_lines: list[str] = [f"<b>▸ 상세 근거 요약 ({html.escape(day)})</b>", ""]
+            short_lines: list[str] = [f"<b>▸ 모닝 리서치 핵심 요약 ({html.escape(day)})</b>", ""]
+            in_exec = False
             for ln in base_md.splitlines():
                 s = ln.strip()
-                if s.startswith("- **"):
-                    short_lines.append("• " + _markdown_to_telegram_html(s[2:]))
-                elif s.startswith("## "):
+                if s.startswith("## 1."):
+                    in_exec = True
+                    continue
+                if in_exec and s.startswith("### "):
                     break
+                if in_exec and s.startswith("- **"):
+                    short_lines.append("• " + _markdown_to_telegram_html(s[2:]))
+                elif in_exec and s.startswith("> "):
+                    short_lines.append("")
+                    short_lines.append(_markdown_to_telegram_html(s))
             short_lines.extend([
                 "",
-                "<blockquote>📎 전체 종목별 정량 표는 첨부 마크다운(.md) 리포트를 확인하세요.</blockquote>",
+                "<blockquote>📎 매크로 7단계 · 5대 지수 · OpenDART 재무 · 밸류에이션 · 매물대 · 10초 체크리스트 전체 리포트(.md)를 첨부했습니다.</blockquote>",
                 "<i>주문 권한 없음 (order_authorized: false)</i>",
             ])
             chat = "\n".join(short_lines)
