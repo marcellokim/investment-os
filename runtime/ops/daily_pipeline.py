@@ -501,7 +501,6 @@ def run_pre_open_brief(
     report["artifact_paths"] = paths
 
     if executive_mode:
-        res_cap = ux_state.get_research_capital_krw(store_path)
         name_map = ux_state.build_symbol_name_map(watch, db_path=pit_db_path)
         # Register placeholder detail action first to obtain ID
         detail_rec = ux_state.register_pending_action(
@@ -511,7 +510,6 @@ def run_pre_open_brief(
             report,
             scan_result=scan_result,
             market_envelope=market_env,
-            research_capital_krw=res_cap,
             symbol_names=name_map,
             detail_action_id=detail_rec["action_id"],
         )

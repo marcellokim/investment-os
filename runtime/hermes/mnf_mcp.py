@@ -1059,16 +1059,14 @@ def main() -> None:
     def prepare_plan_card(
         query: str,
         risk_r: float = 0.5,
-        research_capital_krw: int | None = None,
         stop_price_krw: int | None = None,
         entry_cap_krw: int | None = None,
         target_price_krw: int | None = None,
     ) -> dict:
-        """Build a single-tier (default 0.5R) plan draft card showing research capital + Gate D cash, register freeze action, and queue inline buttons."""
+        """Build a single-tier (default 0.5R) plan draft card sized to live Gate D cash, register freeze action, and queue inline buttons."""
         return prepare_plan_card_tool(
             query,
             risk_r=risk_r,
-            research_capital_krw=research_capital_krw,
             stop_price_krw=stop_price_krw,
             entry_cap_krw=entry_cap_krw,
             target_price_krw=target_price_krw,
@@ -1086,17 +1084,15 @@ def main() -> None:
         note: str = '',
         risk_r: float | None = None,
         stop_price_krw: int | None = None,
-        research_capital_krw: int | None = None,
         backlog_id: str = '',
     ) -> dict:
-        """Manage pending UX actions, natural-language draft edits, research capital, plan freeze, post-close review, or backlog triage (order_authorized: false)."""
+        """Manage pending UX actions, natural-language draft edits, plan freeze, post-close review, or backlog triage (order_authorized: false)."""
         return manage_ux_action_tool(
             action,
             action_id=action_id,
             note=note,
             risk_r=risk_r,
             stop_price_krw=stop_price_krw,
-            research_capital_krw=research_capital_krw,
             backlog_id=backlog_id,
         )
 
@@ -1250,7 +1246,6 @@ def inspect_symbol_card_tool(
     signal_ko = _TECH_KO.get(promoted_ids[0], '승격 조건 충족') if promoted_ids else ('참고 · 관찰' if not veto_list else '주의 · 보류')
     quote_src = 'live_kis' if live_q else 'pit_close'
 
-    res_cap = ux_state.get_research_capital_krw(target_store)
     real_cash = 0
     try:
         acct = daily_pipeline._read_account_balance(daily_pipeline.EXEC_SOCKET, caller=socket_caller)
@@ -1269,7 +1264,6 @@ def inspect_symbol_card_tool(
         fundamental=fnd,
         technical=tec,
         structural_levels=levels,
-        research_capital_krw=res_cap,
         real_cash_krw=real_cash,
         sector_name=resolved.get('sector_name', ''),
         market=resolved.get('market', ''),
@@ -1346,7 +1340,6 @@ def inspect_symbol_card_tool(
 def prepare_plan_card_tool(
     query: str,
     risk_r: float = 0.5,
-    research_capital_krw: int | None = None,
     stop_price_krw: int | None = None,
     entry_cap_krw: int | None = None,
     target_price_krw: int | None = None,
@@ -1355,7 +1348,7 @@ def prepare_plan_card_tool(
     pit_db_path: Path | None = None,
     socket_caller=None,
 ) -> dict:
-    """Build a single-tier (default 0.5R) plan draft with research capital + Gate D cash."""
+    """Build a single-tier (default 0.5R) plan draft sized strictly to live Gate D cash."""
     from runtime.analysis.daily_scanner import compute_structural_levels
     from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
@@ -1369,11 +1362,6 @@ def prepare_plan_card_tool(
     if resolved is None:
         return {'status': 'not_found', 'query': query, 'order_authorized': False}
     sym, name = resolved['symbol'], resolved['name']
-
-    if research_capital_krw is not None:
-        res_cap = ux_state.set_research_capital_krw(target_store, int(research_capital_krw))
-    else:
-        res_cap = ux_state.get_research_capital_krw(target_store)
 
     r_val = max(0.1, min(2.0, float(risk_r)))
     conn = open_readonly(db)
@@ -1416,10 +1404,9 @@ def prepare_plan_card_tool(
     except (ValueError, TypeError):
         real_cash = 0
 
-    res_qty, res_loss, res_cost = _calc_shares(res_cap, r_val, cap_px, stop_px)
-    real_qty, _, _ = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0, 0)
-    res_weight = round((res_cost / res_cap) * 100.0, 1) if res_cap > 0 else 0.0
-    risk_budget = int(res_cap * 0.015 * r_val)
+    real_qty, real_loss, real_cost = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0, 0)
+    real_weight = round((real_cost / real_cash) * 100.0, 1) if real_cash > 0 else 0.0
+    risk_budget = int(real_cash * 0.015 * r_val)
     per_share_risk = max(1, cap_px - stop_px)
 
     fnd: dict = {}
@@ -1451,7 +1438,6 @@ def prepare_plan_card_tool(
         fundamental=fnd,
         technical=tec,
         structural_levels=plan_levels,
-        research_capital_krw=res_cap,
         real_cash_krw=real_cash,
         risk_r=r_val,
         sector_name=resolved.get('sector_name', ''),
@@ -1466,20 +1452,18 @@ def prepare_plan_card_tool(
         'day': eff_day or datetime.now(KST).date().isoformat(),
         'close_krw': int(round(cur_px)) if cur_px > 0 else 0,
         'risk_r': r_val,
-        'research_capital_krw': res_cap,
         'real_cash_krw': real_cash,
         'entry_cap_krw': cap_px,
         'protect_stop_krw': stop_px,
         'target_1_krw': tgt_px,
         'stop_pct': stop_pct,
         'target_pct': tgt_pct,
-        'research_qty': res_qty,
-        'research_max_loss_krw': res_loss,
-        'research_total_cost_krw': res_cost,
-        'research_weight_pct': res_weight,
+        'real_qty': real_qty,
+        'real_max_loss_krw': real_loss,
+        'real_total_cost_krw': real_cost,
+        'real_weight_pct': real_weight,
         'risk_budget_krw': risk_budget,
         'risk_per_share_krw': per_share_risk,
-        'real_qty': real_qty,
         'expires_at': '다음 거래일 장 마감 (15:30 KST)',
         'order_authorized': False,
     }
@@ -1574,28 +1558,16 @@ def manage_ux_action_tool(
     note: str = '',
     risk_r: float | None = None,
     stop_price_krw: int | None = None,
-    research_capital_krw: int | None = None,
     backlog_id: str = '',
     *,
     store: Path | None = None,
     backlog_root: Path | None = None,
 ) -> dict:
-    """Manage pending drafts, research capital, freezes, reviews, and backlog triage."""
+    """Manage pending drafts, freezes, reviews, and backlog triage."""
     from runtime.ops import daily_pipeline, ux_state
 
     target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
     act = str(action or '').strip()
-
-    if act == 'set_capital':
-        if research_capital_krw is None:
-            return {'status': 'invalid_request', 'reason': 'research_capital_krw required', 'order_authorized': False}
-        val = ux_state.set_research_capital_krw(target_store, int(research_capital_krw))
-        return {
-            'status': 'ok',
-            'research_capital_krw': val,
-            'message': f'연구자본이 {ux_state.format_krw(val, compact_man=True)}으로 변경되었습니다.',
-            'order_authorized': False,
-        }
 
     if act == 'revise_active':
         rec = ux_state.get_pending_action(target_store, action_id)
@@ -1606,7 +1578,6 @@ def manage_ux_action_tool(
             return prepare_plan_card_tool(
                 str(payload.get('symbol') or rec.get('symbol') or ''),
                 risk_r=float(risk_r if risk_r is not None else payload.get('risk_r', 0.5)),
-                research_capital_krw=research_capital_krw,
                 stop_price_krw=stop_price_krw,
                 entry_cap_krw=payload.get('entry_cap_krw'),
                 target_price_krw=payload.get('target_1_krw'),

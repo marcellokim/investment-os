@@ -292,18 +292,12 @@ def _make_markup(buttons: list[list[dict[str, str]]]):
 
 
 def _parse_edit_text(text: str) -> dict[str, Any]:
-    """Extract simple Korean risk/capital/stop overrides from a single natural-language edit reply."""
+    """Extract simple Korean risk/stop overrides from a single natural-language edit reply."""
     out: dict[str, Any] = {"note": text.strip()}
     m_r = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(?:R|r|%|퍼센트)", text)
     if m_r:
         try:
             out["risk_r"] = float(m_r.group(1))
-        except ValueError:
-            pass
-    m_man = re.search(r"([0-9,]+)\s*만\s*원?", text)
-    if m_man:
-        try:
-            out["research_capital_krw"] = int(m_man.group(1).replace(",", "")) * 10_000
         except ValueError:
             pass
     m_stop = re.search(r"손절\s*([0-9,]+)\s*원?", text)
@@ -412,7 +406,7 @@ def _dispatch_callback_sync(
             return {"toast": "만료됨", "reply_html": "⚠️ 수정할 초안이 만료됐어요.", "order_authorized": False}
         return {
             "toast": "✏️ 수정 대기",
-            "reply_html": "✏️ 수정할 내용을 그냥 편하게 톡으로 보내주세요.\n<i>예: 리스크 1%로 바꿔줘 · 연구자본 2,000만 원으로 · 점심에 추격매수 실수함</i>",
+            "reply_html": "✏️ 수정할 내용을 그냥 편하게 톡으로 보내주세요.\n<i>예: 리스크 1%로 바꿔줘 · 손절 165,000원으로 · 점심에 추격매수 실수함</i>",
             "order_authorized": False,
         }
 
@@ -587,7 +581,6 @@ def register(ctx) -> None:
                 note=edits.get("note", ""),
                 risk_r=edits.get("risk_r"),
                 stop_price_krw=edits.get("stop_price_krw"),
-                research_capital_krw=edits.get("research_capital_krw"),
                 store=store,
             )
             ux_state.clear_active_edit(store, cid)

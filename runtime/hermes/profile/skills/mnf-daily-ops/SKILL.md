@@ -44,9 +44,9 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
 
 9. **텔레그램 원툴 1-샷 애널리스트 UX 도구 (v2.3, `order_authorized: false`):**
    - `inspect_symbol_card(query, data_cutoff, render_chart)`: Resolves Korean name/alias (`하이닉스`→`000660`), runs live quote + fundamentals + 33 techniques/MTF + dark 2-panel PNG chart, and queues `[📝 계획 초안]` / `[🔍 상세 근거]` buttons.
-   - `prepare_plan_card(query, risk_r, research_capital_krw, ...)`: Single-tier (`0.5R`) draft showing research capital + Gate D cash, registers `plan_freeze` action, queues confirmation buttons.
+   - `prepare_plan_card(query, risk_r, ...)`: Single-tier (`0.5R`) draft sized strictly to live Gate D cash, registers `plan_freeze` action, queues confirmation buttons.
    - `get_daily_executive_brief(phase, day)`: One-shot executive brief (holdings + strict promoted `T32+weekly_mtf` + zero-day references + Top 1-3 charts + buttons).
-   - `manage_ux_action(action, ...)`: Handles `set_capital`, `revise_active`, `confirm_freeze`, `confirm_review`, `cancel`, `backlog_accept`, `backlog_reject`.
+   - `manage_ux_action(action, ...)`: Handles `revise_active`, `confirm_freeze`, `confirm_review`, `cancel`, `backlog_accept`, `backlog_reject`.
 
 ## Mandatory Guardrails
 

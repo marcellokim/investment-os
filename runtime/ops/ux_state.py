@@ -3,8 +3,8 @@
 Manages:
 - Native Korean symbol resolution against `pit.sqlite3` `symbols_meta`
 - KRX holiday/weekend silence checks (`is_krx_open_day`)
-- Private (`0600`) `<store>/ux_state.json` holding research capital, 30-min TTL
-  pending actions, active natural-language edit pointer, intraday alert cooldown/mute,
+- Private (`0600`) `<store>/ux_state.json` holding 30-min TTL pending actions,
+  active natural-language edit pointer, intraday alert cooldown/mute,
   and conversational inline-button sidechannel (`enqueue_reply_ui` / `pop_fresh_reply_ui`)
 - Ledger writers for frozen plans, dual-blind post-close reviews, and intraday decisions
 
@@ -27,9 +27,6 @@ from runtime.broker import ipc as _ipc
 from runtime.broker.kis_market_service import ADDRESS as MARKET_SOCKET
 from runtime.core.common import SEOUL, locked, now, read, session, timestamp, write
 
-DEFAULT_RESEARCH_CAPITAL_KRW = 10_000_000
-MIN_RESEARCH_CAPITAL_KRW = 100_000
-MAX_RESEARCH_CAPITAL_KRW = 10_000_000_000
 DEFAULT_ACTION_TTL_MINUTES = 30
 DEFAULT_ALERT_COOLDOWN_MINUTES = 30
 
@@ -240,7 +237,6 @@ def _state_path(store: Path) -> Path:
 def _empty_state() -> dict[str, Any]:
     return {
         "schema_version": "2.3",
-        "research_capital_krw": DEFAULT_RESEARCH_CAPITAL_KRW,
         "pending_actions": {},
         "active_edits": {},
         "intraday_alerts": {},
@@ -304,31 +300,6 @@ def _gc_expired(state: dict[str, Any], ref_dt: datetime) -> None:
         if rec.get("action_id") in keep_actions:
             keep_edits[cid] = rec
     state["active_edits"] = keep_edits
-
-
-def get_research_capital_krw(store: Path) -> int:
-    path = _state_path(store)
-    with locked(path.parent):
-        st = _load_state_unlocked(path)
-        val = st.get("research_capital_krw", DEFAULT_RESEARCH_CAPITAL_KRW)
-        try:
-            num = int(val)
-        except (ValueError, TypeError):
-            num = DEFAULT_RESEARCH_CAPITAL_KRW
-        return num if MIN_RESEARCH_CAPITAL_KRW <= num <= MAX_RESEARCH_CAPITAL_KRW else DEFAULT_RESEARCH_CAPITAL_KRW
-
-
-def set_research_capital_krw(store: Path, amount_krw: int) -> int:
-    if isinstance(amount_krw, bool) or not isinstance(amount_krw, int):
-        raise ValueError("research_capital_krw must be an integer")
-    if not (MIN_RESEARCH_CAPITAL_KRW <= amount_krw <= MAX_RESEARCH_CAPITAL_KRW):
-        raise ValueError(f"research_capital_krw must be between {MIN_RESEARCH_CAPITAL_KRW} and {MAX_RESEARCH_CAPITAL_KRW}")
-    path = _state_path(store)
-    with locked(path.parent):
-        st = _load_state_unlocked(path)
-        st["research_capital_krw"] = amount_krw
-        _save_state_unlocked(path, st)
-    return amount_krw
 
 
 def register_pending_action(

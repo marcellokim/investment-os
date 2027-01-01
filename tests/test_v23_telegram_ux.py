@@ -139,7 +139,6 @@ class V23TelegramUXTests(unittest.TestCase):
         c_prom = build_executive_pre_open_card(
             {"day": "2026-12-30", "observed_at": "2026-12-30T08:30:00+09:00", "indices": {"KOSPI": {"status": "ok", "index_level": "5177.80", "change_pct": "-1.16"}, "KOSDAQ": {"status": "ok", "index_level": "779.11", "change_pct": "2.27"}}, "account": {"status": "ok", "cash_krw": "50000"}},
             scan_result=scan_prom,
-            research_capital_krw=10_000_000,
             detail_action_id="det9999999",
         )
         self.assertIn("승격 후보 1건", c_prom["html_text"])
@@ -151,8 +150,9 @@ class V23TelegramUXTests(unittest.TestCase):
         self.assertIn("## 4. 종목별 심층 리서치 노트", c_prom["detail_markdown"])
         self.assertIn("| 구분 | 종목(코드) | 시장 |", c_prom["detail_markdown"])
         self.assertNotIn("SK하이닉스", c_prom["html_text"])
-        self.assertIn("실계좌 부족", c_prom["html_text"])
-        self.assertIn("연구자본", c_prom["html_text"])
+        self.assertIn("예수금 부족", c_prom["html_text"])
+        self.assertNotIn("연구자본", c_prom["html_text"])
+        self.assertNotIn("연구자본", c_prom["detail_markdown"])
         flat_cb2 = [b["callback_data"] for row in c_prom["inline_buttons"] for b in row]
         self.assertIn("invos:draft:005930", flat_cb2)
 
@@ -227,9 +227,8 @@ class V23TelegramUXTests(unittest.TestCase):
             self.assertFalse(plugin._is_authorized("999999", "999999", allowed))
 
             # Natural language edit parser
-            parsed = plugin._parse_edit_text("리스크 1.0%로 바꿔주고 연구자본 2,000만 원 손절 165,000원")
+            parsed = plugin._parse_edit_text("리스크 1.0%로 바꿔주고 손절 165,000원")
             self.assertEqual(parsed["risk_r"], 1.0)
-            self.assertEqual(parsed["research_capital_krw"], 20_000_000)
             self.assertEqual(parsed["stop_price_krw"], 165_000)
 
             # Plan draft -> freeze callback roundtrip
@@ -416,7 +415,7 @@ class V23TelegramUXTests(unittest.TestCase):
             }],
             "reference_only": [],
         }
-        md = build_institutional_detail_markdown(report, scan_result=scan, market_envelope=market_env, research_capital_krw=10_000_000)
+        md = build_institutional_detail_markdown(report, scan_result=scan, market_envelope=market_env)
         for token in (
             "## 1. Executive Summary",
             "Chart-Last 5단계",
@@ -483,7 +482,7 @@ class V23TelegramUXTests(unittest.TestCase):
         md = build_symbol_research_markdown(
             "053800", name="안랩", cutoff_day="2026-12-29", price_krw=410000, change_pct=3.2,
             quote_source="live_kis", fundamental=fnd, technical=tec, structural_levels=lvl,
-            research_capital_krw=10_000_000, real_cash_krw=50_000, risk_r=0.5,
+            real_cash_krw=780_570, risk_r=0.5,
             sector_name="IT서비스", market="KOSDAQ", is_promoted=True,
         )
         for token in (
@@ -513,15 +512,16 @@ class V23TelegramUXTests(unittest.TestCase):
 
         draft_card = build_plan_draft_card(
             {"symbol": "053800", "name": "안랩", "close_krw": 410000, "risk_r": 0.5,
-             "research_capital_krw": 10_000_000, "real_cash_krw": 50_000,
+             "real_cash_krw": 780_570,
              "entry_cap_krw": 414500, "protect_stop_krw": 390000, "target_1_krw": 475750,
-             "research_qty": 3, "research_max_loss_krw": 73500, "research_total_cost_krw": 1243500},
+             "real_qty": 0, "real_max_loss_krw": 0, "real_total_cost_krw": 0},
             action_id="plan123456",
             detail_action_id="det1234567",
             detail_markdown=md,
         )
         self.assertIn("└ 진입 상한", draft_card["html_text"])
         self.assertIn("└ 허용손실", draft_card["html_text"])
+        self.assertNotIn("연구자본", draft_card["html_text"])
         flat_cb = [b["callback_data"] for row in draft_card["inline_buttons"] for b in row]
         self.assertIn("invos:freeze_ok:plan123456", flat_cb)
         self.assertIn("invos:chart:053800", flat_cb)
