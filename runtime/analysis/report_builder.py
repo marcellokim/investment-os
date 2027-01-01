@@ -238,6 +238,34 @@ def _format_strategy_ko(strategy_id: str) -> str:
     return f"{base} + {' · '.join(tags)}" if tags else base
 
 
+_STRATEGY_RATIONALE_KO: dict[str, dict[str, str]] = {
+    "SWING_IB2_PIVOT": {
+        "why": "큰 변동 뒤 에너지가 압축된 종목의 첫 방향 전환을 잡아 손절 폭 대비 수익이 큼",
+        "weak_in": "지수 60일선 아래 하락장 · 거래대금 마른 횡보장",
+    },
+    "SWING_TREND_REVERSAL": {
+        "why": "하락이 멈추고 고저점을 올리는 초입에 진입해 반등 파동을 길게 먹음",
+        "weak_in": "데드캣 바운스 반복되는 약세장 · 단기 변동성 급등 구간",
+    },
+    "T34": {
+        "why": "52주 신고가 부근은 위 매물 부담이 적어 상승 관성이 이어지기 쉬움",
+        "weak_in": "주도 테마가 하루 만에 식는 순환매 과열장 · 급락 전환장",
+    },
+    "SWING_EARNINGS_PULLBACK": {
+        "why": "실적 확인 후 첫 차익 매물만 소화하고 재상승하는 추세 지속 패턴",
+        "weak_in": "실적 기대 선반영 뒤 재료 소멸 · 시장 전체 급락일",
+    },
+}
+
+
+def _format_strategy_rationale_ko(strategy_id: str) -> str:
+    base = str(strategy_id or "").split("+", 1)[0].strip()
+    info = _STRATEGY_RATIONALE_KO.get(base)
+    if not info:
+        return ""
+    return f"원리: {info['why']} / 약한 장: {info['weak_in']}"
+
+
 def _format_oos_evidence_line(strategy_id: str, registry: dict[str, Any] | None = None) -> str:
     reg = registry if isinstance(registry, dict) else load_calibrated_registry()
     feats = reg.get("features") if isinstance(reg.get("features"), dict) else {}
@@ -928,6 +956,11 @@ def build_executive_pre_open_card(
     if idx_parts:
         lines.append(" · ".join(_esc(p) for p in idx_parts))
     lines.append(f"국면: <b>{_esc(_regime_label_ko(market_envelope))}</b>")
+    emergency_brake = report.get("emergency_brake") if isinstance(report.get("emergency_brake"), dict) else {}
+    forward_test = report.get("forward_test") if isinstance(report.get("forward_test"), dict) else {}
+    brake_mult = float(emergency_brake.get("sizing_multiplier", 1.0) or 1.0)
+    if emergency_brake.get("level") in {"caution", "emergency"} and emergency_brake.get("banner_ko"):
+        lines.append(f"<blockquote>{_esc(emergency_brake['banner_ko'])}</blockquote>")
     mgmt_ctx = scan.get("management_context") if isinstance(scan.get("management_context"), dict) else {}
     m1_cfg = mgmt_ctx.get("entry_gap_filter") if isinstance(mgmt_ctx.get("entry_gap_filter"), dict) else {}
     if m1_cfg.get("enabled") and m1_cfg.get("max_gap_up_pct") is not None:
@@ -969,7 +1002,8 @@ def build_executive_pre_open_card(
             stop_px = int(lvl.get("protect_stop_krw") or 0)
             target_px = int(lvl.get("target_1_krw") or 0)
             cap_r_raw = row.get("routing_risk_cap_r")
-            use_r = 0.25 if (cap_r_raw is not None and float(cap_r_raw) <= 0.25) else 0.5
+            base_use_r = 0.25 if (cap_r_raw is not None and float(cap_r_raw) <= 0.25) else 0.5
+            use_r = round(max(0.125, base_use_r * brake_mult), 3) if brake_mult < 1.0 else base_use_r
             qty_real, _, cost_real = _calc_shares(real_cash, use_r, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
             wt_real = int(round((cost_real / real_cash) * 100.0)) if real_cash > 0 else 0
             real_line = f"실계좌 <b>{qty_real}주</b> ({_fmt_man_short(cost_real)} · {wt_real}% · {use_r:g}R)" if qty_real > 0 else "실계좌 매수 불가 (예수금 부족)"
@@ -983,11 +1017,14 @@ def build_executive_pre_open_card(
             gap_note = f" · 갭상한 <code>{int(lvl['cancel_above_open_krw']):,}</code>" if lvl.get("cancel_above_open_krw") else ""
             tp1_note = f"\n└ 반매도 <code>{int(lvl['partial_tp1_krw']):,}</code> (절반 익절)" if lvl.get("partial_tp1_krw") else ""
             ts_note = f" · {int(lvl['time_stop_bars'])}일 무반응 정리" if lvl.get("time_stop_bars") else ""
+            ct_obj = row.get("counter_thesis") if isinstance(row.get("counter_thesis"), dict) else {}
+            ct_bullets = [str(x).strip() for x in (ct_obj.get("bullets") or []) if str(x).strip()][:2]
+            ct_line = "".join(f"\n└ ⚠️ {_esc(b)}" for b in ct_bullets)
             lines.append(
                 f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · <b>{_fmt_krw_plain(row.get('close_krw'))}</b> ({row.get('change_pct', 0):+.1f}%)\n"
                 f"└ <i>{_esc(strat_ko)}</i>\n"
                 f"└ 손절 <code>{stop_px:,}</code> ({lvl.get('stop_pct', 0):+.1f}%) · 목표 <code>{target_px:,}</code> ({lvl.get('target_pct', 0):+.0f}%){gap_note}{tp1_note}{ts_note}\n"
-                f"└ {real_line}{extra_line}"
+                f"└ {real_line}{extra_line}{ct_line}"
             )
     elif refs:
         lines.extend(["", "<b>👀 시장 감각 참고</b> <i>(관찰 전용 · 미승격)</i>"])
@@ -1017,7 +1054,8 @@ def build_executive_pre_open_card(
     oh_cnt = int(scan.get("overheat_vetoed_count") or 0)
     if oh_cnt > 0:
         lines.append(f"<i>🔥 전략별 T35 과열 Veto: {oh_cnt}건 자동 제외</i>")
-    lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · 실계좌 {_fmt_man_short(real_cash)} · {_esc(day)} {hhmm} KST</blockquote>"])
+    ft_suffix = f" · {forward_test['label_ko']}" if forward_test.get("label_ko") else ""
+    lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · 실계좌 {_fmt_man_short(real_cash)} · {_esc(day)} {hhmm} KST{_esc(ft_suffix)}</blockquote>"])
     html_text = "\n".join(lines)
 
     # Inline buttons: plan-draft ONLY for promoted candidates (never for reference_only!)
@@ -1038,6 +1076,8 @@ def build_executive_pre_open_card(
             buttons.append(ref_btns)
     if detail_action_id:
         buttons.append([{"text": "🔍 상세 근거 (규칙·수치)", "callback_data": f"invos:detail:{detail_action_id}"}])
+    if day:
+        buttons.append([{"text": "😴 오늘 휴식 (진입 알림 끄기)", "callback_data": f"invos:rest_day:{day}"}])
 
     # Detailed text (structured Korean + exact sizing math + rule IDs for LLM grounding/fallback)
     detail_lines = [
@@ -1430,6 +1470,11 @@ def build_symbol_inspect_card(
         lines.append(f"└ 시간 손절 {int(lvl['time_stop_bars'])}거래일 무반응 시 정리")
     if veto_list:
         lines.extend(["", f"<blockquote>⚠️ 차단 사유: {_esc(', '.join(veto_list))}</blockquote>"])
+    prom_ids_insp = list(t_ev.get("routing_promoted_ids") or [])
+    if prom_ids_insp:
+        rat = _format_strategy_rationale_ko(str(prom_ids_insp[0]))
+        if rat:
+            lines.extend(["", f"<i>💡 {_esc(rat)}</i>"])
     lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · {_esc(cutoff_day or '미확인')} · {_esc(src_ko)}</blockquote>"])
 
     detail_markdown = build_symbol_research_markdown(
@@ -2064,11 +2109,15 @@ def build_executive_post_close_card(
         if fills.get("status") == "ok"
         else "체결 건수 확인 대기"
     )
+    reconcile = report.get("reconcile_summary") if isinstance(report.get("reconcile_summary"), dict) else {}
+    emergency_brake = report.get("emergency_brake") if isinstance(report.get("emergency_brake"), dict) else {}
+    rest_line = ["└ 🛌 오늘 휴식 성공 (비거래 원칙 준수)"] if report.get("is_rest_day") else []
     lines = [
         f"<b>📓 {hhmm} 장후 과정 복기 · {_esc(day)}</b>",
         "<blockquote>🔒 이중가림 모드 · 손익·수익률은 과정 확정 직후 공개됩니다.</blockquote>",
         "",
         "<b>📋 오늘 운용 현황</b>",
+        *rest_line,
         f"└ 보유 {holding_str}",
         f"└ {fills_str}",
         f"└ 시장 국면 <b>{_esc(_regime_label_ko(market_envelope))}</b>",
@@ -2099,6 +2148,23 @@ def build_executive_post_close_card(
             lbl = _label(sym, names) if sym else str(h.get("name") or "")
             rev_lines.append(f"└ {_esc(lbl)} · {h.get('qty')}주 · 평가손익 <b>{_esc(h.get('eval_pnl_pct'))}%</b>")
         rev_lines.append("")
+    if reconcile.get("avg_slippage_pct") is not None:
+        n_slip = int(reconcile.get("slippage_samples") or 0)
+        avg_s = float(reconcile["avg_slippage_pct"])
+        rev_lines.extend([
+            "<b>📏 실체결 괴리</b>",
+            f"└ 누적 {n_slip}건 평균 <code>{avg_s:+.2f}%</code> (경고 기준 +0.80%)",
+            "",
+        ])
+    viol_list = list(reconcile.get("violation_profits") or [])
+    if viol_list:
+        rev_lines.append("<b>⚠️ 운 좋은 위반 수익 (실력 통계 제외)</b>")
+        for v in viol_list[:5]:
+            lbl = _label(str(v.get("symbol") or ""), names)
+            rev_lines.append(f"└ {_esc(lbl)} · 계획 외 진입 수익 <b>+{float(v.get('eval_pnl_pct', 0)):.1f}%</b>")
+        rev_lines.append("")
+    if emergency_brake.get("level") in {"caution", "emergency"} and emergency_brake.get("banner_ko"):
+        rev_lines.append(f"<blockquote>{_esc(emergency_brake['banner_ko'])}</blockquote>")
     rev_lines.append("<blockquote>✅ 복기 저장 완료 · 무주문 연구 모드</blockquote>")
     outcome_reveal_html = "\n".join(rev_lines)
 
@@ -2301,6 +2367,17 @@ def build_plan_draft_card(
         "<b>⚖️ 수량 산정</b> <i>(정본 1R=1.5% · 상한 25%)</i>",
         f"└ 허용손실 <code>{_fmt_krw_plain(risk_budget)}</code> ÷ 주당위험 <code>{_fmt_krw_plain(per_share_risk)}</code>",
         f"└ 실계좌({_fmt_man_short(real_cash)}) {real_str}",
+        *(
+            [f"\n<b>⚠️ 틀릴 수 있는 이유 (반대 논리)</b>"]
+            + [f"└ {_esc(b)}" for b in (draft_data.get("counter_thesis") or [])[:2]]
+            if draft_data.get("counter_thesis")
+            else []
+        ),
+        *(
+            [f"\n<i>💡 {_esc(draft_data['strategy_rationale'])}</i>"]
+            if draft_data.get("strategy_rationale")
+            else []
+        ),
         "",
         "<blockquote>🔒 계획 동결은 연구 원장 기록일 뿐 주문 승인이 아닙니다.</blockquote>",
     ]

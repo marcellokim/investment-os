@@ -479,6 +479,26 @@ def run_pre_open_brief(
                 "technical": row.get("technical"),
             })
 
+    emergency_brake = ux_state.evaluate_emergency_brake(store_path)
+    forward_test = ux_state.get_forward_test_status(store_path, target_day)
+    if scan_result and scan_result.get("promoted"):
+        from runtime.ops import counter_thesis
+        for row in scan_result["promoted"][:5]:
+            try:
+                ct_res = counter_thesis.generate_counter_thesis(
+                    str(row["symbol"]),
+                    name=str(row.get("name") or row["symbol"]),
+                    day_iso=prior_iso,
+                    fundamental=row.get("fundamental"),
+                    technical=row.get("technical"),
+                    structural_levels=row.get("structural_levels"),
+                    investor_flow=row.get("investor_flow"),
+                    store=store_path,
+                )
+                row["counter_thesis"] = ct_res
+            except Exception:
+                row["counter_thesis"] = None
+
     report = {
         "phase": "pre_open",
         "day": target_day,
@@ -495,6 +515,8 @@ def run_pre_open_brief(
         "market_regime_analysis": market_env,
         "symbol_analyses": sym_analyses,
         "universe_scan": scan_result,
+        "emergency_brake": emergency_brake,
+        "forward_test": forward_test,
         "order_authorized": False,
     }
     built = build_daily_reports("pre_open", report, market_envelope=market_env, symbol_analyses=sym_analyses)
@@ -634,6 +656,7 @@ def run_intraday_check(
     yyyymmdd = target_day.replace("-", "")
 
     frozen_plan = ux_state.load_frozen_plan_record(store_path, target_day)
+    rest_today = ux_state.is_rest_day(store_path, target_day)
     if symbols is not None:
         watch = list(symbols)
     else:
@@ -684,7 +707,7 @@ def run_intraday_check(
         cap = frozen_plan.get("entry_cap_krw")
         stop_px = frozen_plan.get("protect_stop_krw")
         gap_cap = frozen_plan.get("cancel_above_open_krw")
-        if q and q.get("price_krw") and gap_cap and float(q["price_krw"]) > float(gap_cap) and "0900" <= hhmm <= "0945":
+        if not rest_today and q and q.get("price_krw") and gap_cap and float(q["price_krw"]) > float(gap_cap) and "0900" <= hhmm <= "0945":
             detected_alerts.append({
                 "kind": "over_gap_cancel",
                 "severity": "urgent",
@@ -693,7 +716,7 @@ def run_intraday_check(
                 "price_krw": q["price_krw"],
                 "message": f"아침 갭 상한 {int(gap_cap):,}원 초과 · 추격 매수 취소 권장",
             })
-        elif q and q.get("price_krw") and cap and stop_px:
+        elif not rest_today and q and q.get("price_krw") and cap and stop_px:
             px = float(q["price_krw"])
             if float(stop_px) < px <= float(cap):
                 detected_alerts.append({
@@ -870,6 +893,7 @@ def run_intraday_check(
         "vi_alerts": [q["symbol"] for q in quotes if q.get("vi_active")],
         "detected_alerts": detected_alerts,
         "alerts_sent": alerts_sent,
+        "rest_day_active": rest_today,
         "order_authorized": False,
     }
     md = _format_intraday_md(report)
@@ -937,6 +961,13 @@ def run_post_close_review(
         except (OSError, ValueError, RuntimeError):
             market_env, sym_analyses = None, []
 
+    frozen_plan = ux_state.load_frozen_plan_record(store_path, target_day)
+    reconcile = ux_state.reconcile_post_close_fills(
+        store_path, day_iso=target_day, account=account, daily_fills=fills, frozen_plan=frozen_plan,
+    )
+    emergency_brake = ux_state.evaluate_emergency_brake(store_path)
+    rest_today = ux_state.is_rest_day(store_path, target_day)
+
     report = {
         "phase": "post_close",
         "day": target_day,
@@ -947,6 +978,9 @@ def run_post_close_review(
         "daily_fills": fills,
         "market_regime_analysis": market_env,
         "symbol_analyses": sym_analyses,
+        "reconcile_summary": reconcile,
+        "emergency_brake": emergency_brake,
+        "is_rest_day": rest_today,
         "order_authorized": False,
     }
     built = build_daily_reports("post_close", report, market_envelope=market_env, symbol_analyses=sym_analyses)

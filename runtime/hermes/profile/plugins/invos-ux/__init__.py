@@ -360,6 +360,15 @@ def _dispatch_callback_sync(
             "order_authorized": False,
         }
 
+    if action == "rest_day":
+        ux_state.set_rest_day(store, arg)
+        return {
+            "toast": "😴 오늘 휴식 기록 완료",
+            "edit_append": "\n\n<b>😴 오늘 휴식 설정됨 · 장중 신규 진입 알림 꺼짐 (보유 보호 알림 유지)</b>",
+            "clear_buttons": False,
+            "order_authorized": False,
+        }
+
     if action == "freeze_ok":
         res = mnf_mcp.manage_ux_action_tool("confirm_freeze", action_id=arg, store=store)
         if res.get("status") != "ok":
@@ -584,7 +593,13 @@ def register(ctx) -> None:
                 store=store,
             )
             ux_state.clear_active_edit(store, cid)
-            if res.get("html_text"):
+            if res.get("status") == "rule_blocked":
+                await app.bot.send_message(
+                    chat_id=update.effective_chat.id,
+                    text=str(res.get("message_ko") or "🛡 손절선을 낮추거나 비중을 늘릴 수 없어요."),
+                    parse_mode="HTML",
+                )
+            elif res.get("html_text"):
                 await app.bot.send_message(
                     chat_id=update.effective_chat.id,
                     text=res["html_text"],

@@ -1344,6 +1344,8 @@ def prepare_plan_card_tool(
     entry_cap_krw: int | None = None,
     target_price_krw: int | None = None,
     *,
+    initial_protect_stop_krw: int | None = None,
+    initial_risk_r: float | None = None,
     store: Path | None = None,
     pit_db_path: Path | None = None,
     socket_caller=None,
@@ -1352,9 +1354,9 @@ def prepare_plan_card_tool(
     from runtime.analysis.daily_scanner import compute_structural_levels
     from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
-    from runtime.analysis.report_builder import _VETO_KO, _calc_shares, build_plan_draft_card, build_symbol_research_markdown
+    from runtime.analysis.report_builder import _VETO_KO, _calc_shares, _format_strategy_rationale_ko, build_plan_draft_card, build_symbol_research_markdown
     from runtime.analysis.technical import analyze_symbol_technicals_from_pit
-    from runtime.ops import daily_pipeline, ux_state
+    from runtime.ops import counter_thesis, daily_pipeline, ux_state
 
     target_store = Path(store).resolve() if store is not None else daily_pipeline.DEFAULT_DAILY_STORE
     db = Path(pit_db_path) if pit_db_path is not None else DEFAULT_PIT_DB
@@ -1423,9 +1425,30 @@ def prepare_plan_card_tool(
     if risk_r is None and matched_pols:
         max_cap_r = max(float(p.get('routing_risk_cap_r', 0.25)) for p in matched_pols)
         r_val = 0.25 if max_cap_r <= 0.25 else 0.5
-        real_qty, real_loss, real_cost = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0, 0)
-        real_weight = round((real_cost / real_cash) * 100.0, 1) if real_cash > 0 else 0.0
-        risk_budget = int(real_cash * 0.015 * r_val)
+    brake = ux_state.evaluate_emergency_brake(target_store)
+    if risk_r is None and float(brake.get('sizing_multiplier', 1.0)) < 1.0:
+        r_val = round(max(0.125, r_val * float(brake['sizing_multiplier'])), 3)
+    real_qty, real_loss, real_cost = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0, 0)
+    real_weight = round((real_cost / real_cash) * 100.0, 1) if real_cash > 0 else 0.0
+    risk_budget = int(real_cash * 0.015 * r_val)
+
+    prom_ids_plan = list(((tec.get('evidence') or {}).get('routing_promoted_ids') or []))
+    strat_rationale = _format_strategy_rationale_ko(str(prom_ids_plan[0])) if prom_ids_plan else ''
+    ct_bullets: list[str] = []
+    if eff_day:
+        try:
+            ct_res = counter_thesis.generate_counter_thesis(
+                sym,
+                name=name,
+                day_iso=eff_day,
+                fundamental=fnd,
+                technical=tec,
+                structural_levels=levels,
+                store=target_store,
+            )
+            ct_bullets = list(ct_res.get('bullets') or [])[:2]
+        except Exception:
+            ct_bullets = []
 
     plan_levels = {
         **levels,
@@ -1471,6 +1494,10 @@ def prepare_plan_card_tool(
         'real_weight_pct': real_weight,
         'risk_budget_krw': risk_budget,
         'risk_per_share_krw': per_share_risk,
+        'initial_protect_stop_krw': int(initial_protect_stop_krw or stop_px),
+        'initial_risk_r': float(initial_risk_r if initial_risk_r is not None else r_val),
+        'counter_thesis': ct_bullets,
+        'strategy_rationale': strat_rationale,
         'expires_at': '다음 거래일 장 마감 (15:30 KST)',
         'order_authorized': False,
     }
@@ -1585,12 +1612,25 @@ def manage_ux_action_tool(
             return {'status': 'not_found', 'reason': 'action expired or missing', 'order_authorized': False}
         payload = dict(rec.get('payload') or {})
         if rec.get('kind') == 'plan_freeze':
+            orig_stop = int(payload.get('initial_protect_stop_krw') or payload.get('protect_stop_krw') or 0)
+            orig_r = float(payload.get('initial_risk_r') or payload.get('risk_r') or 0.5)
+            if (stop_price_krw is not None and orig_stop > 0 and int(stop_price_krw) < orig_stop) or (
+                risk_r is not None and float(risk_r) > orig_r + 1e-6
+            ):
+                return {
+                    'status': 'rule_blocked',
+                    'reason': 'stop_lower_or_size_increase_blocked',
+                    'message_ko': '🛡 원칙 보호: 손절선을 처음보다 낮추거나 비중을 늘릴 수 없어요. (손절 올리기·비중 줄이기만 가능)',
+                    'order_authorized': False,
+                }
             return prepare_plan_card_tool(
                 str(payload.get('symbol') or rec.get('symbol') or ''),
                 risk_r=float(risk_r if risk_r is not None else payload.get('risk_r', 0.5)),
                 stop_price_krw=stop_price_krw,
                 entry_cap_krw=payload.get('entry_cap_krw'),
                 target_price_krw=payload.get('target_1_krw'),
+                initial_protect_stop_krw=orig_stop if orig_stop > 0 else None,
+                initial_risk_r=orig_r,
                 store=target_store,
             )
         if rec.get('kind') == 'post_close_review':
@@ -1598,6 +1638,11 @@ def manage_ux_action_tool(
             ux_state.update_pending_action(target_store, action_id, payload=payload, ttl_minutes=720)
             return {'status': 'ok', 'action_id': action_id, 'note': payload['note'], 'order_authorized': False}
         return {'status': 'invalid_request', 'reason': f'unsupported kind: {rec.get("kind")}', 'order_authorized': False}
+
+    if act == 'rest_day':
+        day_iso = str(note or datetime.now(KST).date().isoformat()).strip()
+        res = ux_state.set_rest_day(target_store, day_iso)
+        return {'status': 'ok', **res, 'order_authorized': False}
 
     if act == 'confirm_freeze':
         rec = ux_state.get_pending_action(target_store, action_id)

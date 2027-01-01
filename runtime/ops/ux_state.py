@@ -693,3 +693,303 @@ def get_recent_loss_streak(store: Path) -> dict[str, Any]:
         "recent_outcomes": outcomes[-10:],
         "order_authorized": False,
     }
+
+
+def _parse_krw_number(raw: Any) -> float | None:
+    if raw in (None, "", "-"):
+        return None
+    cleaned = str(raw).replace(",", "").strip()
+    try:
+        val = float(cleaned)
+    except ValueError:
+        return None
+    return val if val == val and abs(val) != float("inf") else None
+
+
+def get_forward_test_status(
+    store: Path,
+    today_iso: str | None = None,
+    *,
+    start_day: str = "2027-01-04",
+    total_days: int = 30,
+) -> dict[str, Any]:
+    """Return informational 30-trading-day forward-observation progress (never blocks)."""
+    path = _state_path(store)
+    eff_start = start_day
+    eff_total = max(1, int(total_days))
+    if path.is_file():
+        try:
+            st = _load_state_unlocked(path)
+            ft = st.get("forward_test") if isinstance(st.get("forward_test"), dict) else {}
+            if isinstance(ft.get("start_day"), str) and ft["start_day"].strip():
+                eff_start = ft["start_day"].strip()
+            if isinstance(ft.get("total_days"), int) and ft["total_days"] >= 1:
+                eff_total = int(ft["total_days"])
+        except (OSError, ValueError):
+            pass
+
+    ref_str = session(today_iso or now()[:10])
+    d_start = date.fromisoformat(eff_start)
+    d_ref = date.fromisoformat(ref_str)
+    if d_ref < d_start:
+        elapsed = 0
+    else:
+        elapsed = sum(
+            1 for i in range((d_ref - d_start).days + 1)
+            if (d_start + timedelta(days=i)).weekday() < 5
+        )
+    remaining = max(0, eff_total - elapsed)
+    completed = elapsed >= eff_total
+    if d_ref < d_start:
+        label = f"전진 관찰 시작 예정 ({eff_start} · 총 {eff_total}거래일)"
+    elif completed:
+        label = f"전진 관찰 {eff_total}/{eff_total}일 완료 · 복기 시점"
+    else:
+        label = f"전진 관찰 {elapsed}/{eff_total}일차 (규칙 유지 권장)"
+    return {
+        "active": (d_ref >= d_start and not completed),
+        "start_day": eff_start,
+        "today": ref_str,
+        "elapsed_days": elapsed,
+        "total_days": eff_total,
+        "remaining_days": remaining,
+        "completed": completed,
+        "label_ko": label,
+        "order_authorized": False,
+    }
+
+
+def set_rest_day(
+    store: Path,
+    day_iso: str,
+    *,
+    reason: str = "user_rest",
+) -> dict[str, Any]:
+    """Record a 1-tap rest day (mutes intraday new-entry alerts; keeps holding protection)."""
+    day = session(day_iso)
+    ts = now()
+    path = _state_path(store)
+    with locked(path.parent):
+        st = _load_state_unlocked(path)
+        r_days = dict(st.get("rest_days") or {})
+        r_days[day] = {"recorded_at": ts, "reason": str(reason or "user_rest")[:60]}
+        # Keep latest 60 entries
+        if len(r_days) > 60:
+            for old_k in sorted(r_days.keys())[:-60]:
+                r_days.pop(old_k, None)
+        st["rest_days"] = r_days
+        st["order_authorized"] = False
+        _save_state_unlocked(path, st)
+    return {"day": day, "is_rest_day": True, "recorded_at": ts, "order_authorized": False}
+
+
+def is_rest_day(store: Path, day_iso: str) -> bool:
+    """Return True iff user tapped rest day for `day_iso` (default False = normal day)."""
+    day = session(day_iso)
+    path = _state_path(store)
+    if not path.is_file():
+        return False
+    try:
+        st = _load_state_unlocked(path)
+        r_days = st.get("rest_days") or {}
+        return day in r_days
+    except (OSError, ValueError):
+        return False
+
+
+def reconcile_post_close_fills(
+    store: Path,
+    *,
+    day_iso: str,
+    account: dict[str, Any],
+    daily_fills: dict[str, Any],
+    frozen_plan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Reconcile Gate D fills vs frozen plan to track slippage, drawdown, and violation profits."""
+    day = session(day_iso)
+    path = _state_path(store)
+    matched_today: list[dict[str, Any]] = []
+    unplanned_today: list[dict[str, Any]] = []
+    violation_profits_today: list[dict[str, Any]] = []
+
+    holding_pnl: dict[str, float] = {}
+    if isinstance(account, dict) and account.get("status") == "ok":
+        for h in (account.get("holdings") or []):
+            if not isinstance(h, dict):
+                continue
+            hs = str(h.get("symbol") or "").strip()
+            pnl_v = _parse_krw_number(h.get("eval_pnl_pct"))
+            if hs and pnl_v is not None:
+                holding_pnl[hs] = pnl_v
+
+    with locked(path.parent):
+        st = _load_state_unlocked(path)
+
+        # 1. Update live account peak & drawdown
+        peak_krw = _parse_krw_number(st.get("equity_peak_krw")) or 0.0
+        dd_pct = float(_parse_krw_number(st.get("account_drawdown_pct")) or 0.0)
+        if isinstance(account, dict) and account.get("status") == "ok":
+            eq = _parse_krw_number(account.get("total_eval_krw")) or _parse_krw_number(account.get("cash_krw")) or 0.0
+            if eq > 0:
+                if eq > peak_krw:
+                    peak_krw = eq
+                dd_pct = round(max(0.0, (peak_krw - eq) / peak_krw * 100.0), 2) if peak_krw > 0 else 0.0
+        st["equity_peak_krw"] = int(round(peak_krw)) if peak_krw > 0 else 0
+        st["account_drawdown_pct"] = dd_pct
+
+        # 2. Reconcile executed buy fills against frozen plan
+        slip_log = list(st.get("fill_slippage_log") or [])
+        seen_keys = {f"{x.get('day')}:{x.get('symbol')}:{x.get('odno')}" for x in slip_log}
+        viol_log = list(st.get("violation_profits") or [])
+        seen_viol = {f"{x.get('day')}:{x.get('symbol')}:{x.get('reason')}" for x in viol_log}
+
+        fp_sym = str((frozen_plan or {}).get("symbol") or "").strip() if isinstance(frozen_plan, dict) else ""
+        fp_ref_px = _parse_krw_number(
+            (frozen_plan or {}).get("close_krw") or (frozen_plan or {}).get("entry_cap_krw")
+        ) if isinstance(frozen_plan, dict) else None
+
+        if isinstance(daily_fills, dict) and daily_fills.get("status") == "ok":
+            for r in (daily_fills.get("rows") or []):
+                if not isinstance(r, dict):
+                    continue
+                side = str(r.get("side") or "").strip()
+                is_buy = ("매수" in side) or (side.upper() in {"BUY", "02"})
+                if not is_buy:
+                    continue
+                ccld_qty = _parse_krw_number(r.get("ccld_qty")) or 0.0
+                actual_px = _parse_krw_number(r.get("ord_unpr")) or 0.0
+                sym = str(r.get("symbol") or "").strip()
+                if not sym or ccld_qty <= 0 or actual_px <= 0:
+                    continue
+                odno = str(r.get("odno") or "")
+                name = str(r.get("name") or sym)
+                if fp_sym and sym == fp_sym and fp_ref_px and fp_ref_px > 0:
+                    slip_pct = round((actual_px / fp_ref_px - 1.0) * 100.0, 3)
+                    rec = {
+                        "day": day,
+                        "symbol": sym,
+                        "name": name,
+                        "odno": odno,
+                        "planned_price_krw": int(round(fp_ref_px)),
+                        "actual_price_krw": int(round(actual_px)),
+                        "qty": int(round(ccld_qty)),
+                        "slippage_pct": slip_pct,
+                    }
+                    matched_today.append(rec)
+                    dedup_k = f"{day}:{sym}:{odno}"
+                    if dedup_k not in seen_keys:
+                        slip_log.append(rec)
+                        seen_keys.add(dedup_k)
+                else:
+                    u_rec = {
+                        "day": day,
+                        "symbol": sym,
+                        "name": name,
+                        "actual_price_krw": int(round(actual_px)),
+                        "qty": int(round(ccld_qty)),
+                    }
+                    unplanned_today.append(u_rec)
+                    pnl_cur = holding_pnl.get(sym)
+                    if pnl_cur is not None and pnl_cur > 0:
+                        v_rec = {
+                            "day": day,
+                            "symbol": sym,
+                            "name": name,
+                            "eval_pnl_pct": round(pnl_cur, 2),
+                            "reason": "unplanned_entry_profit",
+                        }
+                        violation_profits_today.append(v_rec)
+                        vk = f"{day}:{sym}:unplanned_entry_profit"
+                        if vk not in seen_viol:
+                            viol_log.append(v_rec)
+                            seen_viol.add(vk)
+
+        slip_log = slip_log[-20:]
+        viol_log = viol_log[-20:]
+        st["fill_slippage_log"] = slip_log
+        st["violation_profits"] = viol_log
+        st["order_authorized"] = False
+        _save_state_unlocked(path, st)
+
+    avg_slip = (
+        round(sum(float(x["slippage_pct"]) for x in slip_log) / len(slip_log), 3)
+        if slip_log
+        else None
+    )
+    return {
+        "day": day,
+        "matched_fills_today": matched_today,
+        "unplanned_fills_today": unplanned_today,
+        "violation_profits": violation_profits_today,
+        "slippage_samples": len(slip_log),
+        "avg_slippage_pct": avg_slip,
+        "equity_peak_krw": int(round(peak_krw)) if peak_krw > 0 else 0,
+        "account_drawdown_pct": dd_pct,
+        "order_authorized": False,
+    }
+
+
+def evaluate_emergency_brake(store: Path) -> dict[str, Any]:
+    """Evaluate lightweight v2.8 emergency brake (never hides candidates; halves size on alert)."""
+    streak_info = get_recent_loss_streak(store)
+    streak = int(streak_info.get("consecutive_losses") or 0)
+    dd_pct = 0.0
+    slip_log: list[dict[str, Any]] = []
+    path = _state_path(store)
+    if path.is_file():
+        try:
+            st = _load_state_unlocked(path)
+            dd_pct = float(_parse_krw_number(st.get("account_drawdown_pct")) or 0.0)
+            slip_log = list(st.get("fill_slippage_log") or [])
+        except (OSError, ValueError):
+            pass
+
+    avg_slip = (
+        round(sum(float(x.get("slippage_pct", 0.0)) for x in slip_log) / len(slip_log), 3)
+        if slip_log
+        else None
+    )
+    reasons: list[str] = []
+    if streak >= 8:
+        reasons.append(f"연속 {streak}회 손절")
+    if dd_pct >= 15.0:
+        reasons.append(f"실계좌 고점 대비 -{dd_pct:.1f}%")
+    if len(slip_log) >= 3 and avg_slip is not None and avg_slip > 0.8:
+        reasons.append(f"실체결 괴리 평균 +{avg_slip:.2f}%")
+
+    if reasons:
+        return {
+            "level": "emergency",
+            "sizing_multiplier": 0.5,
+            "reasons": reasons,
+            "banner_ko": f"🚨 비상 경고 ({' · '.join(reasons)}) · 추천 수량 절반 감량 · 전략 점검 권장",
+            "consecutive_losses": streak,
+            "account_drawdown_pct": dd_pct,
+            "avg_slippage_pct": avg_slip,
+            "slippage_samples": len(slip_log),
+            "order_authorized": False,
+        }
+    if streak >= 5:
+        r_txt = f"연속 {streak}회 손절"
+        return {
+            "level": "caution",
+            "sizing_multiplier": 0.5,
+            "reasons": [r_txt],
+            "banner_ko": f"⚠️ 주의 ({r_txt}) · 추천 수량 절반 감량",
+            "consecutive_losses": streak,
+            "account_drawdown_pct": dd_pct,
+            "avg_slippage_pct": avg_slip,
+            "slippage_samples": len(slip_log),
+            "order_authorized": False,
+        }
+    return {
+        "level": "normal",
+        "sizing_multiplier": 1.0,
+        "reasons": [],
+        "banner_ko": "",
+        "consecutive_losses": streak,
+        "account_drawdown_pct": dd_pct,
+        "avg_slippage_pct": avg_slip,
+        "slippage_samples": len(slip_log),
+        "order_authorized": False,
+    }

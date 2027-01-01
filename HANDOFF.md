@@ -1,6 +1,6 @@
-# Investment OS · HANDOFF (v2.7 MNF 관리 규칙 절제 검증 · `M1` 갭상한 승격 · 장후 PIT/수급 자동 누적기 완료)
+# Investment OS · HANDOFF (v2.8 경량 정성 방어 장치 — 비상 브레이크 · AI 반대 논리 · 휴식 1탭 · 30일 전진 관찰)
 
-- **최종 갱신**: 2027-01-01 KST (`v2.6` → **`v2.7`**)
+- **최종 갱신**: 2027-01-02 KST (`v2.7` → **`v2.8`**)
 - **정본 상태**:
   - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md) (변경 **0줄**)
   - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md) (§8 CIO 지시 개정: **VTS 모의투자 옵션 완전 제외 · `kis-exec: enabled: false`**, 실거래 호스트 및 vendor `kis-trading-mcp` 영구 금지)
@@ -16,7 +16,8 @@
   - **v2.4 (`61d4119`)**: KIS 확장 조회(`FHPTJ04160001`/`FHPTJ04400000`, 실소켓 `ok` 확인) + `python-kis 2.1.6` + Top-300×5년 수급 PIT + QuantConnect Lean 교차검증 + 3패널 다크 PNG & Apache-2.0 `lightweight-charts` HTML
   - **v2.5 (`e892e0b`)**: **10년(`2017–2026`) 생존편향 제거 PIT DB 확장**(`5,980,346`행, 상폐 `499`, 오류 `0`) → **`lgbm_reg_v25` (`LGBMRegressor Huber`, Clean 26피처, 9/9 양수, NW `t=+26.82`)** 교체 + **`Bot 25%` 폭락 회피 Veto** 및 **`KS11 >= SMA60` 하락장 방어 게이트** 반영 + **VTS 모의투자 옵션 완전 제외 (`kis-exec: enabled: false`)**
   - **v2.6 (`b4ba694`)**: **2계층 Veto(`strategy_policies`) 분리** + **`T32` 스칼라↔벡터 패리티 버그 발견 및 `SWING_IB2_PIVOT` 정직 재분류** + **OpenDART 상폐 업종 백필(`0/499 → 499/499, 100%`)** + **MNF 38기법(`T01..T38`) 및 스윙 보완 9종 완결** + **10년 PIT 전략×Veto 매트릭스(30/30 패리티 PASS, 4전략 승격, 결합 G06 `+11.57% CAGR / 39.84% MDD / Calmar 0.290`)**
-  - **v2.7 (현재, CIO 승인 `1B, 2A, 3A`)**: **실제 청산일·정확한 ISO 주간 CB G06 시뮬레이터 수정**(기준선 `+20.70% / 42.82% / 0.483`) + **MNF 관리 규칙 `M1..M8` 10년 PIT 절제 검증**(30/30 패리티 PASS, **`M1_gap_2.5pct` 승격 `+23.17% CAGR / 41.89% MDD / Calmar 0.553`**, `M2..M8` `REPORT_ONLY`) + **장후 매일 `16:05 KST` PIT/지수/상위300 수급/ML 자동 누적기(`pit_daily_updater.py`, 6번째 타이머 활성)**
+  - **v2.7 (`ee6368f`)**: **실제 청산일·정확한 ISO 주간 CB G06 시뮬레이터 수정**(기준선 `+20.70% / 42.82% / 0.483`) + **MNF 관리 규칙 `M1..M8` 10년 PIT 절제 검증**(30/30 패리티 PASS, **`M1_gap_2.5pct` 승격 `+23.17% CAGR / 41.89% MDD / Calmar 0.553`**, `M2..M8` `REPORT_ONLY`) + **장후 매일 `16:05 KST` PIT/지수/상위300 수급/ML 자동 누적기(`pit_daily_updater.py`, 6번째 타이머 활성)**
+  - **v2.8 (현재, `/grill-me` 합의 경량 정성 방어)**: **비상 브레이크**(5연패 주의·반감 / 8연패·실계좌 `-15%`·체결 괴리 `>0.8%` 비상·반감, 후보 숨김 없음) + **AI 반대 논리 생성기**(`runtime/ops/counter_thesis.py`, 뉴스 5건+Gemini 3.8 Flash+규칙 폴백+일일 캐시) + **`[😴 오늘 휴식]` 1탭**(신규 진입 알림만 음소거, 보유 보호 유지) + **계획 수정 한 방향 가드**(손절 하향·비중 상향 비활성) + **Gate D 실체결 괴리·위반 수익 자동 대사** + **30거래일(`2027-01-04~`) 전진 관찰 카운터 & 4전략 원리 1줄 안내** + 로컬 Hermes 플러그인(`invos-ux`) 동기화 완료
 
 ## 1. 물리 2-Plane 아키텍처
 - **`runtime/`** (Hermes 실전 배포 전용, 순수 Python 3.12 stdlib + `python3-cryptography`, **`lab/` 역의존 0건 AST 강제**):
@@ -74,7 +75,7 @@
   - 텔레그램 임원용 HTML 카드 + **3패널 다크 PNG 차트**(캔들/PBV/SMA/ML+수급 배지 | 거래량 | 외인·기관 누적 순매수 or RSI14) + Apache-2.0 `lightweight-charts` 인터랙티브 HTML
   - 사용자 타이머 **6개** 활성(`systemd --user`, `Persistent=false`, KRX 휴장일 완전 침묵): `invos-pre-open.timer` (`08:30 KST`), `invos-ws-intraday.timer` (`08:55 KST`), `invos-intraday-guard.timer` (`09:05–15:25 KST`, 10분 주기 예외 무소음 가드 + `over_gap_cancel`/`partial_tp1_hit`/`time_stop_due`), `invos-post-close.timer` (`15:45 KST`), `invos-minute-archive.timer` (`15:55 KST`), **`invos-pit-update.timer` (`16:05 KST`, `runtime.ops.pit_daily_updater` — 일봉·지수·상위300+보유 수급·ML 점수 자동 누적)**
   - 루트 데몬: `kis-investment-market.{socket,service}` `active` (`kis_quote_check.py`/`kis_market_service.py` 확장 반영 시 `sudo install` 필요), `kis-investment-exec.socket` `active` (`account-read-only`, `dev_live_locked: true`, `order_authorized: false`)
-- **검증 현황**: `./operate/self-verify` (`L1–L6` **PASS**, 9/9 redlines), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, v2.7·v2.6·v2.4·UX·exec·pipeline·mnf_mcp·phase0–4 단위 테스트 **79/79 PASS** (`test_v27_management_and_updater` 포함), v2.7 & v2.6 10년 PIT 스칼라↔벡터 패리티 **각 30/30 PASS** (`0` 불일치)
+- **검증 현황**: `./operate/self-verify` (`L1–L6` **PASS**, 9/9 redlines), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, v2.8·v2.7·v2.6·v2.4·UX·exec·pipeline·mnf_mcp·phase0–4 단위 테스트 **87/87 PASS** (`test_v28_qualitative_guardrails` 포함), v2.7 & v2.6 10년 PIT 스칼라↔벡터 패리티 **각 30/30 PASS** (`0` 불일치), 라이브 `counter_thesis` Gemini+네이버뉴스 5건 `source: gemini` 확인, 로컬 Hermes 플러그인(`invos-ux`) 동기화 완료
 - **보안**: SSH `PasswordAuthentication no`, `.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, vendor `kis-trading-mcp` 영구 차단, `invos:vts_order` 킬스위치 선차단 검증 완료
 
 ## 3. 다음 검증
