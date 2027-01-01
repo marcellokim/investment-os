@@ -154,12 +154,8 @@ def run_l6_security_gate(repo_root: Path | None = None) -> dict:
     mcp_sec = "\n".join(_yaml_section_lines(cfg_text, "mcp_servers"))
 
     no_trading_mcp = "kis-trading-mcp" not in mcp_sec
-    kis_exec_vts_only = bool(
-        re.search(
-            r"^\s{2}kis-exec:\s*\n\s{4}enabled:\s*true\b[\s\S]*?--mode[\s\S]*?vts-paper-only",
-            mcp_sec,
-            re.MULTILINE,
-        )
+    kis_exec_disabled = bool(
+        re.search(r"^\s{2}kis-exec:\s*\n\s{4}enabled:\s*false\b", mcp_sec, re.MULTILINE)
     )
     tv_disabled = bool(re.search(r"^\s{2}tradingview:\s*\n\s{4}enabled:\s*false\b", mcp_sec, re.MULTILINE))
     gw_locked = "allow_all_users: false" in gw_sec and "unauthorized_dm_behavior: ignore" in gw_sec
@@ -175,12 +171,12 @@ def run_l6_security_gate(repo_root: Path | None = None) -> dict:
     deny_rules = set(agy_settings.get("permissions", {}).get("deny", ()))
     agy_write_blocked = "write_file(*)" in deny_rules and "edit_file(*)" in deny_rules
 
-    if not (no_trading_mcp and kis_exec_vts_only and tv_disabled and plugin_no_trading):
+    if not (no_trading_mcp and kis_exec_disabled and tv_disabled and plugin_no_trading):
         redline_no_secrets_or_trading_mcp = False
     _record(
         "config_and_plugin_fail_closed_boundaries",
-        no_trading_mcp and kis_exec_vts_only and tv_disabled and gw_locked and appr_locked and web_disabled and cron_safe and plugin_no_trading and agy_write_blocked,
-        f"no_trading={no_trading_mcp} kis_exec_vts_only={kis_exec_vts_only} tv_off={tv_disabled} gw={gw_locked} appr={appr_locked}",
+        no_trading_mcp and kis_exec_disabled and tv_disabled and gw_locked and appr_locked and web_disabled and cron_safe and plugin_no_trading and agy_write_blocked,
+        f"no_trading={no_trading_mcp} kis_exec_off={kis_exec_disabled} tv_off={tv_disabled} gw={gw_locked} appr={appr_locked}",
     )
 
     # 4. Secret-scan across all tracked-area source directories

@@ -278,7 +278,7 @@ mcp_servers:
       enabled: false
 
   kis-exec:
-    enabled: true
+    enabled: false
     command: /usr/bin/env
     args:
       - -i
@@ -291,8 +291,6 @@ mcp_servers:
       - -I
       - -B
       - "${repoRoot}/runtime/broker/kis_exec_mcp.py"
-      - --mode
-      - vts-paper-only
     tools:
       include:
         - submit_approved_intent
