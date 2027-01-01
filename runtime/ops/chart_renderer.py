@@ -361,8 +361,8 @@ def render_symbol_chart_png(
     eff_badges = dict(badges or {})
     if ml_row and not eff_badges.get("ml"):
         pct = float(ml_row["percentile"])
-        if ml_row.get("overheated_warn") or pct <= 20.0:
-            eff_badges["ml"] = f"ML하위{max(1, int(round(pct)))}% 주의"
+        if ml_row.get("overheated_warn") or pct <= 25.0:
+            eff_badges["ml"] = f"ML하위{max(1, int(round(pct)))}% 폭락주의"
         else:
             eff_badges["ml"] = f"ML상위{max(1, int(round(100.0 - pct)))}%"
     if flows and not eff_badges.get("flow"):

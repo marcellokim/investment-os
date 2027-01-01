@@ -436,14 +436,15 @@ def load_ml_score_as_of(
     symbol: str,
     data_cutoff: str,
 ) -> dict[str, Any] | None:
-    """Load latest causal ML cross-sectional rank score (`day <= data_cutoff`). Returns `None` if absent."""
+    """Load latest causal ML cross-sectional score (`day <= data_cutoff`), preferring `lgbm_reg_v25`."""
     cutoff = _validate_day(data_cutoff)
     try:
         row = conn.execute(
             """SELECT day, symbol, score, percentile, decile, overheated_warn, model_version
                FROM ml_rank_scores
                WHERE symbol = ? AND day <= ?
-               ORDER BY day DESC
+               ORDER BY day DESC,
+                        CASE WHEN model_version = 'lgbm_reg_v25' THEN 0 ELSE 1 END
                LIMIT 1""",
             (symbol, cutoff),
         ).fetchone()

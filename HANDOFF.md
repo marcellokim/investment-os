@@ -1,6 +1,6 @@
-# Investment OS · HANDOFF (v2.4 오픈소스 통합 · 수급 · LightGBM · Lean · VTS 모의투자 · 3패널 차트 완료)
+# Investment OS · HANDOFF (v2.5 10년 PIT 실증 · `lgbm_reg_v25` 폭락 회피 Veto · `KS11>=SMA60` 하락장 방어 게이트 완료)
 
-- **최종 갱신**: 2026-12-31 KST (`v2.3.4` → **`v2.4`**)
+- **최종 갱신**: 2027-01-01 KST (`v2.4` → **`v2.5`**)
 - **정본 상태**:
   - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md) (변경 **0줄**)
   - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md) (§8 CIO 승인 v2.4 개정: KIS VTS 모의투자 전용 `kis-exec` 허용, 실거래 호스트 및 vendor `kis-trading-mcp` 영구 금지)
@@ -13,7 +13,8 @@
   - `e69294c`: Track A+B — Hermes 실프로필(`28`도구) 동기화, 텔레그램 `.md` 번들 실수신·멱등성 수정, **`T32+weekly_mtf` 승격**
   - `963d880`: 현행 문서·스킬 13개 v2.2 동기화
   - `b6ebdf3`–`a5f572a`: v2.3.4 증권사급 6개 터치포인트 HTML/`.md`, Hermes Co-CIO `gemini-4-neon` 바벨 업그레이드, MTF 주봉 한글 표기 수정
-  - **v2.4 (현재)**: KIS 확장 조회(`FHPTJ04160001`/`FHPTJ04400000`) + `python-kis 2.1.6` + KIS VTS 모의투자 전용 `kis-exec` 5도구(HMAC `approval_ledger` + 킬스위치 선차단, 실거래 호스트 영구 차단) + **Top-300×5년 수급 PIT**(`326,004`행) + **Qlib `0.9.7` + LightGBM `4.7.0`** 라이브 랭커 + **QuantConnect Lean** 오프라인 멀티포지션 G06 교차검증 + **3패널 다크 PNG & Apache-2.0 `lightweight-charts` HTML**
+  - **v2.4 (`61d4119`)**: KIS 확장 조회(`FHPTJ04160001`/`FHPTJ04400000`, 실소켓 `ok` 확인) + `python-kis 2.1.6` + KIS VTS 모의투자 전용 `kis-exec` 5도구(HMAC `approval_ledger` + 킬스위치 선차단) + Top-300×5년 수급 PIT + QuantConnect Lean 교차검증 + 3패널 다크 PNG & Apache-2.0 `lightweight-charts` HTML
+  - **v2.5 (현재)**: **10년(`2017–2026`) 생존편향 제거 PIT DB 확장**(`5,980,346`행, 상폐 `499`, 오류 `0`) → 과적합 `LGBMRanker` 폐기 → **`lgbm_reg_v25` (`LGBMRegressor Huber`, Clean 26피처, 9/9 양수, NW `t=+26.82`)** 교체 + **`Bot 25%` 폭락 회피 Veto** 및 **`KS11 >= SMA60` 하락장 방어 게이트** 라이브 `daily_scanner.py` 반영
 
 ## 1. 물리 2-Plane 아키텍처
 - **`runtime/`** (Hermes 실전 배포 전용, 순수 Python 3.12 stdlib + `python3-cryptography`, **`lab/` 역의존 0건 AST 강제**):
@@ -35,9 +36,15 @@
   - `index_ohlcv`: `12,436` rows (`KS11`·`KQ11` `2,450`, `US500`·`IXIC`·`SOXX` `2,512`)
   - `financials_pit`: `174,250` rows (`2016–2026` `rcept_dt` PIT, 오류 `0`건; OCF 포함 `1,367`) · `corporate_events`: `113` rows
   - `macro_pit`: `28,582` rows / `18` 계열 (FRED 12 = `20,845` + 한국은행 ECOS 6 = `7,736`, 오류 `0`건)
-  - **10년 생존편향 제거 실증 리포트 (운영 모델/`calibrated_registry.json` 미변경, CIO 승인 대기)**:
-    - [9폴드 ML 벤치마크(2018–2026)](lab/scenarios/ml-anti-overfit-10y-benchmark.md): 기존 `LGBMRanker` 과적합 확정(유지율 `0.246`, NW `t=+1.98`, Bonf `p=0.286`, Top10% `-0.110%`) vs **`LGBMRegressor`** (OOS IC `+0.1233`, 유지율 `0.820`, NW `t=+26.82`, 9/9 양수, 10년 G06 `+8.66% CAGR`) · `CatBoostRegressor` (OOS IC `+0.1246`, L/S `+1.636%`, 9/9 양수) · `Ens_Clean3` (유지율 `0.871`, 9/9 양수) · `Ridge` (유지율 `0.971`, 9/9 양수)
-    - [10년 MNF 스트레스 테스트](lab/scenarios/krx-10y-pit-mnf-report.md): `T32+weekly_mtf`만 `routing_025r_10r` 통과(양수 `6/9`, 2024 `+1.36%`, 단 2018 `-3.76%`·2022 `-2.21%`로 10년 G06 `-0.98% CAGR / 55.83% MDD`), `SWING_TREND_REVERSAL+mtf+ks11` 양수 `3/9` (`-9.43% CAGR / 88.23% MDD`)
+  - **ML 운영 모델 (`ml_rank_scores`, `lgbm_reg_v25`, Clean 26피처 · 생존편향 0)**:
+    - 9폴드 Expanding Walk-Forward (`2018–2026`, Purge+Embargo ≥21거래일): **`2,818,261`** OOS행 적재, 최종 전진 모델 `.local/models/lgbm_reg_v25.txt` (`998,988`행 학습)
+    - OOS RankIC **`+0.1233`** · 유지율 **`0.820`** · RankICIR **`+1.067`** · NW **`t=+26.82`** · Bonf **`p=0.0`** · **9/9 전 연도 양수** · Top10% `+0.248%` / Bot10% `-1.362%` / L/S **`+1.610%`**
+    - 상위 Gain: `vol_std20` (`40,978.6`), `close_sma60_r` (`9,800.5`), `op_margin_pct` (`9,646.9`), `close_sma5_r` (`6,467.3`)
+  - **10년 결합 위기 생존 검증 (`runtime/analysis/calibrated_registry.json`, `v2.5-10y-pit-2026-12-29`)**:
+    - [v2.5 결합 보고서](lab/scenarios/krx-v25-10y-combined-report.md) · [9폴드 ML 벤치마크](lab/scenarios/ml-anti-overfit-10y-benchmark.md) · [10년 MNF 스트레스 테스트](lab/scenarios/krx-10y-pit-mnf-report.md)
+    - **`T32+weekly_mtf+ks11_sma60`** (`routing_025r_10r`): 9y G06 **`192,652,629 KRW`** (**`+7.78% CAGR`**, **`35.69% MDD`**, **`7/9` 양수** — 기준선 `+0.64% / 58.38%` 대비 대폭 개선; 2022 금리인상 `+1.13%` 흑자 반전)
+    - **`SWING_TREND_REVERSAL+mtf+ks11+ml_veto_bot25`** (`routing_025r_10r`): 9y G06 **`309,252,501 KRW`** (**`+13.77% CAGR`**, **`52.47% MDD`**, `2,713`건 OOS `ex-top2 +0.936%`, PF `1.28`; 기존 `-9.43% / 88.23%`에서 8배 반전, 단 양수연도 `4/9` 주의)
+    - `T32+weekly_mtf+ml_veto_bot25`: `REPORT_ONLY` (추세 돌파 전략은 하위 25% 제거 시 변동성 돌파 수익 일부 절단; `daily_scanner.py`는 안전 우선으로 `Bot 25%` Veto·`KS11<SMA60` 방어 게이트 모두 라이브 적용)
   - **수급 PIT (`investor_flow_pit`)**: 상위 300종목 × 5년 **`300/300` 성공(`0` 실패), `326,004`행** (`2022-01-01 ~ 2026-12-29`, 생존편향 주의 명시)
   - **ML 랭커 점수 (`ml_rank_scores`)**: **`lgbm_ranker_v24`** (`LightGBM 4.7.0` native, 무-sudo `libgomp` 심볼릭링크, 30피처 = OHLCV 22 + OpenDART 4 + 수급 4), `552,194`행 적재
     - OOS RankIC `+0.0394` · RankICIR `+0.3546` · Top 10% 5일 순수익 `+1.180%` · Bottom 10% `-0.742%` · **L/S 스프레드 `+1.922%`**

@@ -248,19 +248,98 @@ class V24EcosystemTests(unittest.TestCase):
             self.assertEqual(calls, [])
             self.assertFalse(blocked["order_authorized"])
 
-    def test_calibrated_registry_v24_integrity(self) -> None:
+    def test_calibrated_registry_v25_integrity(self) -> None:
         reg_path = Path(__file__).resolve().parents[1] / "runtime" / "analysis" / "calibrated_registry.json"
         reg = json.loads(reg_path.read_text(encoding="utf-8"))
-        self.assertTrue(str(reg["version"]).startswith("v2.4"))
+        self.assertTrue(str(reg["version"]).startswith("v2.5"))
         self.assertFalse(reg["order_authorized"])
-        ml_meta = reg["summary"]["ml_ranker_v24"]
-        self.assertEqual(ml_meta["model_version"], "lgbm_ranker_v24")
-        self.assertGreater(float(ml_meta["oos_rank_ic"]), 0.0)
-        self.assertGreater(float(ml_meta["long_short_spread_pct"]), 0.0)
+        ml_meta = reg["summary"]["ml_ranker_v25"]
+        self.assertEqual(ml_meta["model_version"], "lgbm_reg_v25")
+        self.assertTrue(ml_meta["survivorship_free"])
+        self.assertGreater(float(ml_meta["oos_rank_ic"]), 0.10)
+        self.assertGreater(float(ml_meta["oos_nw_tstat"]), 20.0)
+        self.assertEqual(ml_meta["positive_folds"], "9/9")
         rev = reg["features"]["flow_ml.SWING_TREND_REVERSAL+mtf+ks11+flow_buy5d"]
         self.assertEqual(rev["authority"], "REPORT_ONLY")
         self.assertEqual(rev["status"], "CANDIDATE_FLOW_CAVEAT")
         self.assertIn("survivorship", rev["caveat"])
+        v25_t32 = reg["features"]["v25_10y.T32+weekly_mtf+ks11_sma60"]
+        self.assertTrue(v25_t32["oos_passed"])
+        self.assertEqual(v25_t32["authority"], "routing_025r_10r")
+
+    def test_daily_scanner_ml_bot25_veto_and_ks11_gate(self) -> None:
+        from unittest.mock import patch
+        from runtime.analysis import daily_scanner
+
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "pit.sqlite3"
+            conn = sqlite3.connect(str(db))
+            conn.executescript(
+                """
+                CREATE TABLE symbols_meta (
+                    symbol TEXT PRIMARY KEY, name TEXT, market TEXT, sector_name TEXT,
+                    is_delisted INT DEFAULT 0, ever_managed INT DEFAULT 0
+                );
+                CREATE TABLE daily_ohlcv (
+                    day TEXT, symbol TEXT, open REAL, high REAL, low REAL, close REAL,
+                    volume INT, turnover_krw REAL, state TEXT DEFAULT 'traded'
+                );
+                CREATE TABLE index_ohlcv (day TEXT, index_code TEXT, close REAL);
+                CREATE TABLE ml_rank_scores (
+                    day TEXT, symbol TEXT, score REAL, percentile REAL, decile INT,
+                    overheated_warn INT, model_version TEXT
+                );
+                """
+            )
+            conn.executemany(
+                "INSERT INTO symbols_meta VALUES (?,?,?,?,0,0)",
+                [
+                    ("000001", "HOLD_LOW", "KOSPI", "전기·전자"),
+                    ("000002", "VETO_LOW", "KOSPI", "전기·전자"),
+                    ("000003", "PASS_HIGH", "KOSPI", "전기·전자"),
+                ],
+            )
+            for d in ("2026-12-28", "2026-12-29"):
+                for sym in ("000001", "000002", "000003"):
+                    conn.execute(
+                        "INSERT INTO daily_ohlcv VALUES (?,?,?,?,?,?,?,?, 'traded')",
+                        (d, sym, 10000, 10200, 9900, 10100, 100000, 50_000_000_000),
+                    )
+            conn.executemany(
+                "INSERT INTO ml_rank_scores VALUES (?,?,?,?,?,?,?)",
+                [
+                    ("2026-12-29", "000001", -0.5, 12.0, 2, 1, "lgbm_reg_v25"),
+                    ("2026-12-29", "000002", -0.4, 18.0, 2, 1, "lgbm_reg_v25"),
+                    ("2026-12-29", "000003", 0.6, 85.0, 9, 0, "lgbm_reg_v25"),
+                ],
+            )
+            conn.commit()
+            conn.close()
+
+            class _FakeRes:
+                def __init__(self, d):
+                    self._d = d
+                def to_dict(self):
+                    return self._d
+
+            with (
+                patch.object(daily_scanner, "analyze_market_regime_from_pit", return_value=_FakeRes({"verdict": "NEUTRAL"})),
+                patch.object(daily_scanner, "analyze_symbol_fundamentals_from_pit", return_value=_FakeRes({"verdict": "PASS"})),
+                patch.object(
+                    daily_scanner,
+                    "analyze_symbol_technicals_from_pit",
+                    return_value=_FakeRes({"verdict": "PASS", "evidence": {"routing_promoted_ids": ["T32+weekly_mtf"], "mtf_3role": {"status": "ALIGNED", "higher_tf_weekly": "UP"}}}),
+                ),
+            ):
+                scan = daily_scanner.scan_daily_universe("2026-12-29", held_symbols=["000001"], pit_db_path=db)
+
+            self.assertEqual([h["symbol"] for h in scan["holdings"]], ["000001"])
+            self.assertTrue(scan["holdings"][0]["ml_rank"]["overheated_warn"])
+            self.assertEqual([p["symbol"] for p in scan["promoted"]], ["000003"])
+            self.assertEqual(scan["ml_vetoed_count"], 1)
+            self.assertEqual(scan["ml_vetoed"][0]["symbol"], "000002")
+            self.assertFalse(scan["ks11_bear_gate"]["active"])
+            self.assertFalse(scan["order_authorized"])
 
     def test_ml_benchmark_newey_west_and_purge_embargo(self) -> None:
         import math

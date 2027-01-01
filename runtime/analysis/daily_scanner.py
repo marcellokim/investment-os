@@ -245,6 +245,25 @@ def scan_daily_universe(
                 db=db, conn=conn, tier="holding",
             ))
 
+        # 1b. Causal KS11 >= SMA60 macro bear gate (10y v2.5 proven: +7.78% CAGR, 35.69% MDD, 7/9 pos years)
+        ks11_bear_gate_active = False
+        ks11_close: float | None = None
+        ks11_sma60: float | None = None
+        try:
+            ks_rows = conn.execute(
+                """SELECT close FROM index_ohlcv
+                   WHERE index_code = 'KS11' AND day <= ? AND close > 0
+                   ORDER BY day DESC LIMIT 60""",
+                (eff_day,),
+            ).fetchall()
+            if len(ks_rows) >= 60:
+                closes = [float(r["close"]) for r in ks_rows]
+                ks11_close = round(closes[0], 2)
+                ks11_sma60 = round(sum(closes) / len(closes), 2)
+                ks11_bear_gate_active = ks11_close < ks11_sma60
+        except Exception:
+            ks11_bear_gate_active = False
+
         # 2. Liquid universe scan (non-delisted, non-managed, >= 100억 turnover)
         liq_rows = conn.execute(
             """SELECT d.symbol, d.close, d.turnover_krw
@@ -260,6 +279,8 @@ def scan_daily_universe(
         ).fetchall()
 
         promoted: list[dict[str, Any]] = []
+        regime_deferred: list[dict[str, Any]] = []
+        ml_vetoed: list[dict[str, Any]] = []
         ref_pool: list[dict[str, Any]] = []
         scanned = 0
         for r in liq_rows:
@@ -275,6 +296,24 @@ def scan_daily_universe(
                 continue
             ev_t = tec.get("evidence") or {}
             is_promoted = bool(ev_t.get("routing_promoted_ids"))
+            ml_row = load_ml_score_as_of(conn, sym, eff_day)
+            ml_pct = float(ml_row["percentile"]) if ml_row else None
+            ml_veto = bool(ml_row) and (bool(ml_row["overheated_warn"]) or (ml_pct is not None and ml_pct <= 25.0))
+            if is_promoted and ml_veto:
+                ml_vetoed.append({
+                    "symbol": sym,
+                    "name": str((meta_map.get(sym) or {}).get("name") or sym),
+                    "ml_percentile": round(ml_pct, 2) if ml_pct is not None else None,
+                    "model_version": str(ml_row["model_version"]) if ml_row else "",
+                })
+                continue
+            if is_promoted and ks11_bear_gate_active:
+                regime_deferred.append({
+                    "symbol": sym,
+                    "name": str((meta_map.get(sym) or {}).get("name") or sym),
+                    "reason": "ks11_below_sma60",
+                })
+                continue
             if is_promoted and len(promoted) < max_promoted:
                 promoted.append(_evaluate_candidate_row(
                     sym, eff_day,
@@ -286,10 +325,9 @@ def scan_daily_universe(
                 mtf_obj = ev_t.get("mtf_3role") or {}
                 mtf_up = mtf_obj.get("status") == "ALIGNED" and mtf_obj.get("higher_tf_weekly") == "UP"
                 canonical = ev_t.get("canonical_matched_ids") or []
-                ml_row = load_ml_score_as_of(conn, sym, eff_day)
-                ml_pct = float(ml_row["percentile"]) if ml_row else 50.0
-                score = (2 if mtf_up else 0) + (1 if canonical else 0) + (0.5 if ml_pct >= 70.0 else 0.0)
-                ref_pool.append((score, ml_pct, float(r["turnover_krw"] or 0), sym, dict(r)))
+                ml_pct_eff = ml_pct if ml_pct is not None else 50.0
+                score = (2 if mtf_up else 0) + (1 if canonical else 0) + (0.5 if ml_pct_eff >= 70.0 else 0.0)
+                ref_pool.append((score, ml_pct_eff, float(r["turnover_krw"] or 0), sym, dict(r)))
 
         # Sort promoted candidates by causal ML ranker percentile desc, then turnover desc
         if promoted:
@@ -324,7 +362,10 @@ def scan_daily_universe(
             if len(chart_syms) >= 3:
                 break
 
-        if promoted:
+        if ks11_bear_gate_active:
+            banner = "하락장 방어 게이트 작동 (KOSPI < 60일선) · 신규 진입 보류"
+            tone = "wait"
+        elif promoted:
             banner = f"승격 후보 {len(promoted)}건 · 선별 검토"
             tone = "go"
         else:
@@ -339,6 +380,14 @@ def scan_daily_universe(
             "holdings": holdings,
             "promoted": promoted,
             "reference_only": reference_only,
+            "regime_deferred": regime_deferred,
+            "ml_vetoed": ml_vetoed,
+            "ml_vetoed_count": len(ml_vetoed),
+            "ks11_bear_gate": {
+                "active": ks11_bear_gate_active,
+                "close": ks11_close,
+                "sma60": ks11_sma60,
+            },
             "top_chart_symbols": chart_syms,
             "market_regime": mkt_env,
             "scanned_count": scanned,

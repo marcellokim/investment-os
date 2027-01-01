@@ -1,18 +1,19 @@
-"""Qlib-style PIT Cross-Sectional `LightGBM 4.7.0` Ranker (`LGBMRanker`).
+"""Qlib-style PIT Cross-Sectional `LightGBM 4.7.0` Huber Regressor (`lgbm_reg_v25`).
 
 Runs strictly under `lab/` using `.local/scenario-venv/bin/python` with
 `LD_LIBRARY_PATH=.local/scenario-venv/lib` so bundled `libgomp.so.1` loads
 without `sudo`.
 
-Features (all strictly causal `<= t`, zero lookahead):
-- 20 Qlib Alpha-style OHLCV/momentum/short-term-reversal/volatility/liquidity factors
+Features (Clean 26, strictly causal `<= t`, zero lookahead, survivorship-free):
+- 22 Qlib Alpha-style OHLCV/momentum/short-term-reversal/volatility/liquidity factors
 - 4 OpenDART PIT fundamental factors (`rcept_dt <= t`): rev YoY, op margin, debt ratio, PBR
-- 4 KRX investor-flow factors (`day <= t`): 5d/20d foreign & institution net buy / 20d avg turnover
+(Excludes Top-300 active-only investor flow features from production model to prevent
+survivorship bias.)
 
 Outputs:
-- Trained model: `.local/models/lgbm_ranker_v24.txt`
-- Metadata + OOS RankIC/RankICIR/L-S spread: `.local/models/lgbm_ranker_v24_meta.json`
-- DB table `ml_rank_scores` inside `pit.sqlite3` (OOS + latest day cross-sectional scores)
+- Trained forward model (2017–2026): `.local/models/lgbm_reg_v25.txt`
+- Metadata + 9-fold Walk-Forward OOS metrics: `.local/models/lgbm_reg_v25_meta.json`
+- DB table `ml_rank_scores` inside `pit.sqlite3` (strictly OOS 2018–2026 + latest day)
 - Daily JSON snapshot: `.local/daily/ml_scores/<day>.json`
 
 Never authorizes orders (`order_authorized: False`).
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -32,10 +34,13 @@ from zoneinfo import ZoneInfo
 SEOUL = ZoneInfo("Asia/Seoul")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = REPO_ROOT / ".local" / "datasets" / "krx-pit-5y" / "pit.sqlite3"
-DEFAULT_MODEL_PATH = REPO_ROOT / ".local" / "models" / "lgbm_ranker_v24.txt"
-DEFAULT_META_PATH = REPO_ROOT / ".local" / "models" / "lgbm_ranker_v24_meta.json"
+DEFAULT_MODEL_PATH = REPO_ROOT / ".local" / "models" / "lgbm_reg_v25.txt"
+DEFAULT_META_PATH = REPO_ROOT / ".local" / "models" / "lgbm_reg_v25_meta.json"
 DEFAULT_DAILY_ML_DIR = REPO_ROOT / ".local" / "daily" / "ml_scores"
-MODEL_VERSION = "lgbm_ranker_v24"
+MODEL_VERSION = "lgbm_reg_v25"
+CLEAN_FEATURE_COUNT = 26
+VETO_THRESHOLD_PCT = 25.0
+TRAIN_START_DATE = "2017-01-01"
 IS_END_DATE = "2024-12-30"
 EMBARGO_BARS = 15
 ROUND_TRIP_COST_PCT = 0.23
@@ -316,7 +321,7 @@ def _cross_sectional_rank_records(
             "score": round(float(preds[k]), 6),
             "percentile": pct,
             "decile": decile,
-            "overheated_warn": 1 if pct <= 20.0 else 0,
+            "overheated_warn": 1 if pct <= VETO_THRESHOLD_PCT else 0,
             "model_version": model_version,
         })
     return out
@@ -340,6 +345,24 @@ def _write_daily_json(day_str: str, records: list[dict[str, Any]], out_dir: Path
     return target
 
 
+def _make_lgbm_regressor(lgb):
+    """Fixed conservative LGBMRegressor(Huber) validated across 9/9 annual folds."""
+    return lgb.LGBMRegressor(
+        objective="huber",
+        n_estimators=200,
+        learning_rate=0.03,
+        num_leaves=15,
+        min_child_samples=120,
+        reg_lambda=10.0,
+        subsample=0.8,
+        subsample_freq=1,
+        colsample_bytree=0.8,
+        random_state=42,
+        n_jobs=4,
+        verbose=-1,
+    )
+
+
 def train_and_score(
     db_path: Path = DEFAULT_DB_PATH,
     model_path: Path = DEFAULT_MODEL_PATH,
@@ -348,8 +371,8 @@ def train_and_score(
 ) -> dict[str, Any]:
     import lightgbm as lgb  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
+    from lab.scenarios import ml_model_benchmark as mb  # noqa: PLC0415
 
-    # Verify Qlib package availability for feature-spec parity metadata
     qlib_ver = "missing"
     try:
         import qlib  # noqa: PLC0415
@@ -357,108 +380,143 @@ def train_and_score(
     except Exception:
         pass
 
-    print(f"[ml] loading matrices (LightGBM {lgb.__version__}, Qlib {qlib_ver})...", flush=True)
-    data = _load_matrices_and_features(db_path)
-    days, symbols, X, liquid, fwd = data["days"], data["symbols"], data["X"], data["liquid"], data["fwd_5d"]
+    print(
+        f"[ml-v25] loading 10y clean matrices (LightGBM {lgb.__version__}, Qlib {qlib_ver}, n_feats={CLEAN_FEATURE_COUNT})...",
+        flush=True,
+    )
+    data = _load_matrices_and_features(db_path, start_day=TRAIN_START_DATE)
+    days, symbols, liquid, fwd = data["days"], data["symbols"], data["liquid"], data["fwd_5d"]
+    X_clean = data["X"][:, :, :CLEAN_FEATURE_COUNT]
     T = data["T"]
-    is_end_idx = max(i for i, d in enumerate(days) if d <= IS_END_DATE)
-    oos_start_idx = min(T - 1, is_end_idx + EMBARGO_BARS + 1)
 
-    # Build day-grouped training dataset for LGBMRanker (5 relevance bins 0..4 per day)
-    # Sample every 3rd trading day in IS for speed and de-correlated 5d labels
-    X_list, y_list, g_list = [], [], []
-    for t in range(65, is_end_idx + 1, 3):
+    all_yrs = sorted({int(d[:4]) for d in days})
+    target_years = tuple(all_yrs[1:]) if len(all_yrs) > 1 else ()
+    folds = mb.build_expanding_folds(days, test_years=target_years)
+
+    is_ics: list[float] = []
+    oos_ics: list[float] = []
+    top_rets: list[float] = []
+    bot_rets: list[float] = []
+    per_year_stats: dict[str, dict[str, Any]] = {}
+    db_rows: list[tuple] = []
+    scored_day_set: set[str] = set()
+
+    for fold in folds:
+        yr = str(fold["year"])
+        X_list, y_reg_list, y_raw_list = [], [], []
+        for t in fold["train_idxs"]:
+            m = liquid[t] & np.isfinite(fwd[t])
+            cnt = int(np.sum(m))
+            if cnt < 40:
+                continue
+            yt_raw = fwd[t, m].astype(np.float64)
+            pct01 = mb._rank_pct_01(yt_raw)
+            X_list.append(X_clean[t, m])
+            y_reg_list.append((pct01 * 2.0 - 1.0).astype(np.float32))
+            y_raw_list.append(yt_raw)
+        if not X_list:
+            continue
+        X_tr = np.concatenate(X_list, axis=0)
+        y_tr = np.concatenate(y_reg_list, axis=0)
+        model = _make_lgbm_regressor(lgb)
+        model.fit(X_tr, y_tr)
+        print(
+            f"[ml-v25] fold {yr}: trained {len(X_tr):,} rows ({len(X_list)}d, gap={fold['gap_bars']}d)",
+            flush=True,
+        )
+
+        # IS IC diagnostic
+        for Xt, yt_raw in zip(X_list, y_raw_list):
+            ic = mb._spearman_ic(model.predict(Xt), yt_raw)
+            if math.isfinite(ic):
+                is_ics.append(ic)
+
+        # Strictly OOS predictions & persistence for entire test year
+        yr_ics, yr_tops, yr_bots = [], [], []
+        for t in fold["test_idxs"]:
+            idx_s = np.where(liquid[t])[0]
+            if len(idx_s) < 20:
+                continue
+            preds = model.predict(X_clean[t, idx_s])
+            recs = _cross_sectional_rank_records(days[t], symbols, idx_s, preds)
+            scored_day_set.add(days[t])
+            for r in recs:
+                db_rows.append((
+                    r["day"], r["symbol"], r["score"], r["percentile"],
+                    r["decile"], r["overheated_warn"], r["model_version"],
+                ))
+            f_ok = np.isfinite(fwd[t, idx_s])
+            if int(np.sum(f_ok)) >= 30:
+                p_v = preds[f_ok]
+                y_v = fwd[t, idx_s][f_ok].astype(np.float64)
+                ic, top, bot = mb._day_eval(p_v, y_v)
+                if math.isfinite(ic):
+                    yr_ics.append(ic)
+                    oos_ics.append(ic)
+                yr_tops.append(top)
+                yr_bots.append(bot)
+                top_rets.append(top)
+                bot_rets.append(bot)
+        per_year_stats[yr] = mb._summarize_stats(yr_ics, yr_tops, yr_bots, n_trials=6)
+
+    # Fit FINAL forward-production model on all labeled 2017..2026 training days
+    Xf_list, yf_list = [], []
+    for t in range(65, T - 7, 3):
         m = liquid[t] & np.isfinite(fwd[t])
         cnt = int(np.sum(m))
         if cnt < 40:
             continue
-        Xt = X[t, m]
-        yt_raw = fwd[t, m]
-        order = np.argsort(yt_raw)
-        ranks = np.empty(cnt, dtype=np.int32)
-        ranks[order] = np.arange(cnt, dtype=np.int32)
-        bins = np.clip((ranks * 5) // cnt, 0, 4).astype(np.int32)
-        X_list.append(Xt)
-        y_list.append(bins)
-        g_list.append(cnt)
-
-    X_train = np.concatenate(X_list, axis=0)
-    y_train = np.concatenate(y_list, axis=0)
-    print(f"[ml] training LGBMRanker on {len(X_train):,} samples ({len(g_list)} IS days, flow_pts={data['inv_flow_nonzero']:,})...", flush=True)
-
-    ranker = lgb.LGBMRanker(
-        objective="lambdarank",
-        n_estimators=220,
-        learning_rate=0.04,
-        num_leaves=31,
-        min_child_samples=80,
-        subsample=0.8,
-        subsample_freq=1,
-        colsample_bytree=0.8,
-        random_state=42,
-        n_jobs=4,
-        verbose=-1,
-    )
-    ranker.fit(X_train, y_train, group=g_list)
+        yt_raw = fwd[t, m].astype(np.float64)
+        pct01 = mb._rank_pct_01(yt_raw)
+        Xf_list.append(X_clean[t, m])
+        yf_list.append((pct01 * 2.0 - 1.0).astype(np.float32))
+    Xf = np.concatenate(Xf_list, axis=0)
+    yf = np.concatenate(yf_list, axis=0)
+    print(f"[ml-v25] training final forward model on {len(Xf):,} rows ({len(Xf_list)} days)...", flush=True)
+    final_model = _make_lgbm_regressor(lgb)
+    final_model.fit(Xf, yf)
 
     model_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    ranker.booster_.save_model(str(model_path))
+    final_model.booster_.save_model(str(model_path))
 
-    # Score every OOS day AND the latest day (even where fwd_5d is NaN!)
-    rank_ics: list[float] = []
-    top_rets: list[float] = []
-    bot_rets: list[float] = []
-    db_rows: list[tuple] = []
-    latest_records: list[dict[str, Any]] = []
-
-    for t in range(oos_start_idx, T):
-        m = liquid[t]
-        idx_s = np.where(m)[0]
-        if len(idx_s) < 20:
-            continue
-        preds = ranker.predict(X[t, idx_s])
-        recs = _cross_sectional_rank_records(days[t], symbols, idx_s, preds)
-        for r in recs:
+    # Score latest day with final forward model (replacing stale v24 daily JSON)
+    latest_idx = T - 1
+    latest_day = days[latest_idx]
+    latest_sym_idxs = np.where(liquid[latest_idx])[0]
+    latest_preds = final_model.predict(X_clean[latest_idx, latest_sym_idxs])
+    latest_records = _cross_sectional_rank_records(latest_day, symbols, latest_sym_idxs, latest_preds)
+    _write_daily_json(latest_day, latest_records, daily_dir)
+    if latest_day not in scored_day_set:
+        for r in latest_records:
             db_rows.append((
                 r["day"], r["symbol"], r["score"], r["percentile"],
                 r["decile"], r["overheated_warn"], r["model_version"],
             ))
-        if t == T - 1:
-            latest_records = recs
-            _write_daily_json(days[t], recs, daily_dir)
-        # Evaluate OOS RankIC where forward 5d outcome exists
-        f_ok = np.isfinite(fwd[t, idx_s])
-        if int(np.sum(f_ok)) >= 30:
-            p_v = preds[f_ok]
-            y_v = fwd[t, idx_s][f_ok]
-            # Spearman RankIC via numpy argsort ranks
-            pr = np.argsort(np.argsort(p_v)).astype(np.float64)
-            yr = np.argsort(np.argsort(y_v)).astype(np.float64)
-            if np.std(pr) > 0 and np.std(yr) > 0:
-                rank_ics.append(float(np.corrcoef(pr, yr)[0, 1]))
-            k = max(1, len(p_v) // 10)
-            ord_p = np.argsort(p_v)
-            bot_rets.append(float(np.mean(y_v[ord_p[:k]])))
-            top_rets.append(float(np.mean(y_v[ord_p[-k:]])))
+    else:
+        # Ensure latest day rows use the final forward model (matches daily JSON)
+        db_rows = [row for row in db_rows if row[0] != latest_day]
+        for r in latest_records:
+            db_rows.append((
+                r["day"], r["symbol"], r["score"], r["percentile"],
+                r["decile"], r["overheated_warn"], r["model_version"],
+            ))
 
-    ic_mean = float(np.mean(rank_ics)) if rank_ics else 0.0
-    ic_std = float(np.std(rank_ics)) if rank_ics else 1.0
-    icir = (ic_mean / ic_std) if ic_std > 1e-12 else 0.0
-    top_mean = float(np.mean(top_rets)) if top_rets else 0.0
-    bot_mean = float(np.mean(bot_rets)) if bot_rets else 0.0
+    pooled = mb._summarize_stats(oos_ics, top_rets, bot_rets, n_trials=6)
+    is_ic_mean = float(np.mean(is_ics)) if is_ics else 0.0
+    decay = (pooled["rank_ic"] / is_ic_mean) if is_ic_mean > 1e-6 else 0.0
+    pos_folds = sum(1 for yr in per_year_stats if per_year_stats[yr]["ls_pct"] > 0.0)
 
-    # Top feature importances
-    imps = ranker.booster_.feature_importance(importance_type="gain")
+    imps = final_model.booster_.feature_importance(importance_type="gain")
     top_feats = sorted(
-        [{"feature": FEATURE_NAMES[i], "gain": round(float(imps[i]), 2)} for i in range(len(FEATURE_NAMES))],
+        [{"feature": FEATURE_NAMES[i], "gain": round(float(imps[i]), 2)} for i in range(CLEAN_FEATURE_COUNT)],
         key=lambda x: -x["gain"],
     )[:10]
 
-    # Persist scores in pit.sqlite3
+    # Persist scores in pit.sqlite3 (remove stale lgbm_ranker_v24 rows)
     wconn = sqlite3.connect(str(db_path.resolve()), timeout=30.0)
     try:
         _ensure_scores_table(wconn)
-        wconn.execute("DELETE FROM ml_rank_scores WHERE model_version = ?", (MODEL_VERSION,))
+        wconn.execute("DELETE FROM ml_rank_scores WHERE model_version IN ('lgbm_ranker_v24', ?)", (MODEL_VERSION,))
         wconn.executemany(
             """INSERT OR REPLACE INTO ml_rank_scores
                (day, symbol, score, percentile, decile, overheated_warn, model_version)
@@ -471,28 +529,42 @@ def train_and_score(
 
     meta = {
         "model_version": MODEL_VERSION,
-        "backend": f"lightgbm.LGBMRanker {lgb.__version__} (zero-sudo bundled libgomp)",
+        "backend": f"lightgbm.LGBMRegressor(huber) {lgb.__version__} (zero-sudo bundled libgomp)",
         "qlib_version": qlib_ver,
-        "feature_count": len(FEATURE_NAMES),
-        "investor_flow_points_used": data["inv_flow_nonzero"],
-        "train_samples": int(len(X_train)),
-        "train_days": int(len(g_list)),
-        "oos_days_evaluated": int(len(rank_ics)),
+        "feature_count": CLEAN_FEATURE_COUNT,
+        "investor_flow_points_used": 0,
+        "survivorship_free": True,
+        "veto_threshold_percentile": VETO_THRESHOLD_PCT,
+        "train_range": f"{days[0]}..{days[-1]}",
+        "train_samples": int(len(Xf)),
+        "train_days": int(len(Xf_list)),
+        "folds_evaluated": len(per_year_stats),
+        "positive_folds": pos_folds,
+        "is_rank_ic": round(is_ic_mean, 4),
+        "decay_oos_over_is": round(decay, 3),
+        "oos_days_evaluated": int(pooled["days"]),
         "oos_rows_stored": int(len(db_rows)),
-        "latest_scored_day": days[T - 1],
+        "latest_scored_day": latest_day,
         "latest_scored_symbols": len(latest_records),
-        "oos_rank_ic_mean": round(ic_mean, 4),
-        "oos_rank_icir": round(icir, 4),
-        "top_decile_5d_net_pct": round(top_mean, 3),
-        "bottom_decile_5d_net_pct": round(bot_mean, 3),
-        "long_short_spread_pct": round(top_mean - bot_mean, 3),
+        "oos_rank_ic_mean": pooled["rank_ic"],
+        "oos_rank_icir": pooled["rank_icir"],
+        "oos_nw_tstat": pooled["nw_tstat"],
+        "oos_bonf_p": pooled["bonf_p"],
+        "top_decile_5d_net_pct": pooled["top10_pct"],
+        "bottom_decile_5d_net_pct": pooled["bot10_pct"],
+        "long_short_spread_pct": pooled["ls_pct"],
+        "per_year": per_year_stats,
         "top_features": top_feats,
         "generated_at_kst": _now_kst(),
         "order_authorized": False,
     }
     meta_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[ml] DONE IC={ic_mean:+.4f} ICIR={icir:+.4f} L/S={top_mean-bot_mean:+.3f}% stored={len(db_rows):,}", flush=True)
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"[ml-v25] DONE IC={pooled['rank_ic']:+.4f} decay={decay:.3f} NW_t={pooled['nw_tstat']:+.2f} "
+        f"L/S={pooled['ls_pct']:+.3f}% pos={pos_folds}/{len(per_year_stats)} stored={len(db_rows):,}",
+        flush=True,
+    )
     return meta
 
 
@@ -519,11 +591,13 @@ def score_day(
     if len(idx_s) == 0:
         return {"status": "no_liquid_symbols", "day": eff_day, "order_authorized": False}
     booster = lgb.Booster(model_file=str(model_path))
-    preds = booster.predict(data["X"][t, idx_s])
+    n_f = int(booster.num_feature())
+    preds = booster.predict(data["X"][t, idx_s, :n_f])
     recs = _cross_sectional_rank_records(eff_day, data["symbols"], idx_s, preds)
     out_file = _write_daily_json(eff_day, recs, daily_dir)
     return {
         "status": "ok",
+        "model_version": MODEL_VERSION,
         "day": eff_day,
         "count": len(recs),
         "path": str(out_file),

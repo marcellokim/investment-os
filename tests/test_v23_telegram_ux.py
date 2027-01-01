@@ -441,7 +441,10 @@ class V23TelegramUXTests(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         self.assertFalse(res["order_authorized"])
         if not res["promoted"]:
-            self.assertIn("현금 관망 권장", res["market_banner"])
+            self.assertTrue(
+                "현금 관망 권장" in res["market_banner"] or "하락장 방어 게이트 작동" in res["market_banner"],
+                f"unexpected banner: {res['market_banner']}",
+            )
             self.assertGreaterEqual(len(res["reference_only"]), 1)
         else:
             self.assertEqual(res["reference_only"], [])

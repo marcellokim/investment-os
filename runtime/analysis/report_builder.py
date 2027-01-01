@@ -369,8 +369,8 @@ def _fmt_ml_badge(ml_rank: dict[str, Any] | None) -> str:
         return ""
     pct = float(ml_rank["percentile"])
     top_pct = max(1, int(round(100.0 - pct)))
-    if ml_rank.get("overheated_warn") or pct <= 20.0:
-        return f"⚠️ ML 하위 {max(1, int(round(pct)))}% (과열주의)"
+    if ml_rank.get("overheated_warn") or pct <= 25.0:
+        return f"⚠️ ML 하위 25% 폭락주의 ({max(1, int(round(pct)))}%)"
     return f"ML 상위 {top_pct}%"
 
 
@@ -913,6 +913,9 @@ def build_executive_pre_open_card(
                 f"└ {_esc(sec)} · {_esc(mtf_ko)}{extra_line}"
             )
 
+    veto_cnt = int(scan.get("ml_vetoed_count") or 0)
+    if veto_cnt > 0:
+        lines.append(f"<i>🛡 ML 폭락위험 Veto(lgbm_reg_v25 하위 25%): {veto_cnt}종목 자동 제외</i>")
     lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · 연구자본 {_fmt_man_short(research_capital_krw)} · {_esc(day)} {hhmm} KST</blockquote>"])
     html_text = "\n".join(lines)
 
