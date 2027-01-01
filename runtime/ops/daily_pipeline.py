@@ -420,10 +420,12 @@ def run_pre_open_brief(
         except (OSError, ValueError, RuntimeError):
             pass
         try:
+            loss_streak_cnt = ux_state.get_recent_loss_streak(store_path)["consecutive_losses"]
             scan_result = scan_daily_universe(
                 prior_iso,
                 held_symbols=held_syms,
                 pit_db_path=pit_db_path,
+                consecutive_losses=loss_streak_cnt,
             )
         except (OSError, ValueError, RuntimeError):
             scan_result = None
@@ -675,13 +677,23 @@ def run_intraday_check(
                 "price_krw": q["price_krw"],
                 "message": f"보호선 {int(stop_px):,}원 대비 {'이탈' if float(q['price_krw']) <= float(stop_px) else '1.5% 이내 접근'}",
             })
-    # 2. Frozen plan entry trigger
+    # 2. Frozen plan entry trigger / over-gap cancel (M1)
     if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
         fp_sym = str(frozen_plan["symbol"])
         q = quote_map.get(fp_sym)
         cap = frozen_plan.get("entry_cap_krw")
         stop_px = frozen_plan.get("protect_stop_krw")
-        if q and q.get("price_krw") and cap and stop_px:
+        gap_cap = frozen_plan.get("cancel_above_open_krw")
+        if q and q.get("price_krw") and gap_cap and float(q["price_krw"]) > float(gap_cap) and "0900" <= hhmm <= "0945":
+            detected_alerts.append({
+                "kind": "over_gap_cancel",
+                "severity": "urgent",
+                "symbol": fp_sym,
+                "state_key": f"gap_over:{int(gap_cap)}",
+                "price_krw": q["price_krw"],
+                "message": f"아침 갭 상한 {int(gap_cap):,}원 초과 · 추격 매수 취소 권장",
+            })
+        elif q and q.get("price_krw") and cap and stop_px:
             px = float(q["price_krw"])
             if float(stop_px) < px <= float(cap):
                 detected_alerts.append({
@@ -692,6 +704,38 @@ def run_intraday_check(
                     "price_krw": q["price_krw"],
                     "message": f"고정 진입 상한 {int(cap):,}원 이하 진입 구간 진입",
                 })
+        # Optional M2 partial TP1 & M3 time stop alerts (when present in frozen plan for held symbol)
+        held_syms_live = {str(h.get("symbol") or "") for h in (account.get("holdings") or [])} if account.get("status") == "ok" else set()
+        if fp_sym in held_syms_live and q and q.get("price_krw"):
+            px_live = float(q["price_krw"])
+            tp1_px = frozen_plan.get("partial_tp1_krw")
+            if tp1_px and px_live >= float(tp1_px):
+                detected_alerts.append({
+                    "kind": "partial_tp1_hit",
+                    "severity": "urgent",
+                    "symbol": fp_sym,
+                    "state_key": f"tp1:{int(tp1_px)}",
+                    "price_krw": q["price_krw"],
+                    "message": f"1차 반매도 목표 {int(tp1_px):,}원 도달 · 절반 익절 및 본전 손절 상향 검토",
+                })
+            ts_bars = frozen_plan.get("time_stop_bars")
+            plan_day = str(frozen_plan.get("day") or "")
+            if ts_bars and plan_day and cap and px_live < float(cap) * 1.005:
+                try:
+                    d0 = date.fromisoformat(plan_day)
+                    d1 = date.fromisoformat(target_day)
+                    wkdays = sum(1 for i in range(1, (d1 - d0).days + 1) if (d0 + timedelta(days=i)).weekday() < 5)
+                    if wkdays >= int(ts_bars):
+                        detected_alerts.append({
+                            "kind": "time_stop_due",
+                            "severity": "info",
+                            "symbol": fp_sym,
+                            "state_key": f"tstop:{int(ts_bars)}",
+                            "price_krw": q["price_krw"],
+                            "message": f"시간 손절 기한({int(ts_bars)}거래일) 도래 · 무반응 정리 검토",
+                        })
+                except ValueError:
+                    pass
     # 3. VI alerts (info / silent)
     for q in quotes:
         if q.get("vi_active"):

@@ -173,7 +173,7 @@ class V24EcosystemTests(unittest.TestCase):
     def test_calibrated_registry_v25_integrity(self) -> None:
         reg_path = Path(__file__).resolve().parents[1] / "runtime" / "analysis" / "calibrated_registry.json"
         reg = json.loads(reg_path.read_text(encoding="utf-8"))
-        self.assertTrue(str(reg["version"]).startswith(("v2.5", "v2.6")))
+        self.assertTrue(str(reg["version"]).startswith(("v2.5", "v2.6", "v2.7")))
         self.assertFalse(reg["order_authorized"])
         ml_meta = reg["summary"]["ml_ranker_v25"]
         self.assertEqual(ml_meta["model_version"], "lgbm_reg_v25")

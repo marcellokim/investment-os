@@ -1,0 +1,10 @@
+[Unit]
+Description=Investment OS weekday post-close PIT DB updater (OHLCV, indices, Top-300 investor flow, ML scores)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=${repoRoot}
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -B -m runtime.ops.pit_daily_updater --pit-db ${repoRoot}/.local/datasets/krx-pit-5y/pit.sqlite3 --store ${repoRoot}/.local/daily --top-n 300

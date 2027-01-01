@@ -17,7 +17,10 @@ from typing import Any
 from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
 from runtime.analysis.market_regime import analyze_market_regime_from_pit
 from runtime.analysis.params import (
+    evaluate_loss_streak_multiplier,
+    evaluate_market_exposure_gear,
     evaluate_strategy_vetoes,
+    get_management_policy,
     get_promoted_strategy_policies,
     load_calibrated_registry,
 )
@@ -59,8 +62,13 @@ def _round_to_tick(price: float, *, up: bool = False) -> int:
     return max(tick, int(q) * tick)
 
 
-def compute_structural_levels(bars: list[dict[str, Any]], current_price: float | None = None) -> dict[str, Any]:
-    """Compute shared structural support/stop/entry-cap/target levels for charts and 0.5R drafts."""
+def compute_structural_levels(
+    bars: list[dict[str, Any]],
+    current_price: float | None = None,
+    *,
+    management_policy: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute shared structural support/stop/entry-cap/target/gap/management levels."""
     if not bars:
         return {}
     recent = bars[-20:]
@@ -97,7 +105,8 @@ def compute_structural_levels(bars: list[dict[str, Any]], current_price: float |
     target_1_krw = _round_to_tick(entry_cap_krw + 2.5 * risk_per_share, up=True)
     stop_pct = round((stop_krw / px - 1.0) * 100.0, 2)
     target_pct = round((target_1_krw / px - 1.0) * 100.0, 2)
-    return {
+
+    out: dict[str, Any] = {
         "current_price_krw": _round_to_tick(px, up=False),
         "support_krw": _round_to_tick(swing_low, up=False),
         "resistance_krw": _round_to_tick(resistance_raw, up=True),
@@ -109,6 +118,24 @@ def compute_structural_levels(bars: list[dict[str, Any]], current_price: float |
         "target_pct": target_pct,
         "atr14_krw": int(round(atr14)),
     }
+
+    mgmt = management_policy if isinstance(management_policy, dict) else get_management_policy()
+    m1 = mgmt.get("entry_gap_filter") if isinstance(mgmt.get("entry_gap_filter"), dict) else {}
+    if m1.get("enabled") and m1.get("max_gap_up_pct") is not None:
+        g_up = float(m1["max_gap_up_pct"])
+        out["max_entry_gap_pct"] = g_up
+        out["cancel_above_open_krw"] = _round_to_tick(px * (1.0 + g_up / 100.0), up=True)
+    m2 = mgmt.get("partial_tp1") if isinstance(mgmt.get("partial_tp1"), dict) else {}
+    if m2.get("enabled") and m2.get("tp1_r") is not None:
+        tp1_r = float(m2["tp1_r"])
+        out["partial_tp1_r"] = tp1_r
+        out["partial_tp1_krw"] = _round_to_tick(entry_cap_krw + tp1_r * risk_per_share, up=True)
+        out["partial_tp1_fraction"] = float(m2.get("partial_frac", 0.5))
+        out["move_stop_to_be_after_tp1"] = bool(m2.get("move_stop_to_be", True))
+    m3 = mgmt.get("time_stop") if isinstance(mgmt.get("time_stop"), dict) else {}
+    if m3.get("enabled") and m3.get("bars") is not None:
+        out["time_stop_bars"] = int(m3["bars"])
+    return out
 
 
 def _evaluate_candidate_row(
@@ -122,6 +149,8 @@ def _evaluate_candidate_row(
     tier: str,
     precomputed_sector_map: dict[str, Any] | None = None,
     strategy_override: dict[str, Any] | None = None,
+    management_policy: dict[str, Any] | None = None,
+    sizing_multiplier: float = 1.0,
 ) -> dict[str, Any]:
     fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
     try:
@@ -141,7 +170,7 @@ def _evaluate_candidate_row(
     close_krw = float(price_row.get("close") or (bars[-1]["close"] if bars else 0) or 0)
     prev_close = float(bars[-2]["close"]) if len(bars) >= 2 and float(bars[-2]["close"] or 0) > 0 else 0.0
     chg_pct = round((close_krw / prev_close - 1.0) * 100.0, 2) if prev_close > 0 else 0.0
-    levels = compute_structural_levels(bars, close_krw)
+    levels = compute_structural_levels(bars, close_krw, management_policy=management_policy)
     ev_t = tec.get("evidence") or {}
     mtf_obj = ev_t.get("mtf_3role") or {}
     if mtf_obj.get("status") == "ALIGNED" and mtf_obj.get("higher_tf_weekly") == "UP":
@@ -211,6 +240,11 @@ def _evaluate_candidate_row(
         "primary_strategy_id": primary_strategy_id,
         "active_strategy_ids": active_strategy_ids,
         "routing_risk_cap_r": routing_risk_cap_r,
+        "effective_risk_r": (
+            round(max(0.125, float(routing_risk_cap_r) * max(0.25, float(sizing_multiplier))), 3)
+            if routing_risk_cap_r is not None
+            else None
+        ),
         "canonical_matched_ids": list(ev_t.get("canonical_matched_ids") or []),
         "mtf_status": mtf_status,
         "structural_levels": levels,
@@ -229,6 +263,7 @@ def scan_daily_universe(
     max_reference: int = 3,
     liquid_limit: int = 120,
     min_turnover_krw: int = 10_000_000_000,
+    consecutive_losses: int = 0,
 ) -> dict[str, Any]:
     """Scan PIT universe into holdings, strict promoted candidates, and zero-day references."""
     db = Path(pit_db_path) if pit_db_path is not None else DEFAULT_PIT_DB
@@ -276,10 +311,11 @@ def scan_daily_universe(
                 db=db, conn=conn, tier="holding",
             ))
 
-        # 1b. Causal KS11 macro gates computed once (`ks11_sma60_ok` & `ks11_regime_ok`)
+        # 1b. Causal KS11 macro gates & daily breadth computed once
         ks11_close: float | None = None
         ks11_sma20: float | None = None
         ks11_sma60: float | None = None
+        ks11_ret1d_pct: float | None = None
         ks11_sma60_ok = True
         ks11_regime_ok = True
         try:
@@ -292,6 +328,8 @@ def scan_daily_universe(
             closes = [float(r["close"]) for r in ks_rows]
             if closes:
                 ks11_close = round(closes[0], 2)
+            if len(closes) >= 2 and closes[1] > 0:
+                ks11_ret1d_pct = round((closes[0] / closes[1] - 1.0) * 100.0, 2)
             if len(closes) >= 20:
                 ks11_sma20 = round(sum(closes[:20]) / 20.0, 2)
             if len(closes) >= 60:
@@ -303,9 +341,49 @@ def scan_daily_universe(
             ks11_regime_ok = True
         ks11_bear_gate_active = not ks11_sma60_ok
 
+        breadth_ratio: float | None = None
+        try:
+            b_row = conn.execute(
+                """SELECT COUNT(*) AS tot,
+                          SUM(CASE WHEN COALESCE(change_pct, 0) > 0 THEN 1 ELSE 0 END) AS adv
+                   FROM daily_ohlcv
+                   WHERE day = ? AND turnover_krw >= ? AND close > 0""",
+                (eff_day, float(min_turnover_krw)),
+            ).fetchone()
+            if b_row and int(b_row["tot"] or 0) >= 20:
+                breadth_ratio = round(int(b_row["adv"] or 0) / int(b_row["tot"]), 4)
+        except Exception:
+            breadth_ratio = None
+
         # Precompute sector rotation map once per scan day for P06 efficiency
         precomputed_sector_map = compute_daily_sector_rotation_map(conn, eff_day, lookback_days=25)
         reg = load_calibrated_registry()
+        mgmt_pol = get_management_policy(reg)
+        market_gear = evaluate_market_exposure_gear(
+            ks11_close=ks11_close,
+            ks11_sma20=ks11_sma20,
+            ks11_sma60=ks11_sma60,
+            ks11_ret1d_pct=ks11_ret1d_pct,
+            breadth_ratio=breadth_ratio,
+            management_policy=mgmt_pol,
+        )
+        loss_streak = evaluate_loss_streak_multiplier(consecutive_losses, management_policy=mgmt_pol)
+        sizing_multiplier = round(
+            (float(market_gear["multiplier"]) if market_gear["multiplier"] > 0 else 1.0)
+            * float(loss_streak["multiplier"]),
+            3,
+        )
+        management_context = {
+            "market_gear": market_gear,
+            "loss_streak": loss_streak,
+            "sizing_multiplier": sizing_multiplier,
+            "breadth_ratio": breadth_ratio,
+            "ks11_ret1d_pct": ks11_ret1d_pct,
+            "active_rules": list(mgmt_pol.get("active_rules") or []),
+            "entry_gap_filter": dict(mgmt_pol.get("entry_gap_filter") or {}),
+            "partial_tp1": dict(mgmt_pol.get("partial_tp1") or {}),
+            "time_stop": dict(mgmt_pol.get("time_stop") or {}),
+        }
         active_policies = get_promoted_strategy_policies(reg)
         policy_by_id = {p["strategy_id"]: p for p in active_policies}
         policy_order = {p["strategy_id"]: idx for idx, p in enumerate(active_policies)}
@@ -475,6 +553,8 @@ def scan_daily_universe(
                     "active_strategy_ids": active_sids,
                     "routing_risk_cap_r": max_cap_r,
                 },
+                management_policy=mgmt_pol,
+                sizing_multiplier=sizing_multiplier,
             ))
 
         # 3. Reference-only ONLY when zero promoted candidates exist
@@ -529,9 +609,12 @@ def scan_daily_universe(
                 "close": ks11_close,
                 "sma20": ks11_sma20,
                 "sma60": ks11_sma60,
+                "ret1d_pct": ks11_ret1d_pct,
+                "breadth_ratio": breadth_ratio,
                 "ks11_sma60_ok": ks11_sma60_ok,
                 "ks11_regime_ok": ks11_regime_ok,
             },
+            "management_context": management_context,
             "top_chart_symbols": chart_syms,
             "market_regime": mkt_env,
             "scanned_count": scanned,

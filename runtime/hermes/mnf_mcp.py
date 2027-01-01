@@ -1474,6 +1474,9 @@ def prepare_plan_card_tool(
         'expires_at': '다음 거래일 장 마감 (15:30 KST)',
         'order_authorized': False,
     }
+    for _k in ('max_entry_gap_pct', 'cancel_above_open_krw', 'partial_tp1_krw', 'partial_tp1_fraction', 'time_stop_bars'):
+        if levels.get(_k) is not None:
+            draft_payload[_k] = levels[_k]
     rec = ux_state.register_pending_action(
         target_store, kind='plan_freeze', symbol=sym, payload=draft_payload, ttl_minutes=30,
     )

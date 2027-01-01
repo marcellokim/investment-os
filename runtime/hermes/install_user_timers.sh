@@ -19,6 +19,8 @@ units=(
     invos-intraday-guard.timer
     invos-minute-archive.service
     invos-minute-archive.timer
+    invos-pit-update.service
+    invos-pit-update.timer
 )
 
 for unit in "${units[@]}"; do
@@ -29,5 +31,5 @@ done
 
 /usr/bin/systemd-analyze --user verify "${units[@]/#/$target_dir/}"
 systemctl --user daemon-reload
-systemctl --user enable --now invos-pre-open.timer invos-post-close.timer invos-ws-intraday.timer invos-intraday-guard.timer invos-minute-archive.timer
+systemctl --user enable --now invos-pre-open.timer invos-post-close.timer invos-ws-intraday.timer invos-intraday-guard.timer invos-minute-archive.timer invos-pit-update.timer
 systemctl --user list-timers --all 'invos-*' --no-pager

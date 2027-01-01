@@ -928,6 +928,16 @@ def build_executive_pre_open_card(
     if idx_parts:
         lines.append(" · ".join(_esc(p) for p in idx_parts))
     lines.append(f"국면: <b>{_esc(_regime_label_ko(market_envelope))}</b>")
+    mgmt_ctx = scan.get("management_context") if isinstance(scan.get("management_context"), dict) else {}
+    m1_cfg = mgmt_ctx.get("entry_gap_filter") if isinstance(mgmt_ctx.get("entry_gap_filter"), dict) else {}
+    if m1_cfg.get("enabled") and m1_cfg.get("max_gap_up_pct") is not None:
+        lines.append(f"매수 규칙: <i>아침 시초가 +{float(m1_cfg['max_gap_up_pct']):.1f}% 초과 갭상승 시 취소</i>")
+    gear_obj = mgmt_ctx.get("market_gear") if isinstance(mgmt_ctx.get("market_gear"), dict) else {}
+    ls_obj = mgmt_ctx.get("loss_streak") if isinstance(mgmt_ctx.get("loss_streak"), dict) else {}
+    if gear_obj.get("m5_enabled") and gear_obj.get("label_ko"):
+        lines.append(f"비중 조절: {_esc(gear_obj['label_ko'])}")
+    if ls_obj.get("active") and ls_obj.get("label_ko"):
+        lines.append(f"연패 보호: {_esc(ls_obj['label_ko'])}")
     lines.append("")
 
     # Holdings
@@ -970,10 +980,13 @@ def build_executive_pre_open_card(
             strat_ko = _format_strategy_ko(p_sid) if p_sid else "승격 후보"
             extras = [x for x in (_fmt_ml_badge(row.get("ml_rank"), veto_enabled=ml_veto_on), _fmt_flow_summary(row.get("investor_flow"))) if x]
             extra_line = f"\n└ {_esc(' · '.join(extras))}" if extras else ""
+            gap_note = f" · 갭상한 <code>{int(lvl['cancel_above_open_krw']):,}</code>" if lvl.get("cancel_above_open_krw") else ""
+            tp1_note = f"\n└ 반매도 <code>{int(lvl['partial_tp1_krw']):,}</code> (절반 익절)" if lvl.get("partial_tp1_krw") else ""
+            ts_note = f" · {int(lvl['time_stop_bars'])}일 무반응 정리" if lvl.get("time_stop_bars") else ""
             lines.append(
                 f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · <b>{_fmt_krw_plain(row.get('close_krw'))}</b> ({row.get('change_pct', 0):+.1f}%)\n"
                 f"└ <i>{_esc(strat_ko)}</i>\n"
-                f"└ 손절 <code>{stop_px:,}</code> ({lvl.get('stop_pct', 0):+.1f}%) · 목표 <code>{target_px:,}</code> ({lvl.get('target_pct', 0):+.0f}%)\n"
+                f"└ 손절 <code>{stop_px:,}</code> ({lvl.get('stop_pct', 0):+.1f}%) · 목표 <code>{target_px:,}</code> ({lvl.get('target_pct', 0):+.0f}%){gap_note}{tp1_note}{ts_note}\n"
                 f"└ {real_line}{extra_line}"
             )
     elif refs:
@@ -1409,6 +1422,12 @@ def build_symbol_inspect_card(
         f"└ 상한 <code>{ec:,}</code> · 손절 <code>{sp:,}</code> ({lvl.get('stop_pct', 0):+.1f}%)",
         f"└ 목표 <code>{tp:,}</code> ({lvl.get('target_pct', 0):+.0f}%) · 실계좌(0.5R) {real_qty_label}",
     ])
+    if lvl.get("cancel_above_open_krw"):
+        lines.append(f"└ 아침 갭 상한 <code>{int(lvl['cancel_above_open_krw']):,}</code> 초과 시 취소")
+    if lvl.get("partial_tp1_krw"):
+        lines.append(f"└ 1차 반매도 <code>{int(lvl['partial_tp1_krw']):,}</code> (절반 익절 후 본전 손절)")
+    if lvl.get("time_stop_bars"):
+        lines.append(f"└ 시간 손절 {int(lvl['time_stop_bars'])}거래일 무반응 시 정리")
     if veto_list:
         lines.extend(["", f"<blockquote>⚠️ 차단 사유: {_esc(', '.join(veto_list))}</blockquote>"])
     lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · {_esc(cutoff_day or '미확인')} · {_esc(src_ko)}</blockquote>"])
@@ -2262,6 +2281,21 @@ def build_plan_draft_card(
         f"└ 진입 상한 <code>{entry_cap:,}원</code>",
         f"└ 구조 손절 <code>{stop_px:,}원</code>" + (f" ({float(stop_pct):+.1f}%)" if stop_pct is not None else ""),
         f"└ 1차 목표 <code>{target_px:,}원</code>" + (f" ({float(tgt_pct):+.0f}%)" if tgt_pct is not None else ""),
+        *(
+            [f"└ 아침 갭 상한 <code>{int(draft_data['cancel_above_open_krw']):,}원</code> 초과 시 매수 취소"]
+            if draft_data.get("cancel_above_open_krw")
+            else []
+        ),
+        *(
+            [f"└ 1차 반매도 <code>{int(draft_data['partial_tp1_krw']):,}원</code> (절반 익절 후 본전 손절)"]
+            if draft_data.get("partial_tp1_krw")
+            else []
+        ),
+        *(
+            [f"└ 시간 손절 <code>{int(draft_data['time_stop_bars'])}거래일</code> 무반응 시 정리"]
+            if draft_data.get("time_stop_bars")
+            else []
+        ),
         f"└ 유효 기한 {_esc(expires)}",
         "",
         "<b>⚖️ 수량 산정</b> <i>(정본 1R=1.5% · 상한 25%)</i>",

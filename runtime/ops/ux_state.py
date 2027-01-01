@@ -621,3 +621,75 @@ def save_intraday_decision_record(store: Path, day_iso: str, decision_payload: d
         except OSError:
             pass
     return target
+
+
+def record_closed_trade_outcome(
+    store: Path,
+    *,
+    symbol: str,
+    day_iso: str,
+    pnl_pct: float,
+    strategy_id: str = "",
+) -> dict[str, Any]:
+    """Persist a closed-trade outcome in `0600` `ux_state.json` and update consecutive loss streak."""
+    path = _state_path(store)
+    day = session(day_iso)
+    sym = str(symbol or "").strip()
+    pnl = round(float(pnl_pct), 4)
+    ts = now()
+    entry = {
+        "symbol": sym,
+        "day": day,
+        "pnl_pct": pnl,
+        "strategy_id": str(strategy_id or "").strip(),
+        "recorded_at": ts,
+    }
+    with locked(path.parent):
+        state = _load_state_unlocked(path)
+        outcomes = list(state.get("closed_trade_outcomes") or [])
+        outcomes.append(entry)
+        outcomes = outcomes[-30:]
+        streak = 0
+        for row in reversed(outcomes):
+            if float(row.get("pnl_pct", 0.0)) <= 0.0:
+                streak += 1
+            else:
+                break
+        state["closed_trade_outcomes"] = outcomes
+        state["consecutive_losses"] = streak
+        state["loss_streak_updated_at"] = ts
+        state["order_authorized"] = False
+        _save_state_unlocked(path, state)
+    return {
+        "consecutive_losses": streak,
+        "last_updated": ts,
+        "recent_outcomes": outcomes[-10:],
+        "order_authorized": False,
+    }
+
+
+def get_recent_loss_streak(store: Path) -> dict[str, Any]:
+    """Read current consecutive-loss streak from `ux_state.json` (fails closed to 0)."""
+    path = _state_path(store)
+    if not path.is_file():
+        return {"consecutive_losses": 0, "last_updated": "", "recent_outcomes": [], "order_authorized": False}
+    try:
+        state = _load_state_unlocked(path)
+    except (OSError, ValueError):
+        return {"consecutive_losses": 0, "last_updated": "", "recent_outcomes": [], "order_authorized": False}
+    outcomes = list(state.get("closed_trade_outcomes") or [])
+    streak = 0
+    for row in reversed(outcomes):
+        try:
+            if float(row.get("pnl_pct", 0.0)) <= 0.0:
+                streak += 1
+            else:
+                break
+        except (TypeError, ValueError):
+            break
+    return {
+        "consecutive_losses": streak,
+        "last_updated": str(state.get("loss_streak_updated_at") or ""),
+        "recent_outcomes": outcomes[-10:],
+        "order_authorized": False,
+    }

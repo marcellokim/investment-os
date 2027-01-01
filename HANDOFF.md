@@ -1,6 +1,6 @@
-# Investment OS · HANDOFF (v2.6 전략별 Veto 분리 · `SWING_IB2_PIVOT` 정직 재분류 · MNF 38기법+9보완 10년 PIT 매트릭스 완료)
+# Investment OS · HANDOFF (v2.7 MNF 관리 규칙 절제 검증 · `M1` 갭상한 승격 · 장후 PIT/수급 자동 누적기 완료)
 
-- **최종 갱신**: 2027-01-01 KST (`v2.5` → **`v2.6`**)
+- **최종 갱신**: 2027-01-01 KST (`v2.6` → **`v2.7`**)
 - **정본 상태**:
   - 투자 철학·판단·연구: [docs/02_INVESTMENT_PLAYBOOK.md](docs/02_INVESTMENT_PLAYBOOK.md) (변경 **0줄**)
   - 구축·보안·배포: [docs/03_INFRASTRUCTURE_SPEC.md](docs/03_INFRASTRUCTURE_SPEC.md) (§8 CIO 지시 개정: **VTS 모의투자 옵션 완전 제외 · `kis-exec: enabled: false`**, 실거래 호스트 및 vendor `kis-trading-mcp` 영구 금지)
@@ -15,7 +15,8 @@
   - `b6ebdf3`–`a5f572a`: v2.3.4 증권사급 6개 터치포인트 HTML/`.md`, Hermes Co-CIO `gemini-4-neon` 바벨 업그레이드, MTF 주봉 한글 표기 수정
   - **v2.4 (`61d4119`)**: KIS 확장 조회(`FHPTJ04160001`/`FHPTJ04400000`, 실소켓 `ok` 확인) + `python-kis 2.1.6` + Top-300×5년 수급 PIT + QuantConnect Lean 교차검증 + 3패널 다크 PNG & Apache-2.0 `lightweight-charts` HTML
   - **v2.5 (`e892e0b`)**: **10년(`2017–2026`) 생존편향 제거 PIT DB 확장**(`5,980,346`행, 상폐 `499`, 오류 `0`) → **`lgbm_reg_v25` (`LGBMRegressor Huber`, Clean 26피처, 9/9 양수, NW `t=+26.82`)** 교체 + **`Bot 25%` 폭락 회피 Veto** 및 **`KS11 >= SMA60` 하락장 방어 게이트** 반영 + **VTS 모의투자 옵션 완전 제외 (`kis-exec: enabled: false`)**
-  - **v2.6 (현재, CIO 승인 `1A, 2B, 3A`)**: **2계층 Veto(`strategy_policies`) 분리** + **`T32` 스칼라↔벡터 패리티 버그 발견 및 `SWING_IB2_PIVOT` 정직 재분류** + **OpenDART 상폐 업종 백필(`0/499 → 499/499, 100%`)** + **MNF 38기법(`T01..T38`) 및 스윙 보완 9종 완결** + **10년 PIT 전략×Veto 매트릭스(30/30 패리티 PASS, 4전략 승격, 결합 G06 `+11.57% CAGR / 39.84% MDD / Calmar 0.290`)**
+  - **v2.6 (`b4ba694`)**: **2계층 Veto(`strategy_policies`) 분리** + **`T32` 스칼라↔벡터 패리티 버그 발견 및 `SWING_IB2_PIVOT` 정직 재분류** + **OpenDART 상폐 업종 백필(`0/499 → 499/499, 100%`)** + **MNF 38기법(`T01..T38`) 및 스윙 보완 9종 완결** + **10년 PIT 전략×Veto 매트릭스(30/30 패리티 PASS, 4전략 승격, 결합 G06 `+11.57% CAGR / 39.84% MDD / Calmar 0.290`)**
+  - **v2.7 (현재, CIO 승인 `1B, 2A, 3A`)**: **실제 청산일·정확한 ISO 주간 CB G06 시뮬레이터 수정**(기준선 `+20.70% / 42.82% / 0.483`) + **MNF 관리 규칙 `M1..M8` 10년 PIT 절제 검증**(30/30 패리티 PASS, **`M1_gap_2.5pct` 승격 `+23.17% CAGR / 41.89% MDD / Calmar 0.553`**, `M2..M8` `REPORT_ONLY`) + **장후 매일 `16:05 KST` PIT/지수/상위300 수급/ML 자동 누적기(`pit_daily_updater.py`, 6번째 타이머 활성)**
 
 ## 1. 물리 2-Plane 아키텍처
 - **`runtime/`** (Hermes 실전 배포 전용, 순수 Python 3.12 stdlib + `python3-cryptography`, **`lab/` 역의존 0건 AST 강제**):
@@ -50,7 +51,11 @@
       2. `SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25` (`0.25R/2`, ML Veto **ON**, `ks11_sma60`): **`+23.85% CAGR`, `45.98% MDD`, Calmar `0.519`, `4/9` 양수**, OOS `2,446`건 `+1.065%` (`ex-top2 +0.992%`, PF `1.30`, `+0.158R`)
       3. `T34+weekly_mtf+ks11_sma60+ml_veto_bot25` (`0.25R/2`, ML Veto **ON**, `ks11_sma60`): **`+12.24% CAGR`, `44.87% MDD`, Calmar `0.273`, `6/9` 양수**, OOS `8,109`건 `+0.944%` (`ex-top2 +0.898%`, PF `1.24`, `+0.154R`)
       4. `SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35` (`0.25R/2`, ML Veto **ON**, T35 과열 **ON**, `ks11_regime`): **`+5.83% CAGR`, `35.71% MDD`, Calmar `0.163`, `5/9` 양수**, OOS `411`건 `+1.549%` (`ex-top2 +1.149%`, PF `1.46`, `+0.251R`)
-    - **v2.6 결합 4전략 G06 1R 포트폴리오 (`2018–2026`, 1억 원 시작):** **`258,953,145 KRW` (`+11.57% CAGR`, `39.84% MDD`, `Calmar 0.290`, `982`건 / 탐색 `570`건, CB `1/28`)** — 기준선(`+7.78% / 35.69% / 0.218`) 대비 CAGR `+3.79%p`, Calmar `+33%` 개선
+    - **v2.6 결합 4전략 G06 1R 포트폴리오 (`2018–2026`, 1억 원 시작, 근사 청산일):** `258,953,145 KRW` (`+11.57% CAGR`, `39.84% MDD`, `Calmar 0.290`, `982`건 / 탐색 `570`건, CB `1/28`)
+    - **v2.7 관리 규칙 절제 검증 (`runtime/analysis/calibrated_registry.json`, `v2.7-10y-pit-2026-12-29`, [보고서](lab/scenarios/krx-v27-management-ablation-report.md)):**
+      - **실제 청산일·ISO 주간 CB 기준선:** `513,015,837 KRW` (`+20.70% CAGR`, `42.82% MDD`, `Calmar 0.483`, `957`건, CB `5/1`, `7/9` 양수; IS `1.123 / 23.40%`, OOS `0.348 / 42.82%`)
+      - **`M1_gap_2.5pct` 승격 (`PROMOTED`, IS+OOS+combo PASS):** **`611,616,160 KRW` (`+23.17% CAGR`, `41.89% MDD`, `Calmar 0.553`, `946`건, IS `1.762 / 16.90%`, OOS `0.402 / 40.85%`)** — 아침 시초가 `+2.5%` 초과 갭상승 시 매수 취소 (`cancel_above_open_krw`)
+      - **`REPORT_ONLY` (코드 토글 준비 완료):** `M3_time_10d`(단독 `0.540`, `M1+M3` 결합 `+23.84% / 41.51% / 0.574` · OOS `0.437`), `M4_loss2_half`/`M5_3gear_half`(OOS MDD `35.52%`/`34.29%` · OOS Calmar `0.470`/`0.487`, IS 미달), `M2_tp1_2.5R`(OOS 결합 `0.320`), `M6_bounce_3d`(OOS 결합 `0.352`), `M7_ct_leader`(탈락), `M8_pyr`(OOS 음수 탈락)
   - **수급 PIT (`investor_flow_pit`)**: 상위 300종목 × 5년 **`300/300` 성공(`0` 실패), `326,004`행** (`2022-01-01 ~ 2026-12-29`, 생존편향 주의 명시)
   - **ML 랭커 점수 (`ml_rank_scores`)**: **`lgbm_ranker_v24`** (`LightGBM 4.7.0` native, 무-sudo `libgomp` 심볼릭링크, 30피처 = OHLCV 22 + OpenDART 4 + 수급 4), `552,194`행 적재
     - OOS RankIC `+0.0394` · RankICIR `+0.3546` · Top 10% 5일 순수익 `+1.180%` · Bottom 10% `-0.742%` · **L/S 스프레드 `+1.922%`**
@@ -67,9 +72,9 @@
 - **Hermes 실프로필 (`~/.hermes/profiles/invos/`) & 운영 서비스**:
   - `hermes-gateway.service`: `active`, `invos-ux` 네이티브 플러그인(`CallbackQueryHandler ^invos:`, VTS 모의주문 버튼 제거), `kis-market` **12도구**, `kis-exec: enabled: false`, `mnf-observation` **32도구** (`order_authorized: false`, `.env 0600`)
   - 텔레그램 임원용 HTML 카드 + **3패널 다크 PNG 차트**(캔들/PBV/SMA/ML+수급 배지 | 거래량 | 외인·기관 누적 순매수 or RSI14) + Apache-2.0 `lightweight-charts` 인터랙티브 HTML
-  - 사용자 타이머 **5개** 활성(`systemd --user`, `Persistent=false`, KRX 휴장일 완전 침묵): `invos-pre-open.timer` (`08:30 KST`), `invos-ws-intraday.timer` (`08:55 KST`), `invos-intraday-guard.timer` (`09:05–15:25 KST`, 10분 주기 예외 무소음 가드), `invos-post-close.timer` (`15:45 KST`), `invos-minute-archive.timer` (`15:55 KST`)
+  - 사용자 타이머 **6개** 활성(`systemd --user`, `Persistent=false`, KRX 휴장일 완전 침묵): `invos-pre-open.timer` (`08:30 KST`), `invos-ws-intraday.timer` (`08:55 KST`), `invos-intraday-guard.timer` (`09:05–15:25 KST`, 10분 주기 예외 무소음 가드 + `over_gap_cancel`/`partial_tp1_hit`/`time_stop_due`), `invos-post-close.timer` (`15:45 KST`), `invos-minute-archive.timer` (`15:55 KST`), **`invos-pit-update.timer` (`16:05 KST`, `runtime.ops.pit_daily_updater` — 일봉·지수·상위300+보유 수급·ML 점수 자동 누적)**
   - 루트 데몬: `kis-investment-market.{socket,service}` `active` (`kis_quote_check.py`/`kis_market_service.py` 확장 반영 시 `sudo install` 필요), `kis-investment-exec.socket` `active` (`account-read-only`, `dev_live_locked: true`, `order_authorized: false`)
-- **검증 현황**: `./operate/self-verify` (`L1–L6` **PASS**, 9/9 redlines), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, v2.6·v2.4·UX·exec·pipeline·mnf_mcp·phase0–4 단위 테스트 **70/70 PASS** (`test_v26_strategy_policies` 포함), 10년 PIT 스칼라↔벡터 패리티 **30/30 PASS** (`0` 불일치)
+- **검증 현황**: `./operate/self-verify` (`L1–L6` **PASS**, 9/9 redlines), `L9` (`lab/verify/parity_gate.py`) **11/11 PASS**, v2.7·v2.6·v2.4·UX·exec·pipeline·mnf_mcp·phase0–4 단위 테스트 **79/79 PASS** (`test_v27_management_and_updater` 포함), v2.7 & v2.6 10년 PIT 스칼라↔벡터 패리티 **각 30/30 PASS** (`0` 불일치)
 - **보안**: SSH `PasswordAuthentication no`, `.env` `0600`, `PII`/`CANO` 스크럽 완료, `LIVE_NETWORK_BLOCKED = True`, vendor `kis-trading-mcp` 영구 차단, `invos:vts_order` 킬스위치 선차단 검증 완료
 
 ## 3. 다음 검증
