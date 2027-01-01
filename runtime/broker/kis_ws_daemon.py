@@ -277,11 +277,26 @@ class PublicQuoteDaemon:
         attempts: int = 3,
         session_seconds: int = 90,
         delay=asyncio.sleep,
+        wait_for_open_seconds: int = 600,
+        watch_loader=None,
+        reload_interval_seconds: int = 60,
     ) -> dict:
-        if not (type(attempts) is int and 1 <= attempts <= 5 and type(session_seconds) is int and 1 <= session_seconds <= 300):
+        if not (type(attempts) is int and 1 <= attempts <= 5 and type(session_seconds) is int and 1 <= session_seconds <= 28800):
             raise ValueError("invalid bounded ws run config")
+        # Wait calmly when launched pre-open (e.g. 08:55 KST before 09:00 open)
+        waited = 0
+        while not self._market_open(self._clock().astimezone(KST)):
+            now_dt = self._clock().astimezone(KST)
+            if now_dt.weekday() < 5 and now_dt.hour < 9 and waited < max(0, int(wait_for_open_seconds)):
+                step = min(10, max(1, int(wait_for_open_seconds) - waited))
+                await delay(step)
+                waited += step
+                continue
+            self.write_snapshot()
+            return self.build_snapshot()
         approval_key = self.fetch_approval_key()
         self._stream_active = True
+        last_reload = self._clock().astimezone(KST)
         try:
             for attempt in range(attempts):
                 if not self._market_open(self._clock().astimezone(KST)):
@@ -295,6 +310,29 @@ class PublicQuoteDaemon:
                                 await ws.send(self._subscribe_message(approval_key, stream.TR_ID, sym))
                                 await ws.send(self._subscribe_message(approval_key, stream.ORDERBOOK_TR_ID, sym))
                             while self._market_open(self._clock().astimezone(KST)):
+                                # Periodically pick up newly frozen active swing symbols without restart
+                                now_tick = self._clock().astimezone(KST)
+                                if watch_loader is not None and (now_tick - last_reload).total_seconds() >= max(10, int(reload_interval_seconds)):
+                                    last_reload = now_tick
+                                    try:
+                                        fresh_syms = list(watch_loader() or [])
+                                    except Exception:
+                                        fresh_syms = []
+                                    for sym in fresh_syms:
+                                        if len(self.subscriptions) >= 20:
+                                            break
+                                        if isinstance(sym, str) and SYMBOL_RE.fullmatch(sym) and sym not in self.subscriptions:
+                                            sub_new = stream.KrxSubscription(sym)
+                                            self.subscriptions[sym] = sub_new
+                                            self._metrics[sym] = {"ticks_received": 0, "orderbooks_received": 0, "last_seen_price_krw": None, "last_seen_event_at": None}
+                                            self._trade_ring[sym] = deque(maxlen=180)
+                                            self._orderbook_ring[sym] = deque(maxlen=60)
+                                            self._vwap_state[sym] = {"cum_pv": 0.0, "cum_vol": 0}
+                                            self._opening_bar[sym] = None
+                                            self.symbols = tuple(self.subscriptions.keys())
+                                            gens[sym] = sub_new.connected()
+                                            await ws.send(self._subscribe_message(approval_key, stream.TR_ID, sym))
+                                            await ws.send(self._subscribe_message(approval_key, stream.ORDERBOOK_TR_ID, sym))
                                 frame = await asyncio.wait_for(ws.recv(), timeout=15)
                                 if frame is None:
                                     break
@@ -489,7 +527,19 @@ def _load_dynamic_watch_symbols(store_root: Path | None = None) -> list[str]:
     root = store_root or (Path(__file__).resolve().parents[2] / ".local" / "daily")
     today = datetime.now(SEOUL).date().isoformat()
     found: list[str] = []
-    # 1. Frozen plan symbols
+    # 1. Multi-day / multi-symbol active swing plans
+    active_p = root / "active_plans.json"
+    if active_p.is_file():
+        try:
+            adata = json.loads(active_p.read_text(encoding="utf-8"))
+            plans = adata.get("plans") if isinstance(adata, dict) and isinstance(adata.get("plans"), dict) else {}
+            for sym in plans.keys():
+                s = str(sym or "").strip()
+                if re.fullmatch(r"[0-9]{6}", s) and s not in found:
+                    found.append(s)
+        except (OSError, ValueError):
+            pass
+    # 2. Today's frozen plan fallback
     frozen = root / "frozen_plans" / f"{today}.json"
     if frozen.is_file():
         try:
@@ -499,7 +549,7 @@ def _load_dynamic_watch_symbols(store_root: Path | None = None) -> list[str]:
                 found.append(sym)
         except (OSError, ValueError):
             pass
-    # 2. Pre-open dynamic scan symbols
+    # 3. Pre-open dynamic scan symbols
     pre = root / "daily" / today / "pre_open.json"
     if pre.is_file():
         try:
@@ -552,7 +602,10 @@ def main(argv=None) -> int:
         print(json.dumps({"status": "ok", "snapshot": str(path), "order_authorized": False}, ensure_ascii=False))
         return 0
     snap = asyncio.run(daemon.run_once(
-        stdlib_ws_connect, attempts=args.attempts, session_seconds=listen_seconds
+        stdlib_ws_connect,
+        attempts=args.attempts,
+        session_seconds=listen_seconds,
+        watch_loader=None if args.symbols else _load_dynamic_watch_symbols,
     ))
     print(json.dumps(snap, ensure_ascii=False))
     return 0

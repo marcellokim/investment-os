@@ -292,12 +292,19 @@ def _make_markup(buttons: list[list[dict[str, str]]]):
 
 
 def _parse_edit_text(text: str) -> dict[str, Any]:
-    """Extract simple Korean risk/stop overrides from a single natural-language edit reply."""
+    """Extract simple Korean risk/stop overrides (`%` converts via 1R=1.5%; `R` is direct)."""
     out: dict[str, Any] = {"note": text.strip()}
-    m_r = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(?:R|r|%|퍼센트)", text)
-    if m_r:
+    m_r_direct = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*[Rr]", text)
+    m_pct = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(?:%|퍼센트)", text)
+    if m_r_direct:
         try:
-            out["risk_r"] = float(m_r.group(1))
+            out["risk_r"] = round(float(m_r_direct.group(1)), 3)
+        except ValueError:
+            pass
+    elif m_pct:
+        try:
+            # Canonical 1R = 1.5% of account equity
+            out["risk_r"] = round(float(m_pct.group(1)) / 1.5, 3)
         except ValueError:
             pass
     m_stop = re.search(r"손절\s*([0-9,]+)\s*원?", text)
@@ -350,7 +357,7 @@ def _dispatch_callback_sync(
         }
 
     if action == "draft":
-        res = mnf_mcp.prepare_plan_card_tool(arg, store=store)
+        res = mnf_mcp.prepare_plan_card_tool(arg, store=store, enqueue_ui=False)
         if res.get("status") != "ok":
             return {"toast": "초안 생성 실패", "reply_html": f"⚠️ 초안을 만들 수 없어요: {arg}", "order_authorized": False}
         return {
@@ -364,8 +371,19 @@ def _dispatch_callback_sync(
         ux_state.set_rest_day(store, arg)
         return {
             "toast": "😴 오늘 휴식 기록 완료",
+            "reply_html": f"<b>😴 {arg} 휴식 설정됨</b>\n장중 신규 진입 알림만 꺼졌어요. 보유 종목 손절 보호 알림은 유지됩니다.",
+            "buttons": [[{"text": "🔔 휴식 취소", "callback_data": f"invos:rest_cancel:{arg}"}]],
             "edit_append": "\n\n<b>😴 오늘 휴식 설정됨 · 장중 신규 진입 알림 꺼짐 (보유 보호 알림 유지)</b>",
             "clear_buttons": False,
+            "order_authorized": False,
+        }
+
+    if action == "rest_cancel":
+        ux_state.clear_rest_day(store, arg)
+        return {
+            "toast": "🔔 휴식 취소됨",
+            "edit_append": "\n\n<b>🔔 휴식 취소됨 · 장중 알림 정상 복귀</b>",
+            "clear_buttons": True,
             "order_authorized": False,
         }
 
@@ -415,14 +433,20 @@ def _dispatch_callback_sync(
             return {"toast": "만료됨", "reply_html": "⚠️ 수정할 초안이 만료됐어요.", "order_authorized": False}
         return {
             "toast": "✏️ 수정 대기",
-            "reply_html": "✏️ 수정할 내용을 그냥 편하게 톡으로 보내주세요.\n<i>예: 리스크 1%로 바꿔줘 · 손절 165,000원으로 · 점심에 추격매수 실수함</i>",
+            "reply_html": "✏️ 수정할 내용을 그냥 편하게 톡으로 보내주세요.\n<i>예: 0.25R로 줄여줘 · 손절 68,500원으로 · 점심에 추격매수 실수함</i>",
             "order_authorized": False,
         }
 
     if action in {"alert_ack", "alert_mute", "hold_keep", "hold_trim"}:
         rec = ux_state.get_pending_action(store, arg)
-        payload = (rec or {}).get("payload") or {}
-        sym = str(payload.get("symbol") or (rec or {}).get("symbol") or "")
+        if not rec:
+            return {
+                "toast": "만료된 알림",
+                "reply_html": "⚠️ 이미 만료된 알림입니다. 현재 상태로 다시 확인해 주세요.",
+                "order_authorized": False,
+            }
+        payload = rec.get("payload") or {}
+        sym = str(payload.get("symbol") or rec.get("symbol") or "")
         day = str(payload.get("day") or ux_state.now()[:10])
         labels = {
             "alert_ack": "✅ 계획 확인 기록됨",

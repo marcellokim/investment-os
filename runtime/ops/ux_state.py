@@ -209,8 +209,8 @@ def is_krx_open_day(
     if dt.weekday() >= 5:
         return False, "weekend"
     mm_dd = day_str[5:]
-    # Check local KIS calendar socket first
-    payload = {"op": "calendar_day", "date": day_str.replace("-", "")}
+    # Check local KIS calendar socket first (expects YYYY-MM-DD)
+    payload = {"op": "calendar_day", "date": day_str}
     try:
         if caller is not None:
             reply = caller(market_socket, payload)
@@ -228,6 +228,38 @@ def is_krx_open_day(
     if mm_dd in _FIXED_HOLIDAYS_MM_DD:
         return False, "fixed_holiday_fallback"
     return True, "weekday_open_fallback"
+
+
+def previous_open_day(
+    day_iso: str,
+    *,
+    pit_db_path: Path | None = None,
+    market_socket: str | Path = MARKET_SOCKET,
+    caller: Callable[[str | Path, dict], dict] | None = None,
+) -> str:
+    """Return the most recent prior KRX open trading day (skips weekends & holidays)."""
+    cursor = date.fromisoformat(session(day_iso)) - timedelta(days=1)
+    for _ in range(14):
+        cand = cursor.isoformat()
+        is_open, _reason = is_krx_open_day(cand, market_socket=market_socket, caller=caller)
+        if is_open:
+            return cand
+        cursor -= timedelta(days=1)
+    # Fallback to PIT DB latest trading day strictly before day_iso
+    conn = open_readonly(pit_db_path)
+    if conn is not None:
+        try:
+            row = conn.execute(
+                "SELECT MAX(day) AS d FROM daily_ohlcv WHERE day < ?",
+                (session(day_iso),),
+            ).fetchone()
+            if row and row["d"]:
+                return str(row["d"])
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    return (date.fromisoformat(session(day_iso)) - timedelta(days=1)).isoformat()
 
 
 def _state_path(store: Path) -> Path:
@@ -564,7 +596,8 @@ def pop_fresh_reply_ui(
 
 def save_frozen_plan_record(store: Path, day_iso: str, draft_payload: dict[str, Any]) -> Path:
     day = session(day_iso)
-    target = Path(store).resolve() / "frozen_plans" / f"{day}.json"
+    store_p = Path(store).resolve()
+    target = store_p / "frozen_plans" / f"{day}.json"
     record = {
         **dict(draft_payload),
         "day": day,
@@ -574,6 +607,107 @@ def save_frozen_plan_record(store: Path, day_iso: str, draft_payload: dict[str, 
     }
     with locked(target.parent):
         write(target, record)
+    if record.get("symbol"):
+        save_active_plan(store_p, record)
+    return target
+
+
+def _active_plans_path(store: Path) -> Path:
+    return Path(store).resolve() / "active_plans.json"
+
+
+def save_active_plan(store: Path, plan_payload: dict[str, Any]) -> dict[str, Any]:
+    """Upsert a symbol-keyed active swing plan (persists multi-symbol & multi-day)."""
+    sym = str(plan_payload.get("symbol") or "").strip()
+    if not sym:
+        return {}
+    path = _active_plans_path(store)
+    rec = {
+        **dict(plan_payload),
+        "symbol": sym,
+        "status": "active",
+        "updated_at": now(),
+        "order_authorized": False,
+    }
+    with locked(path.parent):
+        cur: dict[str, Any] = {"schema_version": "2.9", "plans": {}, "order_authorized": False}
+        if path.is_file():
+            try:
+                loaded = read(path)
+                if isinstance(loaded, dict) and isinstance(loaded.get("plans"), dict):
+                    cur = loaded
+            except (OSError, ValueError):
+                pass
+        plans = dict(cur.get("plans") or {})
+        plans[sym] = rec
+        cur["plans"] = plans
+        cur["order_authorized"] = False
+        write(path, cur)
+    return rec
+
+
+def load_active_plans(store: Path) -> dict[str, dict[str, Any]]:
+    """Load all active multi-day swing plans keyed by symbol."""
+    path = _active_plans_path(store)
+    if not path.is_file():
+        return {}
+    try:
+        loaded = read(path)
+        plans = loaded.get("plans") if isinstance(loaded, dict) else None
+        return {str(k): dict(v) for k, v in plans.items() if isinstance(v, dict)} if isinstance(plans, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def close_active_plan(store: Path, symbol: str) -> bool:
+    """Remove a closed symbol from `active_plans.json`."""
+    sym = str(symbol or "").strip()
+    path = _active_plans_path(store)
+    if not sym or not path.is_file():
+        return False
+    with locked(path.parent):
+        try:
+            loaded = read(path)
+        except (OSError, ValueError):
+            return False
+        plans = dict((loaded or {}).get("plans") or {})
+        if sym not in plans:
+            return False
+        plans.pop(sym, None)
+        loaded["plans"] = plans
+        loaded["order_authorized"] = False
+        write(path, loaded)
+    return True
+
+
+def sync_daily_review_to_weekly_ledger(
+    store: Path,
+    day_iso: str,
+    review_payload: dict[str, Any],
+) -> Path:
+    """Mirror confirmed Telegram daily review into a weekly-review-compatible JSONL log."""
+    day = session(day_iso)
+    dt = date.fromisoformat(day)
+    iso = dt.isocalendar()
+    week_key = f"{iso.year}-W{iso.week:02d}"
+    target = Path(store).resolve() / "weekly_reviews_feed" / f"{week_key}.jsonl"
+    rec = {
+        "day": day,
+        "week_key": week_key,
+        "adherence": str(review_payload.get("adherence") or "followed"),
+        "note": str(review_payload.get("note") or ""),
+        "is_rest_day": bool(review_payload.get("is_rest_day", False)),
+        "recorded_at": now(),
+        "order_authorized": False,
+    }
+    with locked(target.parent):
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        try:
+            target.chmod(0o600)
+        except OSError:
+            pass
     return target
 
 
@@ -783,6 +917,20 @@ def set_rest_day(
     return {"day": day, "is_rest_day": True, "recorded_at": ts, "order_authorized": False}
 
 
+def clear_rest_day(store: Path, day_iso: str) -> dict[str, Any]:
+    """Cancel a previously tapped rest day so intraday entry alerts resume."""
+    day = session(day_iso)
+    path = _state_path(store)
+    with locked(path.parent):
+        st = _load_state_unlocked(path)
+        r_days = dict(st.get("rest_days") or {})
+        r_days.pop(day, None)
+        st["rest_days"] = r_days
+        st["order_authorized"] = False
+        _save_state_unlocked(path, st)
+    return {"day": day, "is_rest_day": False, "order_authorized": False}
+
+
 def is_rest_day(store: Path, day_iso: str) -> bool:
     """Return True iff user tapped rest day for `day_iso` (default False = normal day)."""
     day = session(day_iso)
@@ -804,23 +952,43 @@ def reconcile_post_close_fills(
     account: dict[str, Any],
     daily_fills: dict[str, Any],
     frozen_plan: dict[str, Any] | None = None,
+    active_plans: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Reconcile Gate D fills vs frozen plan to track slippage, drawdown, and violation profits."""
+    """Reconcile Gate D fills vs active/frozen plans to track slippage, drawdown, streak & violation profits."""
     day = session(day_iso)
     path = _state_path(store)
     matched_today: list[dict[str, Any]] = []
     unplanned_today: list[dict[str, Any]] = []
     violation_profits_today: list[dict[str, Any]] = []
+    closed_outcomes_today: list[dict[str, Any]] = []
+
+    plan_map: dict[str, dict[str, Any]] = {}
+    if isinstance(active_plans, dict):
+        for k, v in active_plans.items():
+            if isinstance(v, dict):
+                plan_map[str(k)] = v
+    if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
+        plan_map.setdefault(str(frozen_plan["symbol"]), frozen_plan)
 
     holding_pnl: dict[str, float] = {}
+    holding_qty: dict[str, float] = {}
+    holding_avg_px: dict[str, float] = {}
     if isinstance(account, dict) and account.get("status") == "ok":
         for h in (account.get("holdings") or []):
             if not isinstance(h, dict):
                 continue
             hs = str(h.get("symbol") or "").strip()
+            if not hs:
+                continue
             pnl_v = _parse_krw_number(h.get("eval_pnl_pct"))
-            if hs and pnl_v is not None:
+            if pnl_v is not None:
                 holding_pnl[hs] = pnl_v
+            qty_v = _parse_krw_number(h.get("qty"))
+            if qty_v is not None:
+                holding_qty[hs] = qty_v
+            avg_v = _parse_krw_number(h.get("avg_price_krw"))
+            if avg_v is not None and avg_v > 0:
+                holding_avg_px[hs] = avg_v
 
     with locked(path.parent):
         st = _load_state_unlocked(path)
@@ -837,16 +1005,12 @@ def reconcile_post_close_fills(
         st["equity_peak_krw"] = int(round(peak_krw)) if peak_krw > 0 else 0
         st["account_drawdown_pct"] = dd_pct
 
-        # 2. Reconcile executed buy fills against frozen plan
+        # 2. Reconcile executed buy & sell fills against active plans
         slip_log = list(st.get("fill_slippage_log") or [])
         seen_keys = {f"{x.get('day')}:{x.get('symbol')}:{x.get('odno')}" for x in slip_log}
         viol_log = list(st.get("violation_profits") or [])
         seen_viol = {f"{x.get('day')}:{x.get('symbol')}:{x.get('reason')}" for x in viol_log}
-
-        fp_sym = str((frozen_plan or {}).get("symbol") or "").strip() if isinstance(frozen_plan, dict) else ""
-        fp_ref_px = _parse_krw_number(
-            (frozen_plan or {}).get("close_krw") or (frozen_plan or {}).get("entry_cap_krw")
-        ) if isinstance(frozen_plan, dict) else None
+        recorded_sells = set(st.get("recorded_sell_keys") or [])
 
         if isinstance(daily_fills, dict) and daily_fills.get("status") == "ok":
             for r in (daily_fills.get("rows") or []):
@@ -854,62 +1018,97 @@ def reconcile_post_close_fills(
                     continue
                 side = str(r.get("side") or "").strip()
                 is_buy = ("매수" in side) or (side.upper() in {"BUY", "02"})
-                if not is_buy:
-                    continue
+                is_sell = ("매도" in side) or (side.upper() in {"SELL", "01"})
                 ccld_qty = _parse_krw_number(r.get("ccld_qty")) or 0.0
-                actual_px = _parse_krw_number(r.get("ord_unpr")) or 0.0
+                # Use actual average execution price (`avg_prvs`) before falling back to order price (`ord_unpr`)
+                actual_px = _parse_krw_number(r.get("avg_prvs")) or _parse_krw_number(r.get("ord_unpr")) or 0.0
                 sym = str(r.get("symbol") or "").strip()
                 if not sym or ccld_qty <= 0 or actual_px <= 0:
                     continue
                 odno = str(r.get("odno") or "")
                 name = str(r.get("name") or sym)
-                if fp_sym and sym == fp_sym and fp_ref_px and fp_ref_px > 0:
-                    slip_pct = round((actual_px / fp_ref_px - 1.0) * 100.0, 3)
-                    rec = {
-                        "day": day,
-                        "symbol": sym,
-                        "name": name,
-                        "odno": odno,
-                        "planned_price_krw": int(round(fp_ref_px)),
-                        "actual_price_krw": int(round(actual_px)),
-                        "qty": int(round(ccld_qty)),
-                        "slippage_pct": slip_pct,
-                    }
-                    matched_today.append(rec)
-                    dedup_k = f"{day}:{sym}:{odno}"
-                    if dedup_k not in seen_keys:
-                        slip_log.append(rec)
-                        seen_keys.add(dedup_k)
-                else:
-                    u_rec = {
-                        "day": day,
-                        "symbol": sym,
-                        "name": name,
-                        "actual_price_krw": int(round(actual_px)),
-                        "qty": int(round(ccld_qty)),
-                    }
-                    unplanned_today.append(u_rec)
-                    pnl_cur = holding_pnl.get(sym)
-                    if pnl_cur is not None and pnl_cur > 0:
-                        v_rec = {
+                if is_buy:
+                    plan = plan_map.get(sym)
+                    fp_ref_px = _parse_krw_number(
+                        plan.get("entry_cap_krw") or plan.get("close_krw")
+                    ) if isinstance(plan, dict) else None
+                    if plan is not None and fp_ref_px and fp_ref_px > 0:
+                        slip_pct = round((actual_px / fp_ref_px - 1.0) * 100.0, 3)
+                        rec = {
                             "day": day,
                             "symbol": sym,
                             "name": name,
-                            "eval_pnl_pct": round(pnl_cur, 2),
-                            "reason": "unplanned_entry_profit",
+                            "odno": odno,
+                            "planned_price_krw": int(round(fp_ref_px)),
+                            "actual_price_krw": int(round(actual_px)),
+                            "qty": int(round(ccld_qty)),
+                            "slippage_pct": slip_pct,
                         }
-                        violation_profits_today.append(v_rec)
-                        vk = f"{day}:{sym}:unplanned_entry_profit"
-                        if vk not in seen_viol:
-                            viol_log.append(v_rec)
-                            seen_viol.add(vk)
+                        matched_today.append(rec)
+                        dedup_k = f"{day}:{sym}:{odno}"
+                        if dedup_k not in seen_keys:
+                            slip_log.append(rec)
+                            seen_keys.add(dedup_k)
+                    else:
+                        u_rec = {
+                            "day": day,
+                            "symbol": sym,
+                            "name": name,
+                            "actual_price_krw": int(round(actual_px)),
+                            "qty": int(round(ccld_qty)),
+                        }
+                        unplanned_today.append(u_rec)
+                        pnl_cur = holding_pnl.get(sym)
+                        if pnl_cur is not None and pnl_cur > 0:
+                            v_rec = {
+                                "day": day,
+                                "symbol": sym,
+                                "name": name,
+                                "eval_pnl_pct": round(pnl_cur, 2),
+                                "reason": "unplanned_entry_profit",
+                            }
+                            violation_profits_today.append(v_rec)
+                            vk = f"{day}:{sym}:unplanned_entry_profit"
+                            if vk not in seen_viol:
+                                viol_log.append(v_rec)
+                                seen_viol.add(vk)
+                elif is_sell:
+                    sell_key = f"{day}:{sym}:{odno}"
+                    if sell_key in recorded_sells:
+                        continue
+                    plan = plan_map.get(sym)
+                    cost_px = holding_avg_px.get(sym) or (
+                        _parse_krw_number(plan.get("entry_cap_krw") or plan.get("close_krw")) if isinstance(plan, dict) else None
+                    )
+                    if cost_px and cost_px > 0:
+                        realized_pct = round((actual_px / cost_px - 1.0) * 100.0, 3)
+                        closed_outcomes_today.append({
+                            "symbol": sym,
+                            "day": day,
+                            "pnl_pct": realized_pct,
+                            "strategy_id": str((plan or {}).get("primary_strategy_id") or ""),
+                        })
+                        recorded_sells.add(sell_key)
 
         slip_log = slip_log[-20:]
         viol_log = viol_log[-20:]
         st["fill_slippage_log"] = slip_log
         st["violation_profits"] = viol_log
+        st["recorded_sell_keys"] = sorted(recorded_sells)[-60:]
         st["order_authorized"] = False
         _save_state_unlocked(path, st)
+
+    # Record closed sell outcomes to feed live loss-streak emergency brake
+    for out_row in closed_outcomes_today:
+        record_closed_trade_outcome(
+            store,
+            symbol=out_row["symbol"],
+            day_iso=out_row["day"],
+            pnl_pct=out_row["pnl_pct"],
+            strategy_id=out_row["strategy_id"],
+        )
+        if account.get("status") == "ok" and holding_qty.get(out_row["symbol"], 0.0) <= 0.0:
+            close_active_plan(store, out_row["symbol"])
 
     avg_slip = (
         round(sum(float(x["slippage_pct"]) for x in slip_log) / len(slip_log), 3)
@@ -921,6 +1120,7 @@ def reconcile_post_close_fills(
         "matched_fills_today": matched_today,
         "unplanned_fills_today": unplanned_today,
         "violation_profits": violation_profits_today,
+        "closed_outcomes_today": closed_outcomes_today,
         "slippage_samples": len(slip_log),
         "avg_slippage_pct": avg_slip,
         "equity_peak_krw": int(round(peak_krw)) if peak_krw > 0 else 0,

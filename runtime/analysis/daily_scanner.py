@@ -28,6 +28,8 @@ from runtime.analysis.pit_reader import (
     DEFAULT_PIT_DB,
     compute_daily_sector_rotation_map,
     latest_trading_day,
+    load_bulk_sector_peer_medians_as_of,
+    load_bulk_symbol_bars_as_of,
     load_investor_flow_as_of,
     load_ml_score_as_of,
     open_readonly,
@@ -151,14 +153,41 @@ def _evaluate_candidate_row(
     strategy_override: dict[str, Any] | None = None,
     management_policy: dict[str, Any] | None = None,
     sizing_multiplier: float = 1.0,
+    precomputed_peer_medians: dict[str, Any] | None = None,
+    precomputed_bars: list[dict[str, Any]] | None = None,
+    precomputed_index_bars: list[dict[str, Any]] | None = None,
+    max_day_on_cutoff: str | None = None,
+    cached_fnd: dict[str, Any] | None = None,
+    cached_tec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
-    try:
-        tec = analyze_symbol_technicals_from_pit(
-            sym, eff_day, db_path=db, precomputed_sector_map=precomputed_sector_map
-        ).to_dict()
-    except TypeError:
-        tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
+    if isinstance(cached_fnd, dict):
+        fnd = cached_fnd
+    else:
+        try:
+            fnd = analyze_symbol_fundamentals_from_pit(
+                sym, eff_day, db_path=db, conn=conn,
+                precomputed_peer_medians=precomputed_peer_medians,
+                max_day_on_cutoff=max_day_on_cutoff,
+            ).to_dict()
+        except TypeError:
+            fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
+    if isinstance(cached_tec, dict):
+        tec = cached_tec
+    else:
+        try:
+            tec = analyze_symbol_technicals_from_pit(
+                sym, eff_day, db_path=db, conn=conn,
+                precomputed_sector_map=precomputed_sector_map,
+                precomputed_bars=precomputed_bars,
+                precomputed_index_bars=precomputed_index_bars,
+            ).to_dict()
+        except TypeError:
+            try:
+                tec = analyze_symbol_technicals_from_pit(
+                    sym, eff_day, db_path=db, precomputed_sector_map=precomputed_sector_map
+                ).to_dict()
+            except TypeError:
+                tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
     bar_rows = conn.execute(
         """SELECT day, open, high, low, close, volume
            FROM daily_ohlcv
@@ -355,8 +384,9 @@ def scan_daily_universe(
         except Exception:
             breadth_ratio = None
 
-        # Precompute sector rotation map once per scan day for P06 efficiency
+        # Precompute sector rotation, ALL sector peer medians, and bulk bars ONCE (5x-10x faster)
         precomputed_sector_map = compute_daily_sector_rotation_map(conn, eff_day, lookback_days=25)
+        precomputed_peer_medians = load_bulk_sector_peer_medians_as_of(conn, eff_day)
         reg = load_calibrated_registry()
         mgmt_pol = get_management_policy(reg)
         market_gear = evaluate_market_exposure_gear(
@@ -402,6 +432,11 @@ def scan_daily_universe(
             (eff_day, float(min_turnover_krw), int(max(1, liquid_limit))),
         ).fetchall()
 
+        liq_syms = [str(r["symbol"]) for r in liq_rows if str(r["symbol"]) not in held_set]
+        bulk_bars_map, bulk_idx_bars = load_bulk_symbol_bars_as_of(conn, liq_syms, eff_day, lookback=260)
+        fnd_cache: dict[str, dict[str, Any]] = {}
+        tec_cache: dict[str, dict[str, Any]] = {}
+
         regime_deferred: list[dict[str, Any]] = []
         ml_vetoed: list[dict[str, Any]] = []
         overheat_vetoed: list[dict[str, Any]] = []
@@ -414,15 +449,32 @@ def scan_daily_universe(
                 continue
             scanned += 1
             # Tier 1 Global Hard Veto (unbypassable)
-            fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
+            try:
+                fnd = analyze_symbol_fundamentals_from_pit(
+                    sym, eff_day, db_path=db, conn=conn,
+                    precomputed_peer_medians=precomputed_peer_medians,
+                    max_day_on_cutoff=eff_day,
+                ).to_dict()
+            except TypeError:
+                fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
+            fnd_cache[sym] = fnd
             if fnd.get("verdict") == "HARD_VETO":
                 continue
             try:
                 tec = analyze_symbol_technicals_from_pit(
-                    sym, eff_day, db_path=db, precomputed_sector_map=precomputed_sector_map
+                    sym, eff_day, db_path=db, conn=conn,
+                    precomputed_sector_map=precomputed_sector_map,
+                    precomputed_bars=bulk_bars_map.get(sym),
+                    precomputed_index_bars=bulk_idx_bars,
                 ).to_dict()
             except TypeError:
-                tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
+                try:
+                    tec = analyze_symbol_technicals_from_pit(
+                        sym, eff_day, db_path=db, precomputed_sector_map=precomputed_sector_map
+                    ).to_dict()
+                except TypeError:
+                    tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
+            tec_cache[sym] = tec
             if tec.get("verdict") == "HARD_VETO":
                 continue
             ev_t = tec.get("evidence") or {}
@@ -555,6 +607,12 @@ def scan_daily_universe(
                 },
                 management_policy=mgmt_pol,
                 sizing_multiplier=sizing_multiplier,
+                precomputed_peer_medians=precomputed_peer_medians,
+                precomputed_bars=bulk_bars_map.get(sym),
+                precomputed_index_bars=bulk_idx_bars,
+                max_day_on_cutoff=eff_day,
+                cached_fnd=fnd_cache.get(sym),
+                cached_tec=tec_cache.get(sym),
             ))
 
         # 3. Reference-only ONLY when zero promoted candidates exist
@@ -568,6 +626,12 @@ def scan_daily_universe(
                     price_row=pr,
                     db=db, conn=conn, tier="reference_only",
                     precomputed_sector_map=precomputed_sector_map,
+                    precomputed_peer_medians=precomputed_peer_medians,
+                    precomputed_bars=bulk_bars_map.get(sym),
+                    precomputed_index_bars=bulk_idx_bars,
+                    max_day_on_cutoff=eff_day,
+                    cached_fnd=fnd_cache.get(sym),
+                    cached_tec=tec_cache.get(sym),
                 ))
 
         # 4. Top chart symbols (max 3): holdings first, then promoted (or reference when 0 promoted)

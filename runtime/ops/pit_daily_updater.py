@@ -8,6 +8,7 @@ stocks retain full investor flow history without survivorship bias.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 import json
 import os
@@ -158,26 +159,43 @@ def _fetch_kis_flow_recent(
     res = _safe_socket(market_socket, {"op": "investor_flow", "symbol": symbol, "limit": 5}, caller=caller)
     if res.get("status") != "ok":
         return None
-    rows = res.get("rows") or (res.get("response") or {}).get("output") or []
+    rows = res.get("rows") or res.get("daily") or (res.get("response") or {}).get("output") or []
     if not isinstance(rows, list) or not rows:
         return None
     out: list[tuple] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        d_raw = str(row.get("stck_bsop_date") or row.get("day") or "").strip().replace("-", "")
+        # Support normalized keys (`date`, `institution_net_qty`, `*_net_value_krw`) AND raw KIS keys
+        d_raw = str(row.get("stck_bsop_date") or row.get("date") or row.get("day") or "").strip().replace("-", "")
         if len(d_raw) != 8 or not d_raw.isdigit():
             continue
         d_iso = f"{d_raw[:4]}-{d_raw[4:6]}-{d_raw[6:8]}"
         if d_iso > target_day:
             continue
         f_qty = _parse_int(row.get("frgn_ntby_qty") if "frgn_ntby_qty" in row else row.get("foreign_net_qty"))
-        f_krw = _parse_int(row.get("frgn_ntby_tr_pbmn") if "frgn_ntby_tr_pbmn" in row else row.get("foreign_net_krw"))
-        i_qty = _parse_int(row.get("orgn_ntby_qty") if "orgn_ntby_qty" in row else row.get("inst_net_qty"))
-        i_krw = _parse_int(row.get("orgn_ntby_tr_pbmn") if "orgn_ntby_tr_pbmn" in row else row.get("inst_net_krw"))
+        f_krw = _parse_int(
+            row.get("frgn_ntby_tr_pbmn")
+            if "frgn_ntby_tr_pbmn" in row
+            else (row.get("foreign_net_value_krw") if "foreign_net_value_krw" in row else row.get("foreign_net_krw"))
+        )
+        i_qty = _parse_int(
+            row.get("orgn_ntby_qty")
+            if "orgn_ntby_qty" in row
+            else (row.get("institution_net_qty") if "institution_net_qty" in row else row.get("inst_net_qty"))
+        )
+        i_krw = _parse_int(
+            row.get("orgn_ntby_tr_pbmn")
+            if "orgn_ntby_tr_pbmn" in row
+            else (row.get("institution_net_value_krw") if "institution_net_value_krw" in row else row.get("inst_net_krw"))
+        )
         r_qty = _parse_int(row.get("prsn_ntby_qty") if "prsn_ntby_qty" in row else row.get("retail_net_qty"))
-        r_krw = _parse_int(row.get("prsn_ntby_tr_pbmn") if "prsn_ntby_tr_pbmn" in row else row.get("retail_net_krw"))
-        # KIS pbmn fields are often in million KRW on raw API; normalized rows from socket are already KRW
+        r_krw = _parse_int(
+            row.get("prsn_ntby_tr_pbmn")
+            if "prsn_ntby_tr_pbmn" in row
+            else (row.get("retail_net_value_krw") if "retail_net_value_krw" in row else row.get("retail_net_krw"))
+        )
+        # Raw KIS pbmn fields are in million KRW; normalized socket keys are already KRW
         if "frgn_ntby_tr_pbmn" in row and f_krw is not None and abs(f_krw) < 10_000_000:
             f_krw *= 1_000_000
         if "orgn_ntby_tr_pbmn" in row and i_krw is not None and abs(i_krw) < 10_000_000:
@@ -415,27 +433,47 @@ def run_daily_pit_update(
             conn, target_day, top_n=top_n, store=store, exec_socket=exec_socket, socket_caller=socket_caller
         )
         all_flow_rows: list[tuple] = []
-        for sym in flow_syms:
-            rows_s: list[tuple] | None = None
-            if flow_fetcher is not None:
+        fallback_syms: list[str] = []
+        if flow_fetcher is not None:
+            for sym in flow_syms:
                 try:
                     rows_s = flow_fetcher(sym, target_day)
                 except Exception:
                     rows_s = None
-            else:
+                if rows_s:
+                    all_flow_rows.extend(rows_s)
+                    flow_syms_ok += 1
+                else:
+                    flow_syms_err += 1
+        else:
+            for sym in flow_syms:
                 if kis_flow_supported:
                     rows_s = _fetch_kis_flow_recent(sym, target_day, market_socket=market_socket, caller=socket_caller)
-                    if rows_s is None:
-                        kis_flow_supported = False
-                if rows_s is None:
-                    rows_s = _fetch_naver_flow_recent(sym, target_day)
+                    if rows_s is not None:
+                        all_flow_rows.extend(rows_s)
+                        flow_syms_ok += 1
+                        continue
+                    kis_flow_supported = False
+                fallback_syms.append(sym)
+            if fallback_syms:
+                def _fetch_one(s: str) -> list[tuple]:
+                    res_f = _fetch_naver_flow_recent(s, target_day)
                     if pause_s > 0:
                         time.sleep(pause_s)
-            if rows_s:
-                all_flow_rows.extend(rows_s)
-                flow_syms_ok += 1
-            else:
-                flow_syms_err += 1
+                    return res_f
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    futs = {pool.submit(_fetch_one, s): s for s in fallback_syms}
+                    for fut in as_completed(futs):
+                        try:
+                            rows_f = fut.result()
+                        except Exception:
+                            rows_f = []
+                        if rows_f:
+                            all_flow_rows.extend(rows_f)
+                            flow_syms_ok += 1
+                        else:
+                            flow_syms_err += 1
 
         if all_flow_rows:
             conn.executemany(

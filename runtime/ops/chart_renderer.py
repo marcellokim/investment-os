@@ -56,7 +56,10 @@ from matplotlib.patches import Rectangle
 
 payload = json.loads(sys.stdin.read())
 out_path = Path(payload["output_path"])
-bars = payload["bars"]
+bars_full = payload["bars"]
+display_n = int(payload.get("display_bars") or len(bars_full))
+bars = bars_full[-display_n:] if len(bars_full) > display_n else bars_full
+offset = len(bars_full) - len(bars)
 flows = payload.get("flows") or []
 levels = payload.get("levels") or {}
 badges = payload.get("badges") or {}
@@ -87,7 +90,7 @@ SMA60 = "#A78BFA"
 SMA120 = "#FB923C"
 
 fig = plt.figure(figsize=(8.0, 7.2), dpi=150, facecolor=BG)
-gs = fig.add_gridspec(3, 1, height_ratios=[56, 18, 26], hspace=0.10, left=0.09, right=0.83, top=0.85, bottom=0.09)
+gs = fig.add_gridspec(3, 1, height_ratios=[56, 18, 26], hspace=0.10, left=0.09, right=0.83, top=0.81, bottom=0.09)
 ax_p = fig.add_subplot(gs[0], facecolor=PANEL)
 ax_v = fig.add_subplot(gs[1], sharex=ax_p, facecolor=PANEL)
 ax_f = fig.add_subplot(gs[2], sharex=ax_p, facecolor=PANEL)
@@ -143,8 +146,10 @@ for i in xs:
     is_climax = (v20[i] is not None and v20[i] > 0 and vols[i] >= v20[i] * 2.8)
     ax_v.bar(i, vols[i], width=0.62, color=("#FACC15" if is_climax else color), alpha=(0.95 if is_climax else 0.65), zorder=3)
 
+full_closes = [float(b["close"]) for b in bars_full]
 for win, col, lbl in ((5, SMA5, "5선"), (20, SMA20, "20선"), (60, SMA60, "60선"), (120, SMA120, "120선")):
-    vals = sma(closes, win)
+    vals_full = sma(full_closes, win)
+    vals = vals_full[offset:]
     vx = [i for i, v in enumerate(vals) if v is not None]
     vy = [v for v in vals if v is not None]
     if len(vx) >= 2:
@@ -234,9 +239,9 @@ ax_f.set_xticks(tick_pos)
 ax_f.set_xticklabels([days[i] for i in tick_pos], color=DIM, fontsize=8)
 
 ax_p.legend(loc="upper left", frameon=False, fontsize=7.5, labelcolor=TXT, ncol=4)
-fig.text(0.09, 0.945, title, color=TXT, fontsize=14, fontweight="bold", va="top")
+fig.text(0.09, 0.960, title, color=TXT, fontsize=13.5, fontweight="bold", va="top")
 if subtitle:
-    fig.text(0.09, 0.903, subtitle, color=DIM, fontsize=9.5, va="top")
+    fig.text(0.09, 0.916, subtitle, color=DIM, fontsize=9.2, va="top")
 
 badge_parts = []
 if badges.get("mtf"):
@@ -248,8 +253,8 @@ if badges.get("ml"):
 if badges.get("flow"):
     badge_parts.append(str(badges["flow"]))
 if badge_parts:
-    fig.text(0.97, 0.942, "  |  ".join(badge_parts), color="#4ECDC4", fontsize=8.0,
-             ha="right", va="top", bbox=dict(boxstyle="round,pad=0.35", facecolor="#132623", edgecolor="#2E6F5E", lw=0.9))
+    fig.text(0.09, 0.872, "  |  ".join(badge_parts), color="#4ECDC4", fontsize=7.9,
+             ha="left", va="top", bbox=dict(boxstyle="round,pad=0.32", facecolor="#132623", edgecolor="#2E6F5E", lw=0.9))
 
 fig.text(0.09, 0.022, f"{watermark} · 패널3: {'외국인·기관 누적순매수' if panel3_mode == 'investor_flow' else 'RSI(14)'}", color="#5D7D75", fontsize=8)
 out_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -314,7 +319,7 @@ def _load_symbol_chart_bundle(
                        WHERE symbol = ? AND day <= ? AND state = 'traded' AND close IS NOT NULL AND close > 0
                        ORDER BY day DESC
                        LIMIT ?""",
-                    (sym, eff_day, max(20, int(bars_limit))),
+                    (sym, eff_day, max(180, int(bars_limit) + 120)),
                 ).fetchall()
                 bars = [dict(r) for r in reversed(rows)]
                 flows = load_investor_flow_as_of(conn, sym, eff_day, lookback=max(20, int(bars_limit)))
@@ -370,11 +375,12 @@ def render_symbol_chart_png(
         i5 = sum(int(r.get("inst_net_krw") or 0) for r in flows[-5:]) / 1e8
         eff_badges["flow"] = f"외인{f5:+.0f}억/기관{i5:+.0f}억"
 
-    last_close = float(bars[-1]["close"])
-    prev_close = float(bars[-2]["close"]) if len(bars) >= 2 and float(bars[-2]["close"]) > 0 else last_close
+    disp_bars = bars[-int(bars_limit):] if len(bars) > int(bars_limit) else bars
+    last_close = float(disp_bars[-1]["close"])
+    prev_close = float(disp_bars[-2]["close"]) if len(disp_bars) >= 2 and float(disp_bars[-2]["close"]) > 0 else last_close
     chg_pct = ((last_close / prev_close) - 1.0) * 100.0 if prev_close > 0 else 0.0
     title = f"{name} ({sym})  {int(round(last_close)):,}원 ({chg_pct:+.2f}%)"
-    subtitle = f"기준일 {eff_day} · 최근 {len(bars)}거래일 캔들 · 12구간 매물대(PBV)"
+    subtitle = f"기준일 {eff_day} · 최근 {len(disp_bars)}거래일 캔들 · 12구간 매물대(PBV) · 5/20/60/120선"
 
     py_bin = Path(venv_python) if venv_python is not None else DEFAULT_VENV_PYTHON
     if not py_bin.is_file():
@@ -387,6 +393,7 @@ def render_symbol_chart_png(
         "title": title,
         "subtitle": subtitle,
         "bars": bars,
+        "display_bars": int(bars_limit),
         "flows": flows,
         "levels": eff_levels,
         "badges": eff_badges,

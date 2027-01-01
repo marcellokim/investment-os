@@ -177,7 +177,7 @@ class SelfVerifyLabTests(unittest.TestCase):
     def test_l9_parity_and_algolab_gate_and_deep_redline(self) -> None:
         l9 = run_l9_ir_parity_and_algolab()
         self.assertEqual(l9["status"], "PASS", l9.get("failures"))
-        self.assertEqual(l9["checks_run"], 6)
+        self.assertEqual(l9["checks_run"], 11)
         self.assertTrue(l9["redlines"]["ir_parity_and_algolab_verified"])
         self.assertFalse(l9["order_authorized"])
 

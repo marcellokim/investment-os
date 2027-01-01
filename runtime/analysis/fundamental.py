@@ -501,13 +501,17 @@ def analyze_symbol_fundamentals_from_pit(
     events: list[dict[str, Any]] | None = None,
     as_of_kst: str | None = None,
     registry: dict[str, Any] | None = None,
+    conn=None,
+    precomputed_peer_medians: dict[str, dict[str, float | None]] | None = None,
+    max_day_on_cutoff: str | None = None,
 ) -> AnalysisEnvelope:
     """Read strictly PIT data from SQLite read-only connection and evaluate fundamentals."""
     ts = as_of_kst or _now_kst()
     reg = registry if isinstance(registry, dict) else load_calibrated_registry()
     cal_ver = str(reg.get("version") or "v0-uncalibrated")
-    conn = open_readonly(db_path)
-    if conn is None:
+    owns_conn = conn is None
+    eff_conn = conn if conn is not None else open_readonly(db_path)
+    if eff_conn is None:
         return make_unknown_envelope(
             "fundamental",
             as_of_kst=ts,
@@ -518,9 +522,16 @@ def analyze_symbol_fundamentals_from_pit(
             calibrated_version=cal_ver,
         )
     try:
-        payload = load_fundamental_inputs_as_of(conn, symbol, data_cutoff)
+        payload = load_fundamental_inputs_as_of(
+            eff_conn,
+            symbol,
+            data_cutoff,
+            precomputed_peer_medians=precomputed_peer_medians,
+            max_day_on_cutoff=max_day_on_cutoff,
+        )
     finally:
-        conn.close()
+        if owns_conn:
+            eff_conn.close()
     return analyze_symbol_fundamentals(
         symbol,
         payload,

@@ -150,7 +150,7 @@ class V23TelegramUXTests(unittest.TestCase):
         self.assertIn("## 4. 종목별 심층 리서치 노트", c_prom["detail_markdown"])
         self.assertIn("| 구분 | 종목(코드) | 시장 |", c_prom["detail_markdown"])
         self.assertNotIn("SK하이닉스", c_prom["html_text"])
-        self.assertIn("예수금 부족", c_prom["html_text"])
+        self.assertIn("1주 가격 &gt; 예수금", c_prom["html_text"])
         self.assertNotIn("연구자본", c_prom["html_text"])
         self.assertNotIn("연구자본", c_prom["detail_markdown"])
         flat_cb2 = [b["callback_data"] for row in c_prom["inline_buttons"] for b in row]
@@ -226,8 +226,8 @@ class V23TelegramUXTests(unittest.TestCase):
             self.assertTrue(plugin._is_authorized("123456", "123456", allowed))
             self.assertFalse(plugin._is_authorized("999999", "999999", allowed))
 
-            # Natural language edit parser
-            parsed = plugin._parse_edit_text("리스크 1.0%로 바꿔주고 손절 165,000원")
+            # Natural language edit parser (% converts via 1R=1.5%)
+            parsed = plugin._parse_edit_text("리스크 1.5%로 바꿔주고 손절 165,000원")
             self.assertEqual(parsed["risk_r"], 1.0)
             self.assertEqual(parsed["stop_price_krw"], 165_000)
 

@@ -35,18 +35,18 @@ Follow canonical rules in `docs/02_INVESTMENT_PLAYBOOK.md`, `docs/03_INFRASTRUCT
    - `run_post_close_review(day, symbols, store)`: Closing indices + Gate D balance/fills reconciliation review draft (with Telegram `.md` bundle support).
    - `read_account_balance()` / `read_daily_fills(start_date, end_date)`: Direct `account-read-only` socket reads (CANO/PII scrubbed, zero order capability).
 
-8. **MNF 3대 분석 축 & 3-스크린 미시구조 (v2.2, `order_authorized: false`):**
-   - `get_calibrated_analysis_registry()`: Returns `runtime/analysis/calibrated_registry.json` (`v2.2-5y-pit-2026-12-29`, `T32+weekly_mtf` promoted to `routing_025r_10r`, standalone 33 techniques `REPORT_ONLY`).
-   - `analyze_market_regime(data_cutoff, db_path)`: Evaluates `MNF-MKT-001~035` market regime against the 5y PIT store (FRED 12 + ECOS 6 + KRX breadth/indices).
+8. **MNF 3대 분석 축 & 3-스크린 미시구조 (v2.9, `order_authorized: false`):**
+   - `get_calibrated_analysis_registry()`: Returns `runtime/analysis/calibrated_registry.json` (`v2.7-10y-pit-2026-12-29`, 4 promoted strategies: `SWING_IB2_PIVOT+weekly_mtf+ks11_sma60` [1.0R/3], `SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25` [0.25R/2], `T34+weekly_mtf+ks11_sma60+ml_veto_bot25` [0.25R/2], `SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35` [0.25R/2], plus `M1_gap_2.5pct` entry guard).
+   - `analyze_market_regime(data_cutoff, db_path)`: Evaluates `MNF-MKT-001~035` market regime against the 10y survivorship-free PIT store (FRED 12 + ECOS 6 + KRX breadth/indices).
    - `analyze_symbol_fundamentals(symbol, data_cutoff, db_path)`: Evaluates `MNF-FND-001~031` OpenDART PIT hard gates (with financial holding company fallback).
-   - `analyze_symbol_technicals(symbol, data_cutoff, db_path)`: Evaluates 33 MNF techniques (`T01..T33` + 3 swing complements), `T18`/`T24` dedup, confirmed ISO weekly MTF (`MTF_CONFLICT_WAIT`), and breakout/pullback checklists.
+   - `analyze_symbol_technicals(symbol, data_cutoff, db_path)`: Evaluates 38 MNF techniques (`T01..T38` + 9 swing complements), `T18`/`T24` dedup, confirmed ISO weekly MTF (`MTF_CONFLICT_WAIT`), and breakout/pullback checklists.
    - `inspect_ws_triangle(...)`: Checks 3-screen WS ring buffer microstructure (opening settle vs fake gap, spoof wall filter, unapproved intraday discovery `HARD_VETO`/`BLOCK`, `TRIANGLE_MISMATCH_WAIT`).
 
-9. **텔레그램 원툴 1-샷 애널리스트 UX 도구 (v2.3, `order_authorized: false`):**
-   - `inspect_symbol_card(query, data_cutoff, render_chart)`: Resolves Korean name/alias (`하이닉스`→`000660`), runs live quote + fundamentals + 33 techniques/MTF + dark 2-panel PNG chart, and queues `[📝 계획 초안]` / `[🔍 상세 근거]` buttons.
-   - `prepare_plan_card(query, risk_r, ...)`: Single-tier (`0.5R`) draft sized strictly to live Gate D cash, registers `plan_freeze` action, queues confirmation buttons.
-   - `get_daily_executive_brief(phase, day)`: One-shot executive brief (holdings + strict promoted `T32+weekly_mtf` + zero-day references + Top 1-3 charts + buttons).
-   - `manage_ux_action(action, ...)`: Handles `revise_active`, `confirm_freeze`, `confirm_review`, `cancel`, `backlog_accept`, `backlog_reject`.
+9. **텔레그램 원툴 1-샷 애널리스트 UX 도구 (v2.9, `order_authorized: false`):**
+   - `inspect_symbol_card(query, data_cutoff, render_chart)`: Resolves Korean name/alias (`하이닉스`→`000660`), runs live quote + fundamentals + 38 techniques/MTF + dark 3-panel PNG chart, and queues `[📝 계획 초안]` / `[🔍 상세 근거]` buttons.
+   - `prepare_plan_card(query, risk_r=None, ...)`: Always leave `risk_r=None` unless user specifies an explicit override so `0.25R` exploratory caps and `0.5x` emergency brake apply automatically. Registers multi-day `active_plans.json`, attaches 2-line AI counter-thesis + strategy rationale + `cancel_above_open_krw` gap guard.
+   - `get_daily_executive_brief(phase, day)`: One-shot executive brief (`08:30` pre-open / `16:15` dual-blind post-close after `16:05` PIT update) with 30-day forward-observation counter (`2027-01-04`~), emergency brake banner, and `[😴 오늘 휴식]` / `[🔔 휴식 취소]` toggle.
+   - `manage_ux_action(action, ...)`: Handles `revise_active` (1-way guard: blocks stop lowering & size increase only), `confirm_freeze`, `confirm_review` (mirrors to weekly review feed), `rest_day`, `cancel`, `backlog_accept`, `backlog_reject`.
 
 ## Mandatory Guardrails
 

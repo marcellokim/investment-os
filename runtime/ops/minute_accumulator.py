@@ -283,7 +283,21 @@ def main(argv=None) -> int:
     parser.add_argument("--symbols", nargs="*", default=None)
     parser.add_argument("--env-file", type=Path, default=mnf_ingest.DEFAULT_USER_ENV)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--force-holiday", action="store_true")
     args = parser.parse_args(argv)
+
+    if not args.force_holiday:
+        from runtime.ops import ux_state
+        is_open, reason = ux_state.is_krx_open_day(args.day)
+        if not is_open:
+            print(json.dumps({
+                "status": "market_closed_silent",
+                "holiday_silent": True,
+                "day": args.day,
+                "reason": reason,
+                "order_authorized": False,
+            }, ensure_ascii=False, indent=2))
+            return 0
 
     result = archive_minute_bars(
         args.day,
@@ -296,7 +310,7 @@ def main(argv=None) -> int:
         env_file=args.env_file,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result["status"] in {"ok", "partial", "dry_run"} else 1
+    return 0 if result["status"] in {"ok", "partial", "dry_run", "market_closed_silent"} else 1
 
 
 if __name__ == "__main__":

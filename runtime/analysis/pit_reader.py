@@ -13,7 +13,9 @@ import sqlite3
 from typing import Any
 
 DEFAULT_PIT_DB = Path(__file__).resolve().parents[2] / ".local" / "datasets" / "krx-pit-5y" / "pit.sqlite3"
+DEFAULT_DAILY_ML_DIR = Path(__file__).resolve().parents[2] / ".local" / "daily" / "ml_scores"
 DEFAULT_INDEX_CODES: tuple[str, ...] = ("KS11", "KQ11", "US500", "IXIC", "SOXX")
+_ML_JSON_CACHE: dict[str, tuple[int, dict[str, dict[str, Any]]]] = {}
 
 
 def _validate_day(value: str) -> str:
@@ -250,6 +252,9 @@ def load_fundamental_inputs_as_of(
     conn: sqlite3.Connection,
     symbol: str,
     data_cutoff: str,
+    *,
+    precomputed_peer_medians: dict[str, dict[str, float | None]] | None = None,
+    max_day_on_cutoff: str | None = None,
 ) -> dict[str, Any]:
     """Load strictly PIT symbol meta, financials (`rcept_dt <= cutoff`), dilution events, and peer medians."""
     cutoff = _validate_day(data_cutoff)
@@ -285,7 +290,9 @@ def load_fundamental_inputs_as_of(
 
     # Peer median multiples (annual/latest filing with rcept_dt <= cutoff, same sector_name)
     peer_medians: dict[str, float | None] = {"per": None, "pbr": None, "psr": None, "peer_count": None}
-    if meta and meta.get("sector_name"):
+    if meta and meta.get("sector_name") and isinstance(precomputed_peer_medians, dict) and meta["sector_name"] in precomputed_peer_medians:
+        peer_medians = dict(precomputed_peer_medians[meta["sector_name"]])
+    elif meta and meta.get("sector_name"):
         peer_rows = conn.execute(
             """SELECT p.symbol, d.mktcap_krw, f.net_income, f.total_equity, f.revenue
                FROM symbols_meta p
@@ -328,9 +335,9 @@ def load_fundamental_inputs_as_of(
         }
 
     # Distinguish actual delisted-as-of-cutoff from symbols still active on cutoff day
-    max_day_on_cutoff = latest_trading_day(conn, on_or_before=cutoff)
-    if meta is not None and max_day_on_cutoff is not None:
-        meta["is_delisted_as_of_cutoff"] = bool(meta["last_seen_day"] and meta["last_seen_day"] < max_day_on_cutoff)
+    eff_max_day = max_day_on_cutoff if max_day_on_cutoff is not None else latest_trading_day(conn, on_or_before=cutoff)
+    if meta is not None and eff_max_day is not None:
+        meta["is_delisted_as_of_cutoff"] = bool(meta["last_seen_day"] and meta["last_seen_day"] < eff_max_day)
 
     return {
         "symbol": symbol,
@@ -431,13 +438,77 @@ def load_investor_flow_as_of(
     return [dict(r) for r in reversed(rows)]
 
 
+def _load_latest_ml_json_as_of(
+    data_cutoff: str,
+    *,
+    ml_dir: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Load latest causal daily ML JSON snapshot (`day <= data_cutoff`), cached by mtime."""
+    target_dir = Path(ml_dir) if ml_dir is not None else DEFAULT_DAILY_ML_DIR
+    if not target_dir.is_dir():
+        return {}
+    cands = sorted(
+        (p for p in target_dir.glob("*.json") if len(p.stem) == 10 and p.stem <= data_cutoff),
+        key=lambda p: p.stem,
+        reverse=True,
+    )
+    if not cands:
+        return {}
+    best = cands[0]
+    try:
+        import json
+        mtime = best.stat().st_mtime_ns
+        key = str(best.resolve())
+        cached = _ML_JSON_CACHE.get(key)
+        if cached and cached[0] == mtime:
+            return cached[1]
+        raw = json.loads(best.read_text(encoding="utf-8"))
+        rows = raw.get("rows") or raw.get("scores") or []
+        ver = str(raw.get("model_version") or "lgbm_reg_v25")
+        out: dict[str, dict[str, Any]] = {}
+        if isinstance(rows, list):
+            for r in rows:
+                if not isinstance(r, dict) or not r.get("symbol"):
+                    continue
+                sym = str(r["symbol"])
+                out[sym] = {
+                    "day": str(r.get("day") or best.stem),
+                    "symbol": sym,
+                    "score": float(r.get("score") or 0.0),
+                    "percentile": float(r.get("percentile") or 50.0),
+                    "decile": int(r.get("decile") or 5),
+                    "overheated_warn": int(bool(r.get("overheated_warn"))),
+                    "model_version": str(r.get("model_version") or ver),
+                }
+        elif isinstance(rows, dict):
+            for sym, r in rows.items():
+                if isinstance(r, dict):
+                    out[str(sym)] = {
+                        "day": str(r.get("day") or best.stem),
+                        "symbol": str(sym),
+                        "score": float(r.get("score") or 0.0),
+                        "percentile": float(r.get("percentile") or 50.0),
+                        "decile": int(r.get("decile") or 5),
+                        "overheated_warn": int(bool(r.get("overheated_warn"))),
+                        "model_version": str(r.get("model_version") or ver),
+                    }
+        _ML_JSON_CACHE.clear()
+        _ML_JSON_CACHE[key] = (mtime, out)
+        return out
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
 def load_ml_score_as_of(
     conn: sqlite3.Connection,
     symbol: str,
     data_cutoff: str,
+    *,
+    daily_ml_dir: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Load latest causal ML cross-sectional score (`day <= data_cutoff`), preferring `lgbm_reg_v25`."""
+    """Load latest causal ML cross-sectional score (`day <= data_cutoff`), SQLite + JSON fallback."""
     cutoff = _validate_day(data_cutoff)
+    sql_row: dict[str, Any] | None = None
     try:
         row = conn.execute(
             """SELECT day, symbol, score, percentile, decile, overheated_warn, model_version
@@ -448,9 +519,122 @@ def load_ml_score_as_of(
                LIMIT 1""",
             (symbol, cutoff),
         ).fetchone()
+        if row:
+            sql_row = dict(row)
     except sqlite3.OperationalError:
-        return None
-    return dict(row) if row else None
+        sql_row = None
+
+    json_map = _load_latest_ml_json_as_of(cutoff, ml_dir=daily_ml_dir)
+    json_row = json_map.get(symbol)
+    if json_row and (sql_row is None or str(json_row["day"]) > str(sql_row["day"])):
+        return json_row
+    return sql_row
+
+
+def load_bulk_sector_peer_medians_as_of(
+    conn: sqlite3.Connection,
+    data_cutoff: str,
+) -> dict[str, dict[str, float | None]]:
+    """Compute peer median multiples for ALL sectors in ONE query (avoids 120x window scans)."""
+    cutoff = _validate_day(data_cutoff)
+    out: dict[str, dict[str, float | None]] = {}
+    try:
+        max_d = latest_trading_day(conn, on_or_before=cutoff)
+        if not max_d:
+            return out
+        rows = conn.execute(
+            """SELECT p.sector_name, d.mktcap_krw, f.net_income, f.total_equity, f.revenue
+               FROM symbols_meta p
+               JOIN (
+                   SELECT symbol, mktcap_krw FROM daily_ohlcv WHERE day = ? AND mktcap_krw > 0
+               ) d ON d.symbol = p.symbol
+               JOIN (
+                   SELECT symbol, net_income, total_equity, revenue,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY symbol
+                              ORDER BY bsns_year DESC, reprt_code DESC, rcept_dt DESC
+                          ) AS rn
+                   FROM financials_pit
+                   WHERE rcept_dt <= ? AND reprt_code = '11011'
+               ) f ON f.symbol = p.symbol AND f.rn = 1
+               WHERE COALESCE(p.sector_name, '') != ''""",
+            (max_d, cutoff),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return out
+
+    buckets: dict[str, dict[str, Any]] = {}
+    for pr in rows:
+        sec = str(pr["sector_name"])
+        b = buckets.setdefault(sec, {"pers": [], "pbrs": [], "psrs": [], "cnt": 0})
+        b["cnt"] += 1
+        m = _compute_symbol_multiples(
+            float(pr["mktcap_krw"]) if pr["mktcap_krw"] is not None else None,
+            {"net_income": pr["net_income"], "total_equity": pr["total_equity"], "revenue": pr["revenue"]},
+        )
+        if m["per"] is not None and 0 < m["per"] < 200:
+            b["pers"].append(m["per"])
+        if m["pbr"] is not None and 0 < m["pbr"] < 50:
+            b["pbrs"].append(m["pbr"])
+        if m["psr"] is not None and 0 < m["psr"] < 50:
+            b["psrs"].append(m["psr"])
+    for sec, b in buckets.items():
+        out[sec] = {
+            "per": _median(b["pers"]),
+            "pbr": _median(b["pbrs"]),
+            "psr": _median(b["psrs"]),
+            "peer_count": b["cnt"],
+        }
+    return out
+
+
+def load_bulk_symbol_bars_as_of(
+    conn: sqlite3.Connection,
+    symbols: list[str],
+    data_cutoff: str,
+    *,
+    lookback: int = 260,
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Load split-adjusted bars for many symbols + KS11 index bars in 2 queries."""
+    cutoff = _validate_day(data_cutoff)
+    if not symbols:
+        return {}, []
+    from datetime import timedelta
+    start_iso = (date.fromisoformat(cutoff) - timedelta(days=int(lookback * 1.8) + 30)).isoformat()
+    placeholders = ",".join("?" for _ in symbols)
+    by_sym: dict[str, list[dict[str, Any]]] = {s: [] for s in symbols}
+    rows = conn.execute(
+        f"""SELECT symbol, day, adj_open, adj_high, adj_low, adj_close, volume, turnover_krw
+            FROM daily_ohlcv
+            WHERE symbol IN ({placeholders}) AND day <= ? AND day >= ?
+              AND state = 'traded' AND adj_close IS NOT NULL AND adj_close > 0
+            ORDER BY symbol ASC, day ASC""",
+        (*symbols, cutoff, start_iso),
+    ).fetchall()
+    for r in rows:
+        sym = str(r["symbol"])
+        cl = float(r["adj_close"])
+        by_sym.setdefault(sym, []).append({
+            "date": str(r["day"]),
+            "open": float(r["adj_open"]) if r["adj_open"] is not None else cl,
+            "high": float(r["adj_high"]) if r["adj_high"] is not None else cl,
+            "low": float(r["adj_low"]) if r["adj_low"] is not None else cl,
+            "close": cl,
+            "volume": float(r["volume"] or 0),
+            "turnover_krw": float(r["turnover_krw"] or 0),
+        })
+    for sym in list(by_sym.keys()):
+        if len(by_sym[sym]) > lookback:
+            by_sym[sym] = by_sym[sym][-lookback:]
+
+    idx_rows = conn.execute(
+        """SELECT day, close FROM index_ohlcv
+           WHERE index_code = 'KS11' AND day <= ? AND close > 0
+           ORDER BY day DESC LIMIT 120""",
+        (cutoff,),
+    ).fetchall()
+    idx_bars = [{"date": str(r["day"]), "close": float(r["close"])} for r in reversed(idx_rows)]
+    return by_sym, idx_bars
 
 
 def load_earnings_events_as_of(

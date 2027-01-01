@@ -105,6 +105,7 @@ def _read_daily_fills(exec_socket: str | Path, start_yyyymmdd: str, end_yyyymmdd
                 "ccld_qty": r.get("tot_ccld_qty"),
                 "rmn_qty": r.get("rmn_qty"),
                 "ord_unpr": r.get("ord_unpr"),
+                "avg_prvs": r.get("avg_prvs"),
             }
             for r in rows[:40]
             if isinstance(r, dict)
@@ -403,7 +404,9 @@ def run_pre_open_brief(
                 "notify_status": "holiday_silent_skipped",
                 "order_authorized": False,
             }
-    prior_iso = session(prior_session or previous_weekday(target_day))
+    prior_iso = session(
+        prior_session or ux_state.previous_open_day(target_day, pit_db_path=pit_db_path, market_socket=market_socket, caller=socket_caller)
+    )
     store_path = Path(store).resolve()
     account = _read_account_balance(exec_socket, caller=socket_caller)
     held_syms = [
@@ -482,22 +485,30 @@ def run_pre_open_brief(
     emergency_brake = ux_state.evaluate_emergency_brake(store_path)
     forward_test = ux_state.get_forward_test_status(store_path, target_day)
     if scan_result and scan_result.get("promoted"):
+        from concurrent.futures import ThreadPoolExecutor
         from runtime.ops import counter_thesis
-        for row in scan_result["promoted"][:5]:
+
+        prom_batch = scan_result["promoted"][:5]
+
+        def _gen_ct(row_item: dict) -> dict | None:
             try:
-                ct_res = counter_thesis.generate_counter_thesis(
-                    str(row["symbol"]),
-                    name=str(row.get("name") or row["symbol"]),
+                return counter_thesis.generate_counter_thesis(
+                    str(row_item["symbol"]),
+                    name=str(row_item.get("name") or row_item["symbol"]),
                     day_iso=prior_iso,
-                    fundamental=row.get("fundamental"),
-                    technical=row.get("technical"),
-                    structural_levels=row.get("structural_levels"),
-                    investor_flow=row.get("investor_flow"),
+                    fundamental=row_item.get("fundamental"),
+                    technical=row_item.get("technical"),
+                    structural_levels=row_item.get("structural_levels"),
+                    investor_flow=row_item.get("investor_flow"),
                     store=store_path,
                 )
-                row["counter_thesis"] = ct_res
             except Exception:
-                row["counter_thesis"] = None
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(5, len(prom_batch))) as pool:
+            ct_results = list(pool.map(_gen_ct, prom_batch))
+        for row_item, ct_res in zip(prom_batch, ct_results):
+            row_item["counter_thesis"] = ct_res
 
     report = {
         "phase": "pre_open",
@@ -526,9 +537,9 @@ def run_pre_open_brief(
 
     if executive_mode:
         name_map = ux_state.build_symbol_name_map(watch, db_path=pit_db_path)
-        # Register placeholder detail action first to obtain ID
+        # Register placeholder detail action first to obtain ID (4h TTL covers morning)
         detail_rec = ux_state.register_pending_action(
-            store_path, kind="detail_view", payload={"day": target_day, "phase": "pre_open"}, detail_text=""
+            store_path, kind="detail_view", payload={"day": target_day, "phase": "pre_open"}, detail_text="", ttl_minutes=240
         )
         exec_card = build_executive_pre_open_card(
             report,
@@ -656,13 +667,21 @@ def run_intraday_check(
     yyyymmdd = target_day.replace("-", "")
 
     frozen_plan = ux_state.load_frozen_plan_record(store_path, target_day)
+    active_plans = ux_state.load_active_plans(store_path)
+    if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
+        active_plans.setdefault(str(frozen_plan["symbol"]), frozen_plan)
     rest_today = ux_state.is_rest_day(store_path, target_day)
     if symbols is not None:
         watch = list(symbols)
     else:
         found: list[str] = []
+        for s_ap in active_plans.keys():
+            if s_ap not in found:
+                found.append(s_ap)
         if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
-            found.append(str(frozen_plan["symbol"]))
+            fps = str(frozen_plan["symbol"])
+            if fps not in found:
+                found.append(fps)
         pre_json = store_path / "daily" / target_day / "pre_open.json"
         if pre_json.is_file():
             try:
@@ -679,86 +698,93 @@ def run_intraday_check(
     fills = _read_daily_fills(exec_socket, yyyymmdd, yyyymmdd, caller=socket_caller)
     account = _read_account_balance(exec_socket, caller=socket_caller) if notify else {"status": "skipped"}
 
-    # Detect 4 exception classes
+    # Detect exception classes across ALL active multi-day swing plans & holdings
     quote_map = {q["symbol"]: q for q in quotes if q.get("status") == "ok"}
+    held_syms_live = (
+        {str(h.get("symbol") or "").strip() for h in (account.get("holdings") or []) if isinstance(h, dict) and str(h.get("symbol") or "").strip()}
+        if account.get("status") == "ok"
+        else set()
+    )
     detected_alerts: list[dict] = []
-    # 1. Holding protection alert
-    for h in (account.get("holdings") or []) if account.get("status") == "ok" else []:
-        sym = str(h.get("symbol") or "")
+    # 1. Holding protection, partial TP1 & time stop alerts (ALL held symbols with active plans)
+    for sym in sorted(held_syms_live):
         q = quote_map.get(sym)
         if not q or not q.get("price_krw"):
             continue
-        stop_px = None
-        if isinstance(frozen_plan, dict) and frozen_plan.get("symbol") == sym:
-            stop_px = frozen_plan.get("protect_stop_krw")
-        if stop_px and float(q["price_krw"]) <= float(stop_px) * 1.015:
+        px_live = float(q["price_krw"])
+        ap = active_plans.get(sym)
+        if not isinstance(ap, dict):
+            continue
+        stop_px = ap.get("protect_stop_krw")
+        if stop_px and px_live <= float(stop_px) * 1.015:
             detected_alerts.append({
                 "kind": "holding_stop",
                 "severity": "urgent",
                 "symbol": sym,
-                "state_key": "breach" if float(q["price_krw"]) <= float(stop_px) else "near",
+                "state_key": "breach" if px_live <= float(stop_px) else "near",
                 "price_krw": q["price_krw"],
-                "message": f"보호선 {int(stop_px):,}원 대비 {'이탈' if float(q['price_krw']) <= float(stop_px) else '1.5% 이내 접근'}",
+                "message": f"보호선 {int(stop_px):,}원 대비 {'이탈' if px_live <= float(stop_px) else '1.5% 이내 접근'}",
             })
-    # 2. Frozen plan entry trigger / over-gap cancel (M1)
-    if isinstance(frozen_plan, dict) and frozen_plan.get("symbol"):
-        fp_sym = str(frozen_plan["symbol"])
-        q = quote_map.get(fp_sym)
-        cap = frozen_plan.get("entry_cap_krw")
-        stop_px = frozen_plan.get("protect_stop_krw")
-        gap_cap = frozen_plan.get("cancel_above_open_krw")
-        if not rest_today and q and q.get("price_krw") and gap_cap and float(q["price_krw"]) > float(gap_cap) and "0900" <= hhmm <= "0945":
+        tp1_px = ap.get("partial_tp1_krw")
+        if tp1_px and px_live >= float(tp1_px):
             detected_alerts.append({
-                "kind": "over_gap_cancel",
+                "kind": "partial_tp1_hit",
                 "severity": "urgent",
-                "symbol": fp_sym,
-                "state_key": f"gap_over:{int(gap_cap)}",
+                "symbol": sym,
+                "state_key": f"tp1:{int(tp1_px)}",
                 "price_krw": q["price_krw"],
-                "message": f"아침 갭 상한 {int(gap_cap):,}원 초과 · 추격 매수 취소 권장",
+                "message": f"1차 반매도 목표 {int(tp1_px):,}원 도달 · 절반 익절 및 본전 손절 상향 검토",
             })
-        elif not rest_today and q and q.get("price_krw") and cap and stop_px:
+        ts_bars = ap.get("time_stop_bars")
+        plan_day = str(ap.get("day") or "")
+        cap_ap = ap.get("entry_cap_krw")
+        if ts_bars and plan_day and cap_ap and px_live < float(cap_ap) * 1.005:
+            try:
+                d0 = date.fromisoformat(plan_day)
+                d1 = date.fromisoformat(target_day)
+                wkdays = sum(1 for i in range(1, (d1 - d0).days + 1) if (d0 + timedelta(days=i)).weekday() < 5)
+                if wkdays >= int(ts_bars):
+                    detected_alerts.append({
+                        "kind": "time_stop_due",
+                        "severity": "info",
+                        "symbol": sym,
+                        "state_key": f"tstop:{int(ts_bars)}",
+                        "price_krw": q["price_krw"],
+                        "message": f"시간 손절 기한({int(ts_bars)}거래일) 도래 · 무반응 정리 검토",
+                    })
+            except ValueError:
+                pass
+
+    # 2. Entry trigger / over-gap cancel (M1) — strictly skip already-held symbols & rest days
+    if not rest_today:
+        for ap_sym, ap in active_plans.items():
+            if ap_sym in held_syms_live:
+                continue
+            q = quote_map.get(ap_sym)
+            if not q or not q.get("price_krw"):
+                continue
+            cap = ap.get("entry_cap_krw")
+            stop_px = ap.get("protect_stop_krw")
+            gap_cap = ap.get("cancel_above_open_krw")
             px = float(q["price_krw"])
-            if float(stop_px) < px <= float(cap):
+            if gap_cap and px > float(gap_cap) and "0900" <= hhmm <= "0945":
+                detected_alerts.append({
+                    "kind": "over_gap_cancel",
+                    "severity": "urgent",
+                    "symbol": ap_sym,
+                    "state_key": f"gap_over:{int(gap_cap)}",
+                    "price_krw": q["price_krw"],
+                    "message": f"아침 갭 상한 {int(gap_cap):,}원 초과 · 추격 매수 취소 권장",
+                })
+            elif cap and stop_px and float(stop_px) < px <= float(cap):
                 detected_alerts.append({
                     "kind": "entry_trigger",
                     "severity": "urgent",
-                    "symbol": fp_sym,
+                    "symbol": ap_sym,
                     "state_key": f"in_zone:{int(cap)}",
                     "price_krw": q["price_krw"],
                     "message": f"고정 진입 상한 {int(cap):,}원 이하 진입 구간 진입",
                 })
-        # Optional M2 partial TP1 & M3 time stop alerts (when present in frozen plan for held symbol)
-        held_syms_live = {str(h.get("symbol") or "") for h in (account.get("holdings") or [])} if account.get("status") == "ok" else set()
-        if fp_sym in held_syms_live and q and q.get("price_krw"):
-            px_live = float(q["price_krw"])
-            tp1_px = frozen_plan.get("partial_tp1_krw")
-            if tp1_px and px_live >= float(tp1_px):
-                detected_alerts.append({
-                    "kind": "partial_tp1_hit",
-                    "severity": "urgent",
-                    "symbol": fp_sym,
-                    "state_key": f"tp1:{int(tp1_px)}",
-                    "price_krw": q["price_krw"],
-                    "message": f"1차 반매도 목표 {int(tp1_px):,}원 도달 · 절반 익절 및 본전 손절 상향 검토",
-                })
-            ts_bars = frozen_plan.get("time_stop_bars")
-            plan_day = str(frozen_plan.get("day") or "")
-            if ts_bars and plan_day and cap and px_live < float(cap) * 1.005:
-                try:
-                    d0 = date.fromisoformat(plan_day)
-                    d1 = date.fromisoformat(target_day)
-                    wkdays = sum(1 for i in range(1, (d1 - d0).days + 1) if (d0 + timedelta(days=i)).weekday() < 5)
-                    if wkdays >= int(ts_bars):
-                        detected_alerts.append({
-                            "kind": "time_stop_due",
-                            "severity": "info",
-                            "symbol": fp_sym,
-                            "state_key": f"tstop:{int(ts_bars)}",
-                            "price_krw": q["price_krw"],
-                            "message": f"시간 손절 기한({int(ts_bars)}거래일) 도래 · 무반응 정리 검토",
-                        })
-                except ValueError:
-                    pass
     # 3. VI alerts (info / silent)
     for q in quotes:
         if q.get("vi_active"):
@@ -818,15 +844,16 @@ def run_intraday_check(
                     ).to_dict()
                 except (OSError, ValueError, RuntimeError, TypeError):
                     ws_tri = None
-            sym_fp = frozen_plan if (isinstance(frozen_plan, dict) and frozen_plan.get("symbol") == sym) else None
+            sym_fp = active_plans.get(sym) if sym else None
             action_rec = ux_state.register_pending_action(
                 store_path,
                 kind="intraday_alert",
                 symbol=sym,
                 payload={"day": target_day, **ev},
+                ttl_minutes=240,
             )
             detail_rec = ux_state.register_pending_action(
-                store_path, kind="detail_view", symbol=sym, payload={"day": target_day, **ev}, detail_text=""
+                store_path, kind="detail_view", symbol=sym, payload={"day": target_day, **ev}, detail_text="", ttl_minutes=240
             )
             card = build_executive_intraday_alert_card(
                 ev,
@@ -962,8 +989,14 @@ def run_post_close_review(
             market_env, sym_analyses = None, []
 
     frozen_plan = ux_state.load_frozen_plan_record(store_path, target_day)
+    active_plans = ux_state.load_active_plans(store_path)
     reconcile = ux_state.reconcile_post_close_fills(
-        store_path, day_iso=target_day, account=account, daily_fills=fills, frozen_plan=frozen_plan,
+        store_path,
+        day_iso=target_day,
+        account=account,
+        daily_fills=fills,
+        frozen_plan=frozen_plan,
+        active_plans=active_plans,
     )
     emergency_brake = ux_state.evaluate_emergency_brake(store_path)
     rest_today = ux_state.is_rest_day(store_path, target_day)

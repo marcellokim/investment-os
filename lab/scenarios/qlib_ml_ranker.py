@@ -595,11 +595,36 @@ def score_day(
     preds = booster.predict(data["X"][t, idx_s, :n_f])
     recs = _cross_sectional_rank_records(eff_day, data["symbols"], idx_s, preds)
     out_file = _write_daily_json(eff_day, recs, daily_dir)
+    # Also persist daily scores into pit.sqlite3 so pit_reader & scanner stay in sync
+    db_upserted = 0
+    if db_path.is_file() and recs:
+        try:
+            wconn = sqlite3.connect(str(db_path.resolve()), timeout=30.0)
+            wconn.execute("PRAGMA journal_mode=WAL")
+            ensure_ml_table(wconn)
+            wconn.executemany(
+                """INSERT OR REPLACE INTO ml_rank_scores
+                   (day, symbol, score, percentile, decile, overheated_warn, model_version)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        r["day"], r["symbol"], float(r["score"]), float(r["percentile"]),
+                        int(r["decile"]), int(bool(r["overheated_warn"])), MODEL_VERSION,
+                    )
+                    for r in recs
+                ],
+            )
+            wconn.commit()
+            wconn.close()
+            db_upserted = len(recs)
+        except Exception:
+            db_upserted = 0
     return {
         "status": "ok",
         "model_version": MODEL_VERSION,
         "day": eff_day,
         "count": len(recs),
+        "db_upserted": db_upserted,
         "path": str(out_file),
         "order_authorized": False,
     }

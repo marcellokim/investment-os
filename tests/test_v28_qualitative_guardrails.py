@@ -96,7 +96,7 @@ class V28UxStateTests(unittest.TestCase):
                 daily_fills={"status": "ok", "rows": []},
                 frozen_plan=None,
             )
-            for idx, (day, px) in enumerate([("2027-01-05", 70700), ("2027-01-06", 70800), ("2027-01-07", 70900)]):
+            for idx, (day, px) in enumerate([("2027-01-05", 71400), ("2027-01-06", 71500), ("2027-01-07", 71600)]):
                 rec = ux_state.reconcile_post_close_fills(
                     store, day_iso=day,
                     account={"status": "ok", "total_eval_krw": "8400000", "holdings": [{"symbol": "000660", "eval_pnl_pct": "4.2"}]},

@@ -136,12 +136,15 @@ class HermesProfileTests(unittest.TestCase):
         self.assertIs(mnf_obs["sampling"]["enabled"], False)
 
         kis_code = mcp["kis-code"]
-        self.assertTrue(kis_code["enabled"])
+        self.assertIs(kis_code["enabled"], False)
         self.assertEqual(set(kis_code["tools"]["include"]), EXPECTED_KIS_CODE_TOOLS)
         self.assertTrue(any("lab/mcp/kis_code_mcp.py" in str(arg) for arg in kis_code["args"]))
         self.assertIs(kis_code["tools"]["resources"], False)
         self.assertIs(kis_code["tools"]["prompts"], False)
         self.assertIs(kis_code["sampling"]["enabled"], False)
+
+        self.assertIs(mcp["kis-strategy"]["enabled"], False)
+        self.assertIs(mcp["kis-research"]["enabled"], False)
 
         self.assertEqual(len(mcp["kis-market"]["tools"]["include"]), 12)
         self.assertEqual(len(mcp["kis-strategy"]["tools"]["include"]), 4)

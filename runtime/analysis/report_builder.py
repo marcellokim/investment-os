@@ -937,8 +937,11 @@ def build_executive_pre_open_card(
     except (ValueError, TypeError):
         real_cash = 0
 
+    scan_banner = str(scan.get("market_banner") or "").strip()
     if promoted:
         icon, banner = "🟢", f"승격 후보 {len(promoted)}건"
+    elif "하락장 방어" in scan_banner or ((scan.get("ks11_bear_gate") or {}).get("active")):
+        icon, banner = "🛡️", "하락장 방어 (KOSPI < 60일선) · 신규 진입 보류"
     else:
         icon, banner = "🟡", "현금 관망 권장"
 
@@ -956,6 +959,8 @@ def build_executive_pre_open_card(
     if idx_parts:
         lines.append(" · ".join(_esc(p) for p in idx_parts))
     lines.append(f"국면: <b>{_esc(_regime_label_ko(market_envelope))}</b>")
+    if (scan.get("ks11_bear_gate") or {}).get("active") and promoted:
+        lines.append("<blockquote>🛡️ 하락장 방어 작동 (KOSPI &lt; 60일선) · 방어 통과 전략만 선별 표시</blockquote>")
     emergency_brake = report.get("emergency_brake") if isinstance(report.get("emergency_brake"), dict) else {}
     forward_test = report.get("forward_test") if isinstance(report.get("forward_test"), dict) else {}
     brake_mult = float(emergency_brake.get("sizing_multiplier", 1.0) or 1.0)
@@ -1006,7 +1011,14 @@ def build_executive_pre_open_card(
             use_r = round(max(0.125, base_use_r * brake_mult), 3) if brake_mult < 1.0 else base_use_r
             qty_real, _, cost_real = _calc_shares(real_cash, use_r, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
             wt_real = int(round((cost_real / real_cash) * 100.0)) if real_cash > 0 else 0
-            real_line = f"실계좌 <b>{qty_real}주</b> ({_fmt_man_short(cost_real)} · {wt_real}% · {use_r:g}R)" if qty_real > 0 else "실계좌 매수 불가 (예수금 부족)"
+            if qty_real > 0:
+                real_line = f"실계좌 <b>{qty_real}주</b> ({_fmt_man_short(cost_real)} · {wt_real}% · {use_r:g}R)"
+            elif real_cash > 0 and entry_cap > 0 and entry_cap <= real_cash:
+                wt1 = (entry_cap / real_cash) * 100.0
+                r1_loss = max(1, entry_cap - stop_px) if stop_px > 0 else 0
+                real_line = f"실계좌 <b>0주</b> (안전 한도 초과 · 참고: 1주={wt1:.1f}%, 손절 시 -{r1_loss:,}원)"
+            else:
+                real_line = "실계좌 <b>0주</b> (1주 가격 &gt; 예수금)"
             sname = _short_name(row["symbol"], names)
             p_sid = str(row.get("primary_strategy_id") or ((row.get("routing_promoted_ids") or [""])[0]))
             p_cfg = pol_map.get(p_sid) if isinstance(pol_map.get(p_sid), dict) else {}
@@ -1680,7 +1692,7 @@ def build_intraday_alert_markdown(
     kind = str(alert_event.get("kind") or "info")
     sym = str(alert_event.get("symbol") or "")
     lbl = _label(sym, symbol_names) if sym else "시장 전체"
-    severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "ws_stale"} else "info"))
+    severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "over_gap_cancel", "partial_tp1_hit", "ws_stale"} else "info"))
     sev_ko = "긴급(알림음 ON)" if severity == "urgent" else "참고(무음)"
     msg = str(alert_event.get("message") or "장중 상태 변동 감지")
     px_raw = alert_event.get("price_krw") if alert_event.get("price_krw") is not None else (quote or {}).get("price_krw")
@@ -2227,13 +2239,16 @@ def build_executive_intraday_alert_card(
     kind = str(alert_event.get("kind") or "info")
     sym = str(alert_event.get("symbol") or "")
     sname = _short_name(sym, symbol_names) if sym else "시장 전체"
-    severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "ws_stale"} else "info"))
+    severity = str(alert_event.get("severity") or ("urgent" if kind in {"holding_stop", "entry_trigger", "over_gap_cancel", "partial_tp1_hit", "ws_stale"} else "info"))
     disable_notification = severity != "urgent"
     msg = str(alert_event.get("message") or "장중 상태 변동 감지")
 
     icons = {
         "holding_stop": "🔴 보유 보호 경보",
         "entry_trigger": "🎯 진입 조건 충족",
+        "over_gap_cancel": "🚫 아침 갭상한 초과 · 매수 취소",
+        "partial_tp1_hit": "💰 1차 반매도 목표 도달",
+        "time_stop_due": "⏳ 시간 손절 기한 도래",
         "vi_alert": "🟡 VI 변동성 알림",
         "ws_stale": "🚨 실시간 시세 지연",
     }

@@ -2,7 +2,7 @@
 Description=Investment OS weekday post-close PIT DB update timer (16:05 KST)
 
 [Timer]
-OnCalendar=Mon..Fri *-*-* 16:05:00
+OnCalendar=Mon..Fri *-*-* 16:05:00 Asia/Seoul
 Persistent=false
 AccuracySec=15s
 

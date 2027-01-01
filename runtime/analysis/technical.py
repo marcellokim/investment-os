@@ -1014,13 +1014,17 @@ def analyze_symbol_technicals_from_pit(
     precomputed_sector_map: dict[str, Any] | None = None,
     earnings_context: dict[str, Any] | None = None,
     sector_context: dict[str, Any] | None = None,
+    conn=None,
+    precomputed_bars: list[dict[str, Any]] | None = None,
+    precomputed_index_bars: list[dict[str, Any]] | None = None,
 ) -> AnalysisEnvelope:
     """Read strictly PIT bars & optional earnings/sector contexts from SQLite read-only."""
     ts = as_of_kst or _now_kst()
     reg = registry if isinstance(registry, dict) else load_calibrated_registry()
     cal_ver = str(reg.get("version") or "v0-uncalibrated")
-    conn = open_readonly(db_path)
-    if conn is None:
+    owns_conn = conn is None
+    eff_conn = conn if conn is not None else open_readonly(db_path)
+    if eff_conn is None:
         return make_unknown_envelope(
             "technical",
             as_of_kst=ts,
@@ -1031,21 +1035,25 @@ def analyze_symbol_technicals_from_pit(
             calibrated_version=cal_ver,
         )
     try:
-        loaded = load_symbol_bars_as_of(conn, symbol, data_cutoff, lookback=260)
+        if precomputed_bars is not None:
+            loaded = {"bars": precomputed_bars, "index_bars": precomputed_index_bars or []}
+        else:
+            loaded = load_symbol_bars_as_of(eff_conn, symbol, data_cutoff, lookback=260)
         eff_earnings = (
             earnings_context
             if earnings_context is not None
-            else load_earnings_events_as_of(conn, symbol, data_cutoff, lookback_days=45)
+            else load_earnings_events_as_of(eff_conn, symbol, data_cutoff, lookback_days=45)
         )
         eff_sector = (
             sector_context
             if sector_context is not None
             else load_sector_rotation_context_as_of(
-                conn, symbol, data_cutoff, lookback_days=25, precomputed_map=precomputed_sector_map
+                eff_conn, symbol, data_cutoff, lookback_days=25, precomputed_map=precomputed_sector_map
             )
         )
     finally:
-        conn.close()
+        if owns_conn:
+            eff_conn.close()
 
     # Infer market_weak strictly causally from KS11 20/60 SMA
     idx_bars = loaded.get("index_bars") or []

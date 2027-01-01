@@ -1058,12 +1058,12 @@ def main() -> None:
     @mcp.tool()
     def prepare_plan_card(
         query: str,
-        risk_r: float = 0.5,
+        risk_r: float | None = None,
         stop_price_krw: int | None = None,
         entry_cap_krw: int | None = None,
         target_price_krw: int | None = None,
     ) -> dict:
-        """Build a single-tier (default 0.5R) plan draft card sized to live Gate D cash, register freeze action, and queue inline buttons."""
+        """Build a plan draft card sized to live Gate D cash & strategy/brake risk caps (keep risk_r=None unless user overrides)."""
         return prepare_plan_card_tool(
             query,
             risk_r=risk_r,
@@ -1346,6 +1346,7 @@ def prepare_plan_card_tool(
     *,
     initial_protect_stop_krw: int | None = None,
     initial_risk_r: float | None = None,
+    enqueue_ui: bool = True,
     store: Path | None = None,
     pit_db_path: Path | None = None,
     socket_caller=None,
@@ -1524,7 +1525,7 @@ def prepare_plan_card_tool(
             f'리스크: <code>{r_val}R</code> · 상한: <code>{cap_px:,}</code> · 손절: <code>{stop_px:,}</code>\n'
             '<i>주문 권한 없음 (order_authorized: false)</i>'
         ),
-        ttl_minutes=60,
+        ttl_minutes=240,
     )
     card = build_plan_draft_card(
         draft_payload,
@@ -1533,9 +1534,10 @@ def prepare_plan_card_tool(
         detail_markdown=sym_md,
     )
     ux_state.update_pending_action(target_store, rec['action_id'], detail_text=card['detail_text'])
-    ux_state.enqueue_reply_ui(
-        target_store, buttons=card['inline_buttons'], caption=f'{name}({sym}) 계획 확정',
-    )
+    if enqueue_ui:
+        ux_state.enqueue_reply_ui(
+            target_store, buttons=card['inline_buttons'], caption=f'{name}({sym}) 계획 확정',
+        )
     return {
         'status': 'ok',
         'action_id': rec['action_id'],
@@ -1659,15 +1661,14 @@ def manage_ux_action_tool(
             return {'status': 'not_found', 'reason': 'post_close_review action missing or expired', 'order_authorized': False}
         payload = dict(rec.get('payload') or {})
         adherence = 'deviation' if '이탈' in note else 'followed'
-        path = ux_state.save_post_close_review_record(
-            target_store,
-            str(payload.get('day') or datetime.now(KST).date().isoformat()),
-            {'adherence': adherence, 'note': note.strip() or payload.get('note', '')},
-        )
+        rev_day = str(payload.get('day') or datetime.now(KST).date().isoformat())
+        review_rec = {'adherence': adherence, 'note': note.strip() or payload.get('note', ''), 'is_rest_day': ux_state.is_rest_day(target_store, rev_day)}
+        path = ux_state.save_post_close_review_record(target_store, rev_day, review_rec)
+        ux_state.sync_daily_review_to_weekly_ledger(target_store, rev_day, review_rec)
         ux_state.update_pending_action(target_store, action_id, status='confirmed')
         return {
             'status': 'ok',
-            'day': str(payload.get('day') or datetime.now(KST).date().isoformat()),
+            'day': rev_day,
             'review_path': str(path),
             'outcome_reveal_html': payload.get('outcome_reveal_html', ''),
             'outcome_reveal_markdown': payload.get('outcome_reveal_markdown', ''),

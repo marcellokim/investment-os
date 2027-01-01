@@ -747,7 +747,8 @@ class Stage1RefinementP1P2Tests(unittest.TestCase):
         self.assertTrue((case.root / "mnf" / "prep" / day / "ingest.json").is_file())
 
         # 3. MCP fail-closed week_review_tool + cash-only draft_plan_tool
-        self.assertNotIn("store", inspect.signature(mnf_mcp.week_review_tool).parameters)
+        self.assertIn("store", inspect.signature(mnf_mcp.week_review_tool).parameters)
+        self.assertIsNone(inspect.signature(mnf_mcp.week_review_tool).parameters["store"].default)
         with patch.object(mnf, "now", return_value=at(day, "18:10")):
             wk = mnf_mcp.week_review_tool(day, root=case.root)
         self.assertEqual(wk["monday"], day)

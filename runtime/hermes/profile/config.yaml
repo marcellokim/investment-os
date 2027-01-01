@@ -198,7 +198,7 @@ mcp_servers:
       enabled: false
 
   kis-strategy:
-    enabled: true
+    enabled: false
     command: /usr/bin/unshare
     args:
       - -Urn
@@ -227,7 +227,7 @@ mcp_servers:
       enabled: false
 
   kis-research:
-    enabled: true
+    enabled: false
     command: /usr/bin/unshare
     args:
       - -Urn
@@ -252,7 +252,7 @@ mcp_servers:
       enabled: false
 
   kis-code:
-    enabled: true
+    enabled: false
     command: /usr/bin/env
     args:
       - -i
