@@ -16,8 +16,14 @@ from typing import Any
 
 from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
 from runtime.analysis.market_regime import analyze_market_regime_from_pit
+from runtime.analysis.params import (
+    evaluate_strategy_vetoes,
+    get_promoted_strategy_policies,
+    load_calibrated_registry,
+)
 from runtime.analysis.pit_reader import (
     DEFAULT_PIT_DB,
+    compute_daily_sector_rotation_map,
     latest_trading_day,
     load_investor_flow_as_of,
     load_ml_score_as_of,
@@ -114,9 +120,16 @@ def _evaluate_candidate_row(
     db: Path,
     conn,
     tier: str,
+    precomputed_sector_map: dict[str, Any] | None = None,
+    strategy_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
-    tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
+    try:
+        tec = analyze_symbol_technicals_from_pit(
+            sym, eff_day, db_path=db, precomputed_sector_map=precomputed_sector_map
+        ).to_dict()
+    except TypeError:
+        tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
     bar_rows = conn.execute(
         """SELECT day, open, high, low, close, volume
            FROM daily_ohlcv
@@ -167,6 +180,21 @@ def _evaluate_candidate_row(
         }
     else:
         inv_flow = None
+    routing_ids = list(ev_t.get("routing_promoted_ids") or [])
+    primary_strategy_id = ""
+    active_strategy_ids: list[str] = list(routing_ids)
+    routing_risk_cap_r: float | None = None
+    if isinstance(strategy_override, dict):
+        active_strategy_ids = list(strategy_override.get("active_strategy_ids") or routing_ids)
+        primary_strategy_id = str(strategy_override.get("primary_strategy_id") or (active_strategy_ids[0] if active_strategy_ids else ""))
+        routing_risk_cap_r = float(strategy_override.get("routing_risk_cap_r", 0.25))
+        routing_ids = active_strategy_ids
+    elif active_strategy_ids:
+        primary_strategy_id = active_strategy_ids[0]
+        matched_pols = ev_t.get("matched_strategy_policies") or []
+        if matched_pols:
+            routing_risk_cap_r = max(float(p.get("routing_risk_cap_r", 0.25)) for p in matched_pols)
+
     return {
         "symbol": sym,
         "name": str(meta.get("name") or sym),
@@ -179,7 +207,10 @@ def _evaluate_candidate_row(
         "badge": "승격 후보" if tier == "promoted" else ("내 보유" if tier == "holding" else "참고 · 관찰 전용"),
         "fundamental": fnd,
         "technical": tec,
-        "routing_promoted_ids": list(ev_t.get("routing_promoted_ids") or []),
+        "routing_promoted_ids": routing_ids,
+        "primary_strategy_id": primary_strategy_id,
+        "active_strategy_ids": active_strategy_ids,
+        "routing_risk_cap_r": routing_risk_cap_r,
         "canonical_matched_ids": list(ev_t.get("canonical_matched_ids") or []),
         "mtf_status": mtf_status,
         "structural_levels": levels,
@@ -245,10 +276,12 @@ def scan_daily_universe(
                 db=db, conn=conn, tier="holding",
             ))
 
-        # 1b. Causal KS11 >= SMA60 macro bear gate (10y v2.5 proven: +7.78% CAGR, 35.69% MDD, 7/9 pos years)
-        ks11_bear_gate_active = False
+        # 1b. Causal KS11 macro gates computed once (`ks11_sma60_ok` & `ks11_regime_ok`)
         ks11_close: float | None = None
+        ks11_sma20: float | None = None
         ks11_sma60: float | None = None
+        ks11_sma60_ok = True
+        ks11_regime_ok = True
         try:
             ks_rows = conn.execute(
                 """SELECT close FROM index_ohlcv
@@ -256,13 +289,26 @@ def scan_daily_universe(
                    ORDER BY day DESC LIMIT 60""",
                 (eff_day,),
             ).fetchall()
-            if len(ks_rows) >= 60:
-                closes = [float(r["close"]) for r in ks_rows]
+            closes = [float(r["close"]) for r in ks_rows]
+            if closes:
                 ks11_close = round(closes[0], 2)
-                ks11_sma60 = round(sum(closes) / len(closes), 2)
-                ks11_bear_gate_active = ks11_close < ks11_sma60
+            if len(closes) >= 20:
+                ks11_sma20 = round(sum(closes[:20]) / 20.0, 2)
+            if len(closes) >= 60:
+                ks11_sma60 = round(sum(closes) / 60.0, 2)
+                ks11_sma60_ok = ks11_close >= ks11_sma60
+                ks11_regime_ok = not (ks11_sma20 is not None and ks11_close < ks11_sma20 and ks11_sma20 < ks11_sma60)
         except Exception:
-            ks11_bear_gate_active = False
+            ks11_sma60_ok = True
+            ks11_regime_ok = True
+        ks11_bear_gate_active = not ks11_sma60_ok
+
+        # Precompute sector rotation map once per scan day for P06 efficiency
+        precomputed_sector_map = compute_daily_sector_rotation_map(conn, eff_day, lookback_days=25)
+        reg = load_calibrated_registry()
+        active_policies = get_promoted_strategy_policies(reg)
+        policy_by_id = {p["strategy_id"]: p for p in active_policies}
+        policy_order = {p["strategy_id"]: idx for idx, p in enumerate(active_policies)}
 
         # 2. Liquid universe scan (non-delisted, non-managed, >= 100억 turnover)
         liq_rows = conn.execute(
@@ -278,9 +324,10 @@ def scan_daily_universe(
             (eff_day, float(min_turnover_krw), int(max(1, liquid_limit))),
         ).fetchall()
 
-        promoted: list[dict[str, Any]] = []
         regime_deferred: list[dict[str, Any]] = []
         ml_vetoed: list[dict[str, Any]] = []
+        overheat_vetoed: list[dict[str, Any]] = []
+        strat_candidates: dict[str, list[tuple[float, float, str, dict[str, Any], dict[str, Any]]]] = {}
         ref_pool: list[dict[str, Any]] = []
         scanned = 0
         for r in liq_rows:
@@ -288,40 +335,91 @@ def scan_daily_universe(
             if sym in held_set:
                 continue
             scanned += 1
+            # Tier 1 Global Hard Veto (unbypassable)
             fnd = analyze_symbol_fundamentals_from_pit(sym, eff_day, db_path=db).to_dict()
             if fnd.get("verdict") == "HARD_VETO":
                 continue
-            tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
+            try:
+                tec = analyze_symbol_technicals_from_pit(
+                    sym, eff_day, db_path=db, precomputed_sector_map=precomputed_sector_map
+                ).to_dict()
+            except TypeError:
+                tec = analyze_symbol_technicals_from_pit(sym, eff_day, db_path=db).to_dict()
             if tec.get("verdict") == "HARD_VETO":
                 continue
             ev_t = tec.get("evidence") or {}
-            is_promoted = bool(ev_t.get("routing_promoted_ids"))
+            sym_name = str((meta_map.get(sym) or {}).get("name") or sym)
             ml_row = load_ml_score_as_of(conn, sym, eff_day)
-            ml_pct = float(ml_row["percentile"]) if ml_row else None
-            ml_veto = bool(ml_row) and (bool(ml_row["overheated_warn"]) or (ml_pct is not None and ml_pct <= 25.0))
-            if is_promoted and ml_veto:
-                ml_vetoed.append({
-                    "symbol": sym,
-                    "name": str((meta_map.get(sym) or {}).get("name") or sym),
-                    "ml_percentile": round(ml_pct, 2) if ml_pct is not None else None,
-                    "model_version": str(ml_row["model_version"]) if ml_row else "",
-                })
-                continue
-            if is_promoted and ks11_bear_gate_active:
-                regime_deferred.append({
-                    "symbol": sym,
-                    "name": str((meta_map.get(sym) or {}).get("name") or sym),
-                    "reason": "ks11_below_sma60",
-                })
-                continue
-            if is_promoted and len(promoted) < max_promoted:
-                promoted.append(_evaluate_candidate_row(
-                    sym, eff_day,
-                    meta=meta_map.get(sym, {"name": sym}),
-                    price_row=dict(r),
-                    db=db, conn=conn, tier="promoted",
-                ))
-            elif not is_promoted:
+            ml_pct = float(ml_row["percentile"]) if ml_row and ml_row.get("percentile") is not None else None
+            t35_overheat = bool((ev_t.get("trend_overheat") or {}).get("parabolic_overheat"))
+
+            # Resolve Tier 2 strategy-scoped policies (supports mocked tests supplying only routing_promoted_ids)
+            matched_pols: list[dict[str, Any]] = list(ev_t.get("matched_strategy_policies") or [])
+            if not matched_pols and ev_t.get("routing_promoted_ids"):
+                for raw_sid in ev_t["routing_promoted_ids"]:
+                    sid = str(raw_sid)
+                    if sid in policy_by_id:
+                        matched_pols.append(policy_by_id[sid])
+                    else:
+                        use_ml_veto = "ml_veto" in sid
+                        matched_pols.append({
+                            "strategy_id": sid,
+                            "base_technique": sid.split("+", 1)[0],
+                            "require_weekly_mtf_up": ("mtf" in sid),
+                            "market_gate": "ks11_sma60" if "sma60" in sid else ("ks11_regime" if "ks11" in sid else "none"),
+                            "ml_veto": {
+                                "enabled": use_ml_veto,
+                                "percentile_max": 25.0 if use_ml_veto else None,
+                                "block_overheated_warn": use_ml_veto,
+                            },
+                            "t35_overheat_veto": {"enabled": "t35" in sid},
+                            "authority": "routing_025r_10r",
+                            "routing_risk_cap_r": 0.25 if "REVERSAL" in sid else 1.0,
+                            "max_daily_candidates": 2 if "REVERSAL" in sid else 3,
+                            "registry_feature_key": f"v26_10y.{sid}",
+                        })
+
+            if matched_pols:
+                for pol in matched_pols:
+                    v_res = evaluate_strategy_vetoes(
+                        pol,
+                        ks11_sma60_ok=ks11_sma60_ok,
+                        ks11_regime_ok=ks11_regime_ok,
+                        ml_row=ml_row,
+                        t35_overheat=t35_overheat,
+                    )
+                    if v_res["passed"]:
+                        strat_candidates.setdefault(pol["strategy_id"], []).append((
+                            ml_pct if ml_pct is not None else -1.0,
+                            float(r["turnover_krw"] or 0),
+                            sym,
+                            dict(r),
+                            pol,
+                        ))
+                    elif v_res["blocked_by"] == "market_gate":
+                        regime_deferred.append({
+                            "symbol": sym,
+                            "name": sym_name,
+                            "strategy_id": pol["strategy_id"],
+                            "reason": str(v_res["reason"]),
+                        })
+                    elif v_res["blocked_by"] == "ml_veto":
+                        ml_vetoed.append({
+                            "symbol": sym,
+                            "name": sym_name,
+                            "strategy_id": pol["strategy_id"],
+                            "ml_percentile": round(ml_pct, 2) if ml_pct is not None else None,
+                            "model_version": str(ml_row["model_version"]) if ml_row else "",
+                            "reason": str(v_res["reason"]),
+                        })
+                    elif v_res["blocked_by"] == "t35_overheat":
+                        overheat_vetoed.append({
+                            "symbol": sym,
+                            "name": sym_name,
+                            "strategy_id": pol["strategy_id"],
+                            "reason": str(v_res["reason"]),
+                        })
+            else:
                 mtf_obj = ev_t.get("mtf_3role") or {}
                 mtf_up = mtf_obj.get("status") == "ALIGNED" and mtf_obj.get("higher_tf_weekly") == "UP"
                 canonical = ev_t.get("canonical_matched_ids") or []
@@ -329,15 +427,55 @@ def scan_daily_universe(
                 score = (2 if mtf_up else 0) + (1 if canonical else 0) + (0.5 if ml_pct_eff >= 70.0 else 0.0)
                 ref_pool.append((score, ml_pct_eff, float(r["turnover_krw"] or 0), sym, dict(r)))
 
-        # Sort promoted candidates by causal ML ranker percentile desc, then turnover desc
-        if promoted:
-            promoted.sort(
-                key=lambda item: (
-                    float((item.get("ml_rank") or {}).get("percentile", -1.0)),
-                    float(item.get("turnover_krw") or 0),
-                ),
-                reverse=True,
+        # 2b. Per-strategy sorting, quota enforcement, and multi-strategy deduplication
+        merged_promoted: dict[str, dict[str, Any]] = {}
+        for sid, items in strat_candidates.items():
+            items.sort(key=lambda t: (t[0], t[1]), reverse=True)
+            quota = max(1, int(items[0][4].get("max_daily_candidates", max_promoted)))
+            for ml_s, tov, sym, pr, pol in items[:quota]:
+                entry = merged_promoted.get(sym)
+                if entry is None:
+                    merged_promoted[sym] = {
+                        "price_row": pr,
+                        "ml_score": ml_s,
+                        "turnover_krw": tov,
+                        "policies": [pol],
+                    }
+                else:
+                    if sid not in [p["strategy_id"] for p in entry["policies"]]:
+                        entry["policies"].append(pol)
+
+        promoted_order = sorted(
+            merged_promoted.items(),
+            key=lambda kv: (
+                max(float(p.get("routing_risk_cap_r", 0.25)) for p in kv[1]["policies"]),
+                kv[1]["ml_score"],
+                kv[1]["turnover_krw"],
+            ),
+            reverse=True,
+        )[:max_promoted]
+
+        promoted: list[dict[str, Any]] = []
+        for sym, info in promoted_order:
+            pols = sorted(
+                info["policies"],
+                key=lambda p: (-float(p.get("routing_risk_cap_r", 0.25)), policy_order.get(p["strategy_id"], 999)),
             )
+            primary = pols[0]
+            active_sids = [p["strategy_id"] for p in pols]
+            max_cap_r = max(float(p.get("routing_risk_cap_r", 0.25)) for p in pols)
+            promoted.append(_evaluate_candidate_row(
+                sym, eff_day,
+                meta=meta_map.get(sym, {"name": sym}),
+                price_row=info["price_row"],
+                db=db, conn=conn, tier="promoted",
+                precomputed_sector_map=precomputed_sector_map,
+                strategy_override={
+                    "primary_strategy_id": primary["strategy_id"],
+                    "active_strategy_ids": active_sids,
+                    "routing_risk_cap_r": max_cap_r,
+                },
+            ))
 
         # 3. Reference-only ONLY when zero promoted candidates exist
         reference_only: list[dict[str, Any]] = []
@@ -349,6 +487,7 @@ def scan_daily_universe(
                     meta=meta_map.get(sym, {"name": sym}),
                     price_row=pr,
                     db=db, conn=conn, tier="reference_only",
+                    precomputed_sector_map=precomputed_sector_map,
                 ))
 
         # 4. Top chart symbols (max 3): holdings first, then promoted (or reference when 0 promoted)
@@ -362,12 +501,12 @@ def scan_daily_universe(
             if len(chart_syms) >= 3:
                 break
 
-        if ks11_bear_gate_active:
-            banner = "하락장 방어 게이트 작동 (KOSPI < 60일선) · 신규 진입 보류"
-            tone = "wait"
-        elif promoted:
+        if promoted:
             banner = f"승격 후보 {len(promoted)}건 · 선별 검토"
             tone = "go"
+        elif (not ks11_sma60_ok and regime_deferred) or (not ks11_sma60_ok and not ks11_regime_ok):
+            banner = "하락장 방어 게이트 작동 (KOSPI < 60일선) · 신규 진입 보류"
+            tone = "wait"
         else:
             banner = "오늘 승격 후보 없음 · 현금 관망 권장"
             tone = "wait"
@@ -383,10 +522,15 @@ def scan_daily_universe(
             "regime_deferred": regime_deferred,
             "ml_vetoed": ml_vetoed,
             "ml_vetoed_count": len(ml_vetoed),
+            "overheat_vetoed": overheat_vetoed,
+            "overheat_vetoed_count": len(overheat_vetoed),
             "ks11_bear_gate": {
                 "active": ks11_bear_gate_active,
                 "close": ks11_close,
+                "sma20": ks11_sma20,
                 "sma60": ks11_sma60,
+                "ks11_sma60_ok": ks11_sma60_ok,
+                "ks11_regime_ok": ks11_regime_ok,
             },
             "top_chart_symbols": chart_syms,
             "market_regime": mkt_env,

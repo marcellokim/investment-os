@@ -21,8 +21,8 @@ P01_P08_TO_TECHNIQUE_MAP: dict[str, dict[str, Any]] = {
     "P02": {"technique_ids": ("T14", "T18", "T24"), "dedup_key": "retest_prior_high", "family": "breakout"},
     "P03": {"technique_ids": ("T25", "T27"), "dedup_key": "pb_resume", "family": "pullback"},
     "P04": {"technique_ids": ("T12", "SWING_SQUEEZE_BREAKOUT"), "dedup_key": "bo_prior_high", "family": "breakout"},
-    "P05": {"technique_ids": ("T22", "T26"), "dedup_key": "pb_marubozu", "family": "pullback"},
-    "P06": {"technique_ids": ("T31", "T32", "T33"), "dedup_key": "tr_follow", "family": "trend_structure"},
+    "P05": {"technique_ids": ("SWING_EARNINGS_PULLBACK", "T22", "T26"), "dedup_key": "sw_earnings_pb", "family": "pullback"},
+    "P06": {"technique_ids": ("SWING_SECTOR_ROTATION", "T31", "T32", "T33"), "dedup_key": "sw_sector_rot", "family": "trend_structure"},
     "P07": {"technique_ids": ("SWING_TREND_REVERSAL", "T17"), "dedup_key": "sw_reversal", "family": "trend_structure"},
     "P08": {"technique_ids": ("T14", "T15"), "dedup_key": "bo_box_top", "family": "breakout"},
 }

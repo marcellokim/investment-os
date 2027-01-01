@@ -48,9 +48,9 @@ def _build_synthetic_bars(n: int = 160) -> list[dict]:
 
 
 class Phase3TechnicalAndAblationTests(unittest.TestCase):
-    def test_catalog_33_techniques_and_retest_dedup(self) -> None:
+    def test_catalog_38_techniques_and_retest_dedup(self) -> None:
         self.assertEqual(set(TECHNIQUE_CATALOG.keys()), set(ALL_TECHNIQUE_IDS))
-        self.assertEqual(len(TECHNIQUE_CATALOG), 33)
+        self.assertEqual(len(TECHNIQUE_CATALOG), 38)
         self.assertEqual(TECHNIQUE_CATALOG["T18"]["dedup_key"], "retest_prior_high")
         self.assertEqual(TECHNIQUE_CATALOG["T24"]["dedup_key"], "retest_prior_high")
         for tid, spec in TECHNIQUE_CATALOG.items():
@@ -243,7 +243,7 @@ class Phase3TechnicalAndAblationTests(unittest.TestCase):
                 up_bars.append({
                     "date": cur.isoformat(),
                     "open": round(px * 0.996, 2),
-                    "high": round(px * 1.01, 2),
+                    "high": round(px * 1.003, 2),
                     "low": round(px * 0.994, 2),
                     "close": round(px, 2),
                     "volume": 120000.0,

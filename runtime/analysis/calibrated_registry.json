@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "version": "v2.5-10y-pit-2026-12-29",
-  "generated_at_kst": "2027-01-01T10:46:33.684770+09:00",
+  "version": "v2.6-10y-pit-2026-12-29",
+  "generated_at_kst": "2027-01-01T13:36:41.327377+09:00",
   "status": "calibrated_5y_pit",
   "split": {
     "is_start": "2022-01-03",
@@ -12,8 +12,10 @@
   },
   "summary": {
     "promoted_routing": [
-      "T32+weekly_mtf+ks11_sma60",
-      "SWING_TREND_REVERSAL+mtf+ks11+ml_veto_bot25"
+      "SWING_IB2_PIVOT+weekly_mtf+ks11_sma60",
+      "SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25",
+      "T34+weekly_mtf+ks11_sma60+ml_veto_bot25",
+      "SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35"
     ],
     "promoted_ranking": [],
     "report_only_count": 33,
@@ -111,6 +113,39 @@
     "ks11_sma60_bear_gate": {
       "proven": true,
       "rule": "KS11 close >= SMA60(KS11)"
+    },
+    "sector_backfill": {
+      "delisted_total": 499,
+      "delisted_with_sector": 499,
+      "delisted_coverage_pct": 100.0,
+      "active_total": 2672,
+      "active_with_sector": 2483,
+      "active_coverage_pct": 92.93,
+      "overall_total": 3171,
+      "overall_with_sector": 2982,
+      "overall_coverage_pct": 94.04
+    },
+    "v26_combined_portfolio": {
+      "final_equity_krw": 258953145,
+      "cagr_pct": 11.57,
+      "max_drawdown_pct": 39.84,
+      "calmar": 0.29,
+      "trades": 982,
+      "exploratory_trades": 570,
+      "trades_by_strategy": {
+        "SWING_IB2_PIVOT+weekly_mtf+ks11_sma60": 412,
+        "SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25": 119,
+        "T34+weekly_mtf+ks11_sma60+ml_veto_bot25": 351,
+        "SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35": 100
+      },
+      "cb_daily_hits": 1,
+      "cb_weekly_hits": 28
+    },
+    "v26_parity_check": {
+      "checked_samples": 30,
+      "mismatch_count": 0,
+      "mismatches": [],
+      "passed": true
     }
   },
   "features": {
@@ -1223,7 +1258,8 @@
         "daily_cb_hits": 3,
         "weekly_cb_hits": 34,
         "order_authorized": false
-      }
+      },
+      "audit_note": "reclassified_to_SWING_IB2_PIVOT_in_v26"
     },
     "v25_10y.T32+weekly_mtf+ml_veto_bot25+ks11_sma60": {
       "oos_passed": false,
@@ -1366,7 +1402,500 @@
         "weekly_cb_hits": 60,
         "order_authorized": false
       }
+    },
+    "v26_10y.SWING_IB2_PIVOT+weekly_mtf+ks11_sma60": {
+      "oos_passed": true,
+      "authority": "routing_025r_10r",
+      "reject_reasons": [],
+      "positive_years": "7/9",
+      "is_18_22": {
+        "trades": 273,
+        "win_rate": 0.3004,
+        "avg_return_pct": 1.4461,
+        "ex_top2_return_pct": 0.6663,
+        "profit_factor": 1.363,
+        "expectancy_r": 0.3005
+      },
+      "oos_23_26": {
+        "trades": 259,
+        "win_rate": 0.251,
+        "avg_return_pct": 1.7879,
+        "ex_top2_return_pct": 0.7072,
+        "profit_factor": 1.448,
+        "expectancy_r": 0.4133
+      },
+      "g06_9y": {
+        "strategy_label": "v26:SWING_IB2_PIVOT+weekly_mtf+ks11_sma60",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 192652629,
+        "total_return_pct": 92.65,
+        "cagr_pct": 7.78,
+        "max_drawdown_pct": 35.69,
+        "trades": 436,
+        "daily_cb_hits": 3,
+        "weekly_cb_hits": 34,
+        "order_authorized": false
+      },
+      "calmar_9y": 0.218,
+      "routing_risk_cap_r": 1.0,
+      "max_daily_candidates": 3,
+      "provenance": "reclassified_from_v25_T32_vector_ib2"
+    },
+    "v26_10y.SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25": {
+      "oos_passed": true,
+      "authority": "routing_025r_10r",
+      "reject_reasons": [],
+      "positive_years": "4/9",
+      "is_18_22": {
+        "trades": 2678,
+        "win_rate": 0.3506,
+        "avg_return_pct": 0.4018,
+        "ex_top2_return_pct": 0.3309,
+        "profit_factor": 1.114,
+        "expectancy_r": 0.0756
+      },
+      "oos_23_26": {
+        "trades": 2446,
+        "win_rate": 0.3483,
+        "avg_return_pct": 1.0651,
+        "ex_top2_return_pct": 0.9923,
+        "profit_factor": 1.3,
+        "expectancy_r": 0.1579
+      },
+      "g06_9y": {
+        "strategy_label": "v26:SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 650230752,
+        "total_return_pct": 550.23,
+        "cagr_pct": 23.85,
+        "max_drawdown_pct": 45.98,
+        "trades": 739,
+        "daily_cb_hits": 9,
+        "weekly_cb_hits": 42,
+        "order_authorized": false
+      },
+      "calmar_9y": 0.519,
+      "routing_risk_cap_r": 0.25,
+      "max_daily_candidates": 2
+    },
+    "v26_10y.T34+weekly_mtf+ks11_sma60+ml_veto_bot25": {
+      "oos_passed": true,
+      "authority": "routing_025r_10r",
+      "reject_reasons": [],
+      "positive_years": "6/9",
+      "is_18_22": {
+        "trades": 7061,
+        "win_rate": 0.3582,
+        "avg_return_pct": 0.2446,
+        "ex_top2_return_pct": 0.2144,
+        "profit_factor": 1.065,
+        "expectancy_r": 0.0627
+      },
+      "oos_23_26": {
+        "trades": 8109,
+        "win_rate": 0.3475,
+        "avg_return_pct": 0.9435,
+        "ex_top2_return_pct": 0.8977,
+        "profit_factor": 1.242,
+        "expectancy_r": 0.1537
+      },
+      "g06_9y": {
+        "strategy_label": "v26:T34+weekly_mtf+ks11_sma60+ml_veto_bot25",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 274755737,
+        "total_return_pct": 174.76,
+        "cagr_pct": 12.24,
+        "max_drawdown_pct": 44.87,
+        "trades": 798,
+        "daily_cb_hits": 29,
+        "weekly_cb_hits": 99,
+        "order_authorized": false
+      },
+      "calmar_9y": 0.273,
+      "routing_risk_cap_r": 0.25,
+      "max_daily_candidates": 2
+    },
+    "v26_10y.SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35": {
+      "oos_passed": true,
+      "authority": "routing_025r_10r",
+      "reject_reasons": [],
+      "positive_years": "5/9",
+      "is_18_22": {
+        "trades": 718,
+        "win_rate": 0.4011,
+        "avg_return_pct": 0.6856,
+        "ex_top2_return_pct": 0.5161,
+        "profit_factor": 1.214,
+        "expectancy_r": 0.1001
+      },
+      "oos_23_26": {
+        "trades": 411,
+        "win_rate": 0.3723,
+        "avg_return_pct": 1.5489,
+        "ex_top2_return_pct": 1.1486,
+        "profit_factor": 1.461,
+        "expectancy_r": 0.2513
+      },
+      "g06_9y": {
+        "strategy_label": "v26:SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 164241774,
+        "total_return_pct": 64.24,
+        "cagr_pct": 5.83,
+        "max_drawdown_pct": 35.71,
+        "trades": 356,
+        "daily_cb_hits": 2,
+        "weekly_cb_hits": 8,
+        "order_authorized": false
+      },
+      "calmar_9y": 0.163,
+      "routing_risk_cap_r": 0.25,
+      "max_daily_candidates": 2
+    },
+    "v26_10y.T32": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "oos_profit_factor:1.021<=1.05",
+        "is_avg_return_pct:-0.0973<=0"
+      ],
+      "positive_years": "4/9",
+      "is_18_22": {
+        "trades": 36853,
+        "win_rate": 0.2748,
+        "avg_return_pct": -0.0973,
+        "ex_top2_return_pct": -0.1102,
+        "profit_factor": 0.971,
+        "expectancy_r": -0.011
+      },
+      "oos_23_26": {
+        "trades": 33073,
+        "win_rate": 0.2625,
+        "avg_return_pct": 0.0726,
+        "ex_top2_return_pct": 0.0626,
+        "profit_factor": 1.021,
+        "expectancy_r": -0.0089
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "T32+weekly_mtf+ks11_sma60+ml_veto_bot25",
+      "audit_note": "true_continuous_UPTREND_HH_HL_demoted_to_REPORT_ONLY_in_v26"
+    },
+    "v26_10y.SWING_BOX_BOTTOM": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "crisis_mdd_or_cagr_gate"
+      ],
+      "positive_years": "5/9",
+      "is_18_22": {
+        "trades": 12885,
+        "win_rate": 0.2538,
+        "avg_return_pct": 0.0459,
+        "ex_top2_return_pct": 0.0248,
+        "profit_factor": 1.021,
+        "expectancy_r": -0.0154
+      },
+      "oos_23_26": {
+        "trades": 9339,
+        "win_rate": 0.2597,
+        "avg_return_pct": 0.2836,
+        "ex_top2_return_pct": 0.2613,
+        "profit_factor": 1.134,
+        "expectancy_r": 0.0721
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "SWING_BOX_BOTTOM+mtf+ks11_regime+ml_veto_bot25"
+    },
+    "v26_10y.SWING_SECTOR_ROTATION": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "oos_ex_top2_return_pct:-0.0560<=0",
+        "oos_profit_factor:1.023<=1.05",
+        "is_avg_return_pct:-0.1718<=0"
+      ],
+      "positive_years": "4/9",
+      "is_18_22": {
+        "trades": 2174,
+        "win_rate": 0.322,
+        "avg_return_pct": -0.1718,
+        "ex_top2_return_pct": -0.2898,
+        "profit_factor": 0.953,
+        "expectancy_r": -0.0147
+      },
+      "oos_23_26": {
+        "trades": 1314,
+        "win_rate": 0.312,
+        "avg_return_pct": 0.084,
+        "ex_top2_return_pct": -0.056,
+        "profit_factor": 1.023,
+        "expectancy_r": -0.0177
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "SWING_SECTOR_ROTATION+mtf+ks11_sma60+ml_veto_bot25"
+    },
+    "v26_10y.SWING_SMA60_SUPPORT": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "crisis_mdd_or_cagr_gate"
+      ],
+      "positive_years": "5/9",
+      "is_18_22": {
+        "trades": 5717,
+        "win_rate": 0.3451,
+        "avg_return_pct": 0.3229,
+        "ex_top2_return_pct": 0.2883,
+        "profit_factor": 1.109,
+        "expectancy_r": 0.0901
+      },
+      "oos_23_26": {
+        "trades": 4892,
+        "win_rate": 0.3359,
+        "avg_return_pct": 0.709,
+        "ex_top2_return_pct": 0.5888,
+        "profit_factor": 1.246,
+        "expectancy_r": 0.12
+      },
+      "g06_9y": {
+        "strategy_label": "v26:SWING_SMA60_SUPPORT+mtf+ks11_sma60+ml_veto_bot25",
+        "initial_equity_krw": 100000000,
+        "final_equity_krw": 105832164,
+        "total_return_pct": 5.83,
+        "cagr_pct": 0.65,
+        "max_drawdown_pct": 58.37,
+        "trades": 927,
+        "daily_cb_hits": 20,
+        "weekly_cb_hits": 123,
+        "order_authorized": false
+      },
+      "best_candidate_id": "SWING_SMA60_SUPPORT+mtf+ks11_sma60+ml_veto_bot25"
+    },
+    "v26_10y.SWING_PBV_BREAKOUT": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "crisis_mdd_or_cagr_gate"
+      ],
+      "positive_years": "4/9",
+      "is_18_22": {
+        "trades": 5615,
+        "win_rate": 0.3441,
+        "avg_return_pct": 0.1953,
+        "ex_top2_return_pct": 0.1489,
+        "profit_factor": 1.054,
+        "expectancy_r": 0.0357
+      },
+      "oos_23_26": {
+        "trades": 5090,
+        "win_rate": 0.3287,
+        "avg_return_pct": 0.5952,
+        "ex_top2_return_pct": 0.4702,
+        "profit_factor": 1.157,
+        "expectancy_r": 0.0963
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "SWING_PBV_BREAKOUT+mtf+ks11_sma60+ml_veto_bot25"
+    },
+    "v26_10y.SWING_VOLATILITY_BREAKOUT": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "oos_avg_return_pct:-0.0751<=0",
+        "oos_ex_top2_return_pct:-0.2632<=0",
+        "oos_profit_factor:0.980<=1.05"
+      ],
+      "positive_years": "4/9",
+      "is_18_22": {
+        "trades": 1444,
+        "win_rate": 0.3608,
+        "avg_return_pct": 0.5574,
+        "ex_top2_return_pct": 0.4257,
+        "profit_factor": 1.156,
+        "expectancy_r": 0.0945
+      },
+      "oos_23_26": {
+        "trades": 1128,
+        "win_rate": 0.3174,
+        "avg_return_pct": -0.0751,
+        "ex_top2_return_pct": -0.2632,
+        "profit_factor": 0.98,
+        "expectancy_r": -0.0008
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "SWING_VOLATILITY_BREAKOUT+mtf+ks11_regime+ml_veto_bot25+t35"
+    },
+    "v26_10y.SYS_TREND_120D_RS": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "is_avg_return_pct:-0.0279<=0"
+      ],
+      "positive_years": "4/9",
+      "is_18_22": {
+        "trades": 15038,
+        "win_rate": 0.2905,
+        "avg_return_pct": -0.0279,
+        "ex_top2_return_pct": -0.0461,
+        "profit_factor": 0.993,
+        "expectancy_r": -0.0132
+      },
+      "oos_23_26": {
+        "trades": 16604,
+        "win_rate": 0.2899,
+        "avg_return_pct": 0.6662,
+        "ex_top2_return_pct": 0.6423,
+        "profit_factor": 1.165,
+        "expectancy_r": 0.0964
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "SYS_TREND_120D_RS+mtf+ks11_sma60+ml_veto_bot25"
+    },
+    "v26_10y.SYS_MEAN_REVERSION_RSI14": {
+      "oos_passed": false,
+      "authority": "REPORT_ONLY",
+      "status": "REPORT_ONLY",
+      "reject_reasons": [
+        "oos_avg_return_pct:-0.4072<=0",
+        "oos_ex_top2_return_pct:-0.4136<=0",
+        "oos_profit_factor:0.818<=1.05"
+      ],
+      "positive_years": "5/9",
+      "is_18_22": {
+        "trades": 108520,
+        "win_rate": 0.1966,
+        "avg_return_pct": 0.8396,
+        "ex_top2_return_pct": 0.8333,
+        "profit_factor": 1.393,
+        "expectancy_r": 0.2731
+      },
+      "oos_23_26": {
+        "trades": 75022,
+        "win_rate": 0.1537,
+        "avg_return_pct": -0.4072,
+        "ex_top2_return_pct": -0.4136,
+        "profit_factor": 0.818,
+        "expectancy_r": -0.1335
+      },
+      "g06_9y": {
+        "final_equity_krw": 100000000,
+        "cagr_pct": 0.0,
+        "max_drawdown_pct": 0.0,
+        "trades": 0
+      },
+      "best_candidate_id": "SYS_MEAN_REVERSION_RSI14+ml_veto_bot25"
     }
   },
-  "order_authorized": false
+  "order_authorized": false,
+  "strategy_policies": {
+    "SWING_IB2_PIVOT+weekly_mtf+ks11_sma60": {
+      "strategy_id": "SWING_IB2_PIVOT+weekly_mtf+ks11_sma60",
+      "base_technique": "SWING_IB2_PIVOT",
+      "require_weekly_mtf_up": true,
+      "market_gate": "ks11_sma60",
+      "ml_veto": {
+        "enabled": false,
+        "percentile_max": null,
+        "block_overheated_warn": false
+      },
+      "t35_overheat_veto": {
+        "enabled": false
+      },
+      "authority": "routing_025r_10r",
+      "routing_risk_cap_r": 1.0,
+      "max_daily_candidates": 3,
+      "registry_feature_key": "v26_10y.SWING_IB2_PIVOT+weekly_mtf+ks11_sma60"
+    },
+    "SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25": {
+      "strategy_id": "SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25",
+      "base_technique": "SWING_TREND_REVERSAL",
+      "require_weekly_mtf_up": true,
+      "market_gate": "ks11_sma60",
+      "ml_veto": {
+        "enabled": true,
+        "percentile_max": 25.0,
+        "block_overheated_warn": true
+      },
+      "t35_overheat_veto": {
+        "enabled": false
+      },
+      "authority": "routing_025r_10r",
+      "routing_risk_cap_r": 0.25,
+      "max_daily_candidates": 2,
+      "registry_feature_key": "v26_10y.SWING_TREND_REVERSAL+mtf+ks11_sma60+ml_veto_bot25"
+    },
+    "T34+weekly_mtf+ks11_sma60+ml_veto_bot25": {
+      "strategy_id": "T34+weekly_mtf+ks11_sma60+ml_veto_bot25",
+      "base_technique": "T34",
+      "require_weekly_mtf_up": true,
+      "market_gate": "ks11_sma60",
+      "ml_veto": {
+        "enabled": true,
+        "percentile_max": 25.0,
+        "block_overheated_warn": true
+      },
+      "t35_overheat_veto": {
+        "enabled": false
+      },
+      "authority": "routing_025r_10r",
+      "routing_risk_cap_r": 0.25,
+      "max_daily_candidates": 2,
+      "registry_feature_key": "v26_10y.T34+weekly_mtf+ks11_sma60+ml_veto_bot25"
+    },
+    "SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35": {
+      "strategy_id": "SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35",
+      "base_technique": "SWING_EARNINGS_PULLBACK",
+      "require_weekly_mtf_up": false,
+      "market_gate": "ks11_regime",
+      "ml_veto": {
+        "enabled": true,
+        "percentile_max": 25.0,
+        "block_overheated_warn": true
+      },
+      "t35_overheat_veto": {
+        "enabled": true
+      },
+      "authority": "routing_025r_10r",
+      "routing_risk_cap_r": 0.25,
+      "max_daily_candidates": 2,
+      "registry_feature_key": "v26_10y.SWING_EARNINGS_PULLBACK+ks11_regime+ml_veto_bot25+t35"
+    }
+  }
 }

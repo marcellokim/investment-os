@@ -201,20 +201,85 @@ _MTF_KO: dict[str, str] = {
     "UNKNOWN": "주봉 데이터 미수집",
 }
 
+from runtime.analysis.params import load_calibrated_registry
+from runtime.analysis.technical import COMPLEMENT_SWING_CATALOG, TECHNIQUE_CATALOG
+
 _TECH_KO: dict[str, str] = {
-    "T32+weekly_mtf": "전고점 재돌파 + 주봉 상승 정렬",
-    "T12": "박스권 돌파",
-    "T14": "20일선 첫 눌림",
-    "T15": "장대양봉 이후 눌림",
-    "T17": "신고가 추세 지속",
-    "T18": "돌파 후 되돌림 지지",
-    "T24": "직전 고점 리테스트",
-    "T26": "고저점 상향(추세 구조)",
-    "T31": "이동평균 정배열",
-    "T32": "전고점 재돌파",
-    "T33": "추세 추종 지속",
-    "SWING_SQUEEZE_BREAKOUT": "변동성 수축 후 돌파",
+    **{k: str(v["name"]) for k, v in {**TECHNIQUE_CATALOG, **COMPLEMENT_SWING_CATALOG}.items()},
+    "T32+weekly_mtf": "추세의 확인된 고저점(HH/HL) + 주봉 상승 정렬",
+    "T32+weekly_mtf+ks11_sma60": "추세의 확인된 고저점(HH/HL) + 주봉 상승 · KOSPI60 방어",
+    "SWING_IB2_PIVOT+weekly_mtf+ks11_sma60": "확장봉·IB2 HH/HL 확인 + 주봉 상승 · KOSPI60 방어",
+    "SWING_TREND_REVERSAL+mtf+ks11+ml_veto_bot25": "추세 전환 초입 + 주봉 상승 · ML폭락차단",
 }
+
+
+def _format_strategy_ko(strategy_id: str) -> str:
+    sid = str(strategy_id or "").strip()
+    if not sid:
+        return "미지정"
+    if sid in _TECH_KO:
+        return _TECH_KO[sid]
+    parts = sid.split("+")
+    base = _TECH_KO.get(parts[0], parts[0])
+    tags: list[str] = []
+    for p in parts[1:]:
+        if p in ("weekly_mtf", "mtf"):
+            tags.append("주봉 상승")
+        elif p == "ks11_sma60":
+            tags.append("KOSPI60 방어")
+        elif p == "ks11_regime" or p == "ks11":
+            tags.append("KOSPI 국면 방어")
+        elif p.startswith("ml_veto"):
+            tags.append("ML폭락차단")
+        elif p.startswith("t35"):
+            tags.append("과열차단")
+        else:
+            tags.append(p)
+    return f"{base} + {' · '.join(tags)}" if tags else base
+
+
+def _format_oos_evidence_line(strategy_id: str, registry: dict[str, Any] | None = None) -> str:
+    reg = registry if isinstance(registry, dict) else load_calibrated_registry()
+    feats = reg.get("features") if isinstance(reg.get("features"), dict) else {}
+    pols = reg.get("strategy_policies") if isinstance(reg.get("strategy_policies"), dict) else {}
+    sid = str(strategy_id or "").strip()
+    pol = pols.get(sid) if isinstance(pols.get(sid), dict) else {}
+    reg_key = str(pol.get("registry_feature_key") or "")
+    entry = feats.get(reg_key) if reg_key else None
+    if not isinstance(entry, dict):
+        for cand in (f"v26_10y.{sid}", f"v25_10y.{sid}", f"technical.{sid}"):
+            if isinstance(feats.get(cand), dict):
+                entry = feats[cand]
+                reg_key = cand
+                break
+    if isinstance(entry, dict):
+        oos = entry.get("oos_23_26") or entry.get("oos") or {}
+        g9 = entry.get("g06_9y") or {}
+        if oos and oos.get("trades"):
+            pos_y = entry.get("positive_years")
+            g9_part = (
+                f", 9y CAGR **`{float(g9.get('cagr_pct', 0)):+.2f}%` / MDD `{float(g9.get('max_drawdown_pct', 0)):.2f}%`**"
+                if g9.get("cagr_pct") is not None
+                else ""
+            )
+            pos_part = f" · 양수연도 `{pos_y}`" if pos_y else ""
+            return (
+                f"10년 PIT OOS `{sid}` **`{int(oos.get('trades', 0)):,}`건, 평균 `{float(oos.get('avg_return_pct', 0)):+.2f}%` "
+                f"(`ex-top2 {float(oos.get('ex_top2_return_pct', 0)):+.2f}%`), PF `{float(oos.get('profit_factor', 0)):.2f}`, "
+                f"`{float(oos.get('expectancy_r', 0)):+.3f}R`**{g9_part}{pos_part}"
+            )
+    return f"전략 ID `{sid or '미지정'}` (레지스트리 통계 미연결)"
+
+
+def _strategy_tier_label(row: dict[str, Any] | None, *, is_promoted: bool = False) -> str:
+    if not is_promoted:
+        return "참고 · 관찰 전용(미승격)"
+    if isinstance(row, dict):
+        sid = str(row.get("primary_strategy_id") or ((row.get("routing_promoted_ids") or [""])[0]))
+        cap_r = row.get("routing_risk_cap_r")
+        tier_ko = "탐색 0.25R" if (cap_r is not None and float(cap_r) <= 0.25) else "주력 1.0R"
+        return f"승격 후보 · {_format_strategy_ko(sid)} ({tier_ko})"
+    return "승격 후보"
 
 _BREAKOUT_10S_KO: dict[str, str] = {
     "1_market_permission": "시장 허가",
@@ -364,13 +429,15 @@ def _fmt_eok(val: int | float | None) -> str:
     return f"{eok:+,.1f}억"
 
 
-def _fmt_ml_badge(ml_rank: dict[str, Any] | None) -> str:
+def _fmt_ml_badge(ml_rank: dict[str, Any] | None, *, veto_enabled: bool = True) -> str:
     if not isinstance(ml_rank, dict) or ml_rank.get("percentile") is None:
         return ""
     pct = float(ml_rank["percentile"])
     top_pct = max(1, int(round(100.0 - pct)))
     if ml_rank.get("overheated_warn") or pct <= 25.0:
-        return f"⚠️ ML 하위 25% 폭락주의 ({max(1, int(round(pct)))}%)"
+        if veto_enabled:
+            return f"⚠️ ML 하위 25% 폭락주의 ({max(1, int(round(pct)))}%)"
+        return f"⚠️ ML 하위 25% 참고(비차단 · {max(1, int(round(pct)))}%)"
     return f"ML 상위 {top_pct}%"
 
 
@@ -724,8 +791,10 @@ def build_institutional_detail_markdown(
             q_real, l_real, c_real = _calc_shares(real_cash, 0.5, ec, sp) if real_cash > 0 else (0, 0, 0)
             w_real = (c_real / real_cash * 100.0) if real_cash > 0 else 0.0
 
-            tier_tag = "승격 후보 · T32+주봉MTF" if row in promoted else "참고 · 관찰 전용(미승격)"
+            primary_sid = str(row.get("primary_strategy_id") or ((row.get("routing_promoted_ids") or [""])[0]))
+            tier_tag = _strategy_tier_label(row, is_promoted=(row in promoted))
             canon_ko = ", ".join(_TECH_KO.get(str(tid), str(tid)) for tid in (t_ev.get("canonical_matched_ids") or [])) or "없음"
+            oos_line = _format_oos_evidence_line(primary_sid) if (row in promoted and primary_sid) else "관찰 전용 (미승격)"
             missed_b10 = [
                 _BREAKOUT_10S_KO.get(k, k)
                 for k, v in (b10.get("items") or {}).items()
@@ -763,7 +832,7 @@ def build_institutional_detail_markdown(
                 f"- **① 선정 근거 (Bull Case):**",
                 f"  - 포착 기법: {canon_ko}",
                 f"  - 3중 타임프레임: **{format_mtf_korean(mtf)}** (확정 주봉 `{mtf.get('completed_weeks_used', '-')}주` {_TF_DIR_KO.get(str(mtf.get('higher_tf_weekly') or 'UNKNOWN'), '미산출')} · 일봉 {_TF_DIR_KO.get(str(mtf.get('middle_tf_daily') or 'UNKNOWN'), '미산출')} · 진입 {_TF_DIR_KO.get(str(mtf.get('lower_tf_entry') or 'UNKNOWN'), '미산출')}, `{mtf.get('status', 'UNCONFIRMED')}`)",
-                f"  - 정량 검증 근거: 5년 PIT OOS(`2025-01~2026-12`) `T32+weekly_mtf` **`153`건, 평균 `+1.68%` (`ex-top2 +0.80%`), PF `1.43`, `+0.475R`**",
+                f"  - 정량 검증 근거: {oos_line}",
                 "",
                 f"- **② 펀더멘털 & 밸류에이션** *(OpenDART PIT · `{lp.get('bsns_year', '-')}년` {fs_label} · 접수 `{lp.get('rcept_dt', '미확인')}`)*:",
                 f"  - 성장·수익·안정: 매출 YoY **`{_fmt_num(q.get('rev_yoy_pct'), '%', 1, signed=True)}`** · 영업이익률 **`{_fmt_num(q.get('operating_margin_pct'), '%', 1)}`** · 부채비율 **`{_fmt_num(q.get('debt_ratio_pct'), '%', 1)}`** · ROE 프록시 `{_fmt_num(q.get('roe_proxy_pct'), '%', 2)}`",
@@ -878,23 +947,32 @@ def build_executive_pre_open_card(
 
     # Promoted candidates OR zero-day reference leaders
     if promoted:
+        reg_cache = load_calibrated_registry()
+        pol_map = reg_cache.get("strategy_policies") if isinstance(reg_cache.get("strategy_policies"), dict) else {}
         lines.extend([
             "",
-            f"<b>🎯 승격 후보</b> <i>(전고점 재돌파 · 주봉 상승 · 0.5R={_fmt_man_short(risk_budget_half)})</i>",
+            f"<b>🎯 승격 후보</b> <i>(전략별 Veto·쿼터 적용 · 기본 0.5R={_fmt_man_short(risk_budget_half)})</i>",
         ])
         for idx, row in enumerate(promoted[:5], 1):
             lvl = row.get("structural_levels") or {}
             entry_cap = int(lvl.get("entry_cap_krw") or row.get("close_krw") or 0)
             stop_px = int(lvl.get("protect_stop_krw") or 0)
             target_px = int(lvl.get("target_1_krw") or 0)
-            qty_real, _, cost_real = _calc_shares(real_cash, 0.5, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
+            cap_r_raw = row.get("routing_risk_cap_r")
+            use_r = 0.25 if (cap_r_raw is not None and float(cap_r_raw) <= 0.25) else 0.5
+            qty_real, _, cost_real = _calc_shares(real_cash, use_r, entry_cap, stop_px) if real_cash > 0 else (0, 0, 0)
             wt_real = int(round((cost_real / real_cash) * 100.0)) if real_cash > 0 else 0
-            real_line = f"실계좌 <b>{qty_real}주</b> ({_fmt_man_short(cost_real)} · {wt_real}%)" if qty_real > 0 else "실계좌 매수 불가 (예수금 부족)"
+            real_line = f"실계좌 <b>{qty_real}주</b> ({_fmt_man_short(cost_real)} · {wt_real}% · {use_r:g}R)" if qty_real > 0 else "실계좌 매수 불가 (예수금 부족)"
             sname = _short_name(row["symbol"], names)
-            extras = [x for x in (_fmt_ml_badge(row.get("ml_rank")), _fmt_flow_summary(row.get("investor_flow"))) if x]
+            p_sid = str(row.get("primary_strategy_id") or ((row.get("routing_promoted_ids") or [""])[0]))
+            p_cfg = pol_map.get(p_sid) if isinstance(pol_map.get(p_sid), dict) else {}
+            ml_veto_on = bool(((p_cfg.get("ml_veto") or {}).get("enabled", False))) if p_cfg else ("ml_veto" in p_sid)
+            strat_ko = _format_strategy_ko(p_sid) if p_sid else "승격 후보"
+            extras = [x for x in (_fmt_ml_badge(row.get("ml_rank"), veto_enabled=ml_veto_on), _fmt_flow_summary(row.get("investor_flow"))) if x]
             extra_line = f"\n└ {_esc(' · '.join(extras))}" if extras else ""
             lines.append(
                 f"\n<b>{idx}. {_esc(sname)}</b> <code>{row['symbol']}</code> · <b>{_fmt_krw_plain(row.get('close_krw'))}</b> ({row.get('change_pct', 0):+.1f}%)\n"
+                f"└ <i>{_esc(strat_ko)}</i>\n"
                 f"└ 손절 <code>{stop_px:,}</code> ({lvl.get('stop_pct', 0):+.1f}%) · 목표 <code>{target_px:,}</code> ({lvl.get('target_pct', 0):+.0f}%)\n"
                 f"└ {real_line}{extra_line}"
             )
@@ -911,9 +989,21 @@ def build_executive_pre_open_card(
                 f"└ {_esc(sec)} · {_esc(mtf_ko)}{extra_line}"
             )
 
-    veto_cnt = int(scan.get("ml_vetoed_count") or 0)
+    ml_vetoed_rows = list(scan.get("ml_vetoed") or [])
+    veto_cnt = int(scan.get("ml_vetoed_count") or len(ml_vetoed_rows))
     if veto_cnt > 0:
-        lines.append(f"<i>🛡 ML 폭락위험 Veto(lgbm_reg_v25 하위 25%): {veto_cnt}종목 자동 제외</i>")
+        by_strat: dict[str, int] = {}
+        for vr in ml_vetoed_rows:
+            s_key = str(vr.get("strategy_id") or "기타")
+            by_strat[s_key] = by_strat.get(s_key, 0) + 1
+        if by_strat:
+            breakdown = ", ".join(f"{k.split('+', 1)[0]} {v}건" for k, v in sorted(by_strat.items()))
+            lines.append(f"<i>🛡 전략별 ML Veto(하위 25%): {_esc(breakdown)} 제외</i>")
+        else:
+            lines.append(f"<i>🛡 전략별 ML Veto(하위 25%): {veto_cnt}종목 자동 제외</i>")
+    oh_cnt = int(scan.get("overheat_vetoed_count") or 0)
+    if oh_cnt > 0:
+        lines.append(f"<i>🔥 전략별 T35 과열 Veto: {oh_cnt}건 자동 제외</i>")
     lines.extend(["", f"<blockquote>🔒 무주문 연구 모드 · 실계좌 {_fmt_man_short(real_cash)} · {_esc(day)} {hhmm} KST</blockquote>"])
     html_text = "\n".join(lines)
 
@@ -1036,7 +1126,8 @@ def build_symbol_research_markdown(
     if veto_list:
         tier_tag = "주의 · 진입 차단"
     elif is_promoted:
-        tier_tag = "승격 후보 · T32+주봉MTF"
+        prom_ids = list(t_ev.get("routing_promoted_ids") or [])
+        tier_tag = f"승격 후보 · {_format_strategy_ko(prom_ids[0])}" if prom_ids else "승격 후보"
     else:
         tier_tag = "참고 · 관찰 전용"
 
@@ -1277,7 +1368,7 @@ def build_symbol_inspect_card(
     elif is_promoted:
         icon = "🟢"
         prom = list(t_ev.get("routing_promoted_ids") or [])
-        signal_ko = _TECH_KO.get(str(prom[0]), "승격 후보") if prom else "승격 후보"
+        signal_ko = _format_strategy_ko(str(prom[0])) if prom else "승격 후보"
     else:
         icon, signal_ko = "🟡", "참고 · 관찰"
 

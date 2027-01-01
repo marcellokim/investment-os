@@ -451,3 +451,256 @@ def load_ml_score_as_of(
     except sqlite3.OperationalError:
         return None
     return dict(row) if row else None
+
+
+def load_earnings_events_as_of(
+    conn: sqlite3.Connection,
+    symbol: str,
+    data_cutoff: str,
+    *,
+    lookback_days: int = 45,
+) -> dict[str, Any]:
+    """Load latest strictly-prior earnings filing (`rcept_dt < data_cutoff`) and YoY OP comparison.
+
+    Uses `rcept_dt < data_cutoff` (strictly less) so same-day announcement timing is never leaked.
+    """
+    cutoff = _validate_day(data_cutoff)
+    cutoff_d = date.fromisoformat(cutoff)
+    try:
+        rows = conn.execute(
+            """SELECT bsns_year, reprt_code, fs_div, rcept_no, rcept_dt, revenue, operating_profit
+               FROM financials_pit
+               WHERE symbol = ? AND rcept_dt < ? AND operating_profit IS NOT NULL
+               ORDER BY rcept_dt DESC,
+                        CASE WHEN fs_div = 'CFS' THEN 0 ELSE 1 END,
+                        bsns_year DESC, reprt_code DESC
+               LIMIT 12""",
+            (symbol, cutoff),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {"available": False, "reason": "financials_table_missing"}
+
+    if not rows:
+        return {"available": False, "reason": "no_prior_filing"}
+
+    latest = None
+    for r in rows:
+        rdt = str(r["rcept_dt"] or "")
+        if len(rdt) != 10:
+            continue
+        age_days = (cutoff_d - date.fromisoformat(rdt)).days
+        if 1 <= age_days <= max(1, int(lookback_days)):
+            latest = r
+            break
+    if latest is None:
+        return {"available": False, "reason": "no_recent_filing"}
+
+    op = float(latest["operating_profit"])
+    rev = float(latest["revenue"]) if latest["revenue"] is not None else None
+    prev_year = int(latest["bsns_year"]) - 1
+    reprt_code = str(latest["reprt_code"])
+    fs_div = str(latest["fs_div"])
+    latest_rdt = str(latest["rcept_dt"])
+
+    prev_row = conn.execute(
+        """SELECT operating_profit, revenue, rcept_dt
+           FROM financials_pit
+           WHERE symbol = ? AND bsns_year = ? AND reprt_code = ? AND fs_div = ?
+             AND rcept_dt <= ? AND operating_profit IS NOT NULL
+           ORDER BY rcept_dt DESC
+           LIMIT 1""",
+        (symbol, prev_year, reprt_code, fs_div, latest_rdt),
+    ).fetchone()
+
+    prev_op = float(prev_row["operating_profit"]) if prev_row and prev_row["operating_profit"] is not None else None
+    prev_rev = float(prev_row["revenue"]) if prev_row and prev_row["revenue"] is not None else None
+    op_yoy_pct: float | None = None
+    op_turnaround = False
+    if prev_op is not None:
+        if prev_op > 0:
+            op_yoy_pct = (op - prev_op) / abs(prev_op) * 100.0
+        elif prev_op <= 0 and op > 0:
+            op_turnaround = True
+    rev_yoy_pct = ((rev - prev_rev) / abs(prev_rev) * 100.0) if (rev is not None and prev_rev is not None and prev_rev > 0) else None
+    earnings_positive = bool(op > 0 and (op_turnaround or (op_yoy_pct is not None and op_yoy_pct >= 20.0)))
+
+    return {
+        "available": True,
+        "rcept_dt": latest_rdt,
+        "bsns_year": int(latest["bsns_year"]),
+        "reprt_code": reprt_code,
+        "fs_div": fs_div,
+        "operating_profit": op,
+        "prev_operating_profit": prev_op,
+        "op_yoy_pct": round(op_yoy_pct, 2) if op_yoy_pct is not None else None,
+        "rev_yoy_pct": round(rev_yoy_pct, 2) if rev_yoy_pct is not None else None,
+        "op_turnaround_positive": op_turnaround,
+        "earnings_positive": earnings_positive,
+    }
+
+
+def compute_daily_sector_rotation_map(
+    conn: sqlite3.Connection,
+    data_cutoff: str,
+    *,
+    lookback_days: int = 25,
+) -> dict[str, Any]:
+    """Precompute causal sector rotation stats (5d turnover rank, 20d return, breadth, leader) once per day."""
+    cutoff = _validate_day(data_cutoff)
+    need_days = max(21, int(lookback_days))
+    try:
+        day_rows = conn.execute(
+            "SELECT DISTINCT day FROM daily_ohlcv WHERE day <= ? ORDER BY day DESC LIMIT ?",
+            (cutoff, need_days),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {"available": False, "cutoff_day": cutoff, "sectors": {}, "symbol_map": {}}
+
+    days = [str(r["day"]) for r in reversed(day_rows)]
+    if len(days) < 21:
+        return {"available": False, "cutoff_day": cutoff, "sectors": {}, "symbol_map": {}}
+
+    eff_day = days[-1]
+    base_20d = days[-21]
+    last5_set = set(days[-5:])
+
+    ks_rows = conn.execute(
+        "SELECT day, close FROM index_ohlcv WHERE index_code = 'KS11' AND day IN (?, ?) AND close > 0",
+        (base_20d, eff_day),
+    ).fetchall()
+    ks_map = {str(r["day"]): float(r["close"]) for r in ks_rows}
+    ks_ret_20d = (
+        (ks_map[eff_day] / ks_map[base_20d] - 1.0) * 100.0
+        if (base_20d in ks_map and eff_day in ks_map and ks_map[base_20d] > 0)
+        else 0.0
+    )
+
+    placeholders = ",".join("?" for _ in days[-21:])
+    try:
+        rows = conn.execute(
+            f"""SELECT d.symbol, d.day, d.adj_close, d.close, d.turnover_krw, m.sector_name
+                FROM daily_ohlcv d
+                JOIN symbols_meta m ON m.symbol = d.symbol
+                WHERE d.day IN ({placeholders})
+                  AND d.state = 'traded'
+                  AND COALESCE(m.sector_name, '') != ''
+                  AND m.sector_name != '스팩'""",
+            days[-21:],
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {"available": False, "cutoff_day": cutoff, "sectors": {}, "symbol_map": {}}
+
+    sym_sector: dict[str, str] = {}
+    sym_closes: dict[str, list[tuple[str, float]]] = {}
+    sym_to5: dict[str, float] = {}
+    sec_to5: dict[str, float] = {}
+    sec_syms_5d: dict[str, dict[str, float]] = {}
+
+    for r in rows:
+        sym = str(r["symbol"])
+        d_s = str(r["day"])
+        sec = str(r["sector_name"])
+        px = float(r["adj_close"] if r["adj_close"] is not None else (r["close"] or 0.0))
+        to_v = float(r["turnover_krw"] or 0.0)
+        sym_sector[sym] = sec
+        if px > 0:
+            sym_closes.setdefault(sym, []).append((d_s, px))
+        if d_s in last5_set:
+            sym_to5[sym] = sym_to5.get(sym, 0.0) + to_v
+            sec_to5[sec] = sec_to5.get(sec, 0.0) + to_v
+            b = sec_syms_5d.setdefault(sec, {})
+            b[sym] = b.get(sym, 0.0) + to_v
+
+    # Compute per-symbol 20d return and SMA20 check on eff_day
+    sym_sma20_ok: dict[str, bool] = {}
+    sym_ret20: dict[str, float] = {}
+    sec_rets: dict[str, list[float]] = {}
+    sec_above: dict[str, list[int]] = {}
+    for sym, series in sym_closes.items():
+        if series[-1][0] != eff_day:
+            continue
+        vals = [p for _, p in series]
+        last20 = vals[-20:]
+        if len(last20) >= 20:
+            sma20 = sum(last20) / 20.0
+            above = 1 if last20[-1] >= sma20 else 0
+            sym_sma20_ok[sym] = bool(above)
+            sec_above.setdefault(sym_sector[sym], []).append(above)
+        if series[0][0] == base_20d and series[0][1] > 0:
+            ret_pct = (series[-1][1] / series[0][1] - 1.0) * 100.0
+            sym_ret20[sym] = ret_pct
+            sec_rets.setdefault(sym_sector[sym], []).append(ret_pct)
+
+    ranked_secs = sorted(sec_to5.items(), key=lambda kv: (-kv[1], kv[0]))
+    sectors_out: dict[str, dict[str, Any]] = {}
+    for rank_idx, (sec, tot_to) in enumerate(ranked_secs, 1):
+        rets = sec_rets.get(sec) or []
+        abvs = sec_above.get(sec) or []
+        sec_ret_20d = (sum(rets) / len(rets)) if rets else 0.0
+        breadth_20 = (sum(abvs) / len(abvs)) if abvs else 0.0
+        # Leader is #1 symbol by 5d turnover in sector
+        leader_map = sec_syms_5d.get(sec) or {}
+        leader_sym = max(leader_map.items(), key=lambda kv: (kv[1], kv[0]))[0] if leader_map else None
+        leader_persists = bool(leader_sym and sym_sma20_ok.get(leader_sym, False))
+        sectors_out[sec] = {
+            "sector_name": sec,
+            "sector_turnover_rank": rank_idx,
+            "sector_turnover_5d_krw": tot_to,
+            "sector_ret_20d_pct": round(sec_ret_20d, 3),
+            "sector_breadth_above_sma20": round(breadth_20, 4),
+            "leader_symbol": leader_sym,
+            "leader_persists": leader_persists,
+            "member_count": len(abvs),
+        }
+
+    symbol_map: dict[str, dict[str, Any]] = {}
+    for sym, sec in sym_sector.items():
+        if sec not in sectors_out or sym not in sym_ret20:
+            continue
+        sec_info = sectors_out[sec]
+        rs_vs_ks11 = sym_ret20[sym] - ks_ret_20d
+        symbol_map[sym] = {
+            "available": True,
+            **sec_info,
+            "symbol_ret_20d_pct": round(sym_ret20[sym], 3),
+            "ks11_ret_20d_pct": round(ks_ret_20d, 3),
+            "symbol_rs_vs_ks11_20d_pct": round(rs_vs_ks11, 3),
+        }
+
+    return {
+        "available": True,
+        "cutoff_day": eff_day,
+        "ks11_ret_20d_pct": round(ks_ret_20d, 3),
+        "sectors": sectors_out,
+        "symbol_map": symbol_map,
+    }
+
+
+def load_sector_rotation_context_as_of(
+    conn: sqlite3.Connection,
+    symbol: str,
+    data_cutoff: str,
+    *,
+    lookback_days: int = 25,
+    precomputed_map: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return strictly causal sector rotation context for a single symbol."""
+    if isinstance(precomputed_map, dict) and precomputed_map.get("available"):
+        hit = (precomputed_map.get("symbol_map") or {}).get(symbol)
+        if isinstance(hit, dict):
+            return hit
+        return {"available": False, "reason": "symbol_sector_missing_or_insufficient"}
+
+    cutoff = _validate_day(data_cutoff)
+    meta_row = conn.execute("SELECT sector_name FROM symbols_meta WHERE symbol = ?", (symbol,)).fetchone()
+    sec_name = str(meta_row["sector_name"] or "") if meta_row else ""
+    if not sec_name or sec_name == "스팩":
+        return {"available": False, "reason": "sector_missing_or_spac"}
+
+    rot_map = compute_daily_sector_rotation_map(conn, cutoff, lookback_days=lookback_days)
+    if not rot_map.get("available"):
+        return {"available": False, "reason": "insufficient_history"}
+    hit = (rot_map.get("symbol_map") or {}).get(symbol)
+    if isinstance(hit, dict):
+        return hit
+    return {"available": False, "reason": "symbol_not_traded_in_window"}

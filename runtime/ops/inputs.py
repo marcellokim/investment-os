@@ -856,6 +856,26 @@ def dart_dilution_events(corp_code: str, start: date, end: date, key: str) -> li
     return events
 
 
+def dart_company_overview(corp_code: str, key: str) -> dict:
+    """Fetch OpenDART company overview (`induty_code`, `corp_cls`) via `/api/company.json`."""
+    if not isinstance(corp_code, str) or not DAY.fullmatch(corp_code):
+        raise InputError('invalid_request', 'expected an eight-digit OpenDART corp_code')
+    data = _json(fetch(DART, '/api/company.json', params={'crtfc_key': key, 'corp_code': corp_code}, limit=1024 * 1024))
+    status = str(data.get('status') or '')
+    if status == '013':
+        return {'corp_code': corp_code, 'stock_code': '', 'corp_name': '', 'induty_code': '', 'corp_cls': '', 'status': '013'}
+    if status != '000':
+        raise _dart_error(status, 'company')
+    return {
+        'corp_code': corp_code,
+        'stock_code': str(data.get('stock_code') or '').strip(),
+        'corp_name': str(data.get('corp_name') or '').strip(),
+        'induty_code': str(data.get('induty_code') or '').strip(),
+        'corp_cls': str(data.get('corp_cls') or '').strip(),
+        'status': '000',
+    }
+
+
 def _key(provider, prompt):
     key = os.environ.get(f'{provider}_API_KEY', '')
     if not key and prompt and sys.stdin.isatty() and sys.stderr.isatty():

@@ -4,6 +4,8 @@ from runtime.analysis.params import (
     CALIBRATABLE_THRESHOLDS,
     DEFAULT_REGISTRY_PATH,
     HARD_VETO_THRESHOLDS,
+    evaluate_strategy_vetoes,
+    get_promoted_strategy_policies,
     is_feature_promoted,
     load_calibrated_registry,
 )
@@ -23,6 +25,8 @@ __all__ = [
     "VALID_MODULES",
     "VALID_ROUTING_TIERS",
     "VALID_VERDICTS",
+    "evaluate_strategy_vetoes",
+    "get_promoted_strategy_policies",
     "is_feature_promoted",
     "load_calibrated_registry",
     "make_unknown_envelope",

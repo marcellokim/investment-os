@@ -1191,7 +1191,7 @@ def inspect_symbol_card_tool(
     from runtime.analysis.daily_scanner import compute_structural_levels
     from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
-    from runtime.analysis.report_builder import _TECH_KO, _VETO_KO, build_symbol_inspect_card, format_mtf_korean
+    from runtime.analysis.report_builder import _VETO_KO, _format_strategy_ko, build_symbol_inspect_card, format_mtf_korean
     from runtime.analysis.technical import analyze_symbol_technicals_from_pit
     from runtime.ops import chart_renderer, daily_pipeline, ux_state
 
@@ -1243,7 +1243,7 @@ def inspect_symbol_card_tool(
     veto_list = [_VETO_KO.get(str(v), str(v)) for v in (*(fnd.get('hard_veto_reasons') or []), *(tec.get('hard_veto_reasons') or []))]
     promoted_ids = list(t_ev.get('routing_promoted_ids') or [])
     is_prom = bool(promoted_ids) and not veto_list
-    signal_ko = _TECH_KO.get(promoted_ids[0], '승격 조건 충족') if promoted_ids else ('참고 · 관찰' if not veto_list else '주의 · 보류')
+    signal_ko = _format_strategy_ko(promoted_ids[0]) if promoted_ids else ('참고 · 관찰' if not veto_list else '주의 · 보류')
     quote_src = 'live_kis' if live_q else 'pit_close'
 
     real_cash = 0
@@ -1339,7 +1339,7 @@ def inspect_symbol_card_tool(
 
 def prepare_plan_card_tool(
     query: str,
-    risk_r: float = 0.5,
+    risk_r: float | None = None,
     stop_price_krw: int | None = None,
     entry_cap_krw: int | None = None,
     target_price_krw: int | None = None,
@@ -1348,7 +1348,7 @@ def prepare_plan_card_tool(
     pit_db_path: Path | None = None,
     socket_caller=None,
 ) -> dict:
-    """Build a single-tier (default 0.5R) plan draft sized strictly to live Gate D cash."""
+    """Build a single-tier plan draft sized strictly to live Gate D cash & strategy risk cap."""
     from runtime.analysis.daily_scanner import compute_structural_levels
     from runtime.analysis.fundamental import analyze_symbol_fundamentals_from_pit
     from runtime.analysis.pit_reader import DEFAULT_PIT_DB, latest_trading_day, open_readonly
@@ -1363,7 +1363,7 @@ def prepare_plan_card_tool(
         return {'status': 'not_found', 'query': query, 'order_authorized': False}
     sym, name = resolved['symbol'], resolved['name']
 
-    r_val = max(0.1, min(2.0, float(risk_r)))
+    r_val = max(0.1, min(2.0, float(risk_r if risk_r is not None else 0.5)))
     conn = open_readonly(db)
     bars: list[dict] = []
     eff_day = ''
@@ -1418,7 +1418,14 @@ def prepare_plan_card_tool(
         except (OSError, ValueError, RuntimeError, TypeError):
             fnd, tec = {}, {}
     veto_list = [_VETO_KO.get(str(v), str(v)) for v in (*(fnd.get('hard_veto_reasons') or []), *(tec.get('hard_veto_reasons') or []))]
+    matched_pols = list(((tec.get('evidence') or {}).get('matched_strategy_policies') or []))
     is_prom = bool(((tec.get('evidence') or {}).get('routing_promoted_ids') or [])) and not veto_list
+    if risk_r is None and matched_pols:
+        max_cap_r = max(float(p.get('routing_risk_cap_r', 0.25)) for p in matched_pols)
+        r_val = 0.25 if max_cap_r <= 0.25 else 0.5
+        real_qty, real_loss, real_cost = _calc_shares(real_cash, r_val, cap_px, stop_px) if real_cash > 0 else (0, 0, 0)
+        real_weight = round((real_cost / real_cash) * 100.0, 1) if real_cash > 0 else 0.0
+        risk_budget = int(real_cash * 0.015 * r_val)
 
     plan_levels = {
         **levels,

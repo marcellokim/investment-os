@@ -173,7 +173,7 @@ class V24EcosystemTests(unittest.TestCase):
     def test_calibrated_registry_v25_integrity(self) -> None:
         reg_path = Path(__file__).resolve().parents[1] / "runtime" / "analysis" / "calibrated_registry.json"
         reg = json.loads(reg_path.read_text(encoding="utf-8"))
-        self.assertTrue(str(reg["version"]).startswith("v2.5"))
+        self.assertTrue(str(reg["version"]).startswith(("v2.5", "v2.6")))
         self.assertFalse(reg["order_authorized"])
         ml_meta = reg["summary"]["ml_ranker_v25"]
         self.assertEqual(ml_meta["model_version"], "lgbm_reg_v25")
@@ -204,6 +204,7 @@ class V24EcosystemTests(unittest.TestCase):
                 );
                 CREATE TABLE daily_ohlcv (
                     day TEXT, symbol TEXT, open REAL, high REAL, low REAL, close REAL,
+                    adj_open REAL, adj_high REAL, adj_low REAL, adj_close REAL,
                     volume INT, turnover_krw REAL, state TEXT DEFAULT 'traded'
                 );
                 CREATE TABLE index_ohlcv (day TEXT, index_code TEXT, close REAL);
@@ -224,8 +225,8 @@ class V24EcosystemTests(unittest.TestCase):
             for d in ("2026-12-28", "2026-12-29"):
                 for sym in ("000001", "000002", "000003"):
                     conn.execute(
-                        "INSERT INTO daily_ohlcv VALUES (?,?,?,?,?,?,?,?, 'traded')",
-                        (d, sym, 10000, 10200, 9900, 10100, 100000, 50_000_000_000),
+                        "INSERT INTO daily_ohlcv VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'traded')",
+                        (d, sym, 10000, 10200, 9900, 10100, 10000, 10200, 9900, 10100, 100000, 50_000_000_000),
                     )
             conn.executemany(
                 "INSERT INTO ml_rank_scores VALUES (?,?,?,?,?,?,?)",
@@ -250,7 +251,7 @@ class V24EcosystemTests(unittest.TestCase):
                 patch.object(
                     daily_scanner,
                     "analyze_symbol_technicals_from_pit",
-                    return_value=_FakeRes({"verdict": "PASS", "evidence": {"routing_promoted_ids": ["T32+weekly_mtf"], "mtf_3role": {"status": "ALIGNED", "higher_tf_weekly": "UP"}}}),
+                    return_value=_FakeRes({"verdict": "PASS", "evidence": {"routing_promoted_ids": ["SWING_TREND_REVERSAL+mtf+ks11+ml_veto_bot25"], "mtf_3role": {"status": "ALIGNED", "higher_tf_weekly": "UP"}}}),
                 ),
             ):
                 scan = daily_scanner.scan_daily_universe("2026-12-29", held_symbols=["000001"], pit_db_path=db)
@@ -260,6 +261,7 @@ class V24EcosystemTests(unittest.TestCase):
             self.assertEqual([p["symbol"] for p in scan["promoted"]], ["000003"])
             self.assertEqual(scan["ml_vetoed_count"], 1)
             self.assertEqual(scan["ml_vetoed"][0]["symbol"], "000002")
+            self.assertEqual(scan["ml_vetoed"][0]["strategy_id"], "SWING_TREND_REVERSAL+mtf+ks11+ml_veto_bot25")
             self.assertFalse(scan["ks11_bear_gate"]["active"])
             self.assertFalse(scan["order_authorized"])
 

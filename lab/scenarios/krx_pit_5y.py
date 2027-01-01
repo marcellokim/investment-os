@@ -1212,6 +1212,234 @@ def backfill_investor_flow(
     }
 
 
+KSIC_TO_KRX_SECTOR: dict[str, str] = {
+    "01": "농림·광업", "02": "농림·광업", "03": "농림·광업", "05": "농림·광업",
+    "06": "농림·광업", "07": "농림·광업", "08": "농림·광업", "09": "농림·광업",
+    "10": "음식료·담배", "11": "음식료·담배", "12": "음식료·담배",
+    "13": "섬유·의류", "14": "섬유·의류", "15": "섬유·의류",
+    "16": "종이·목재", "17": "종이·목재", "18": "종이·목재",
+    "19": "화학", "20": "화학", "22": "화학",
+    "21": "제약",
+    "23": "비금속",
+    "24": "금속", "25": "금속",
+    "26": "전기·전자", "28": "전기·전자",
+    "27": "의료·정밀기기",
+    "29": "기계·장비",
+    "30": "운송장비·부품", "31": "운송장비·부품",
+    "32": "기타제조", "33": "기타제조", "34": "기타제조",
+    "35": "전기가스", "36": "전기가스",
+    "37": "환경·폐기물", "38": "환경·폐기물", "39": "환경·폐기물",
+    "41": "건설", "42": "건설",
+    "45": "유통", "46": "유통", "47": "유통",
+    "49": "운송·창고", "50": "운송·창고", "51": "운송·창고", "52": "운송·창고",
+    "55": "숙박·음식", "56": "숙박·음식",
+    "58": "IT서비스·미디어", "59": "IT서비스·미디어", "60": "IT서비스·미디어",
+    "61": "IT서비스·미디어", "62": "IT서비스·미디어", "63": "IT서비스·미디어",
+    "64": "금융",
+    "65": "보험",
+    "66": "증권",
+    "68": "부동산·리츠",
+    "70": "서비스·지주", "71": "서비스·지주", "72": "서비스·지주", "73": "서비스·지주",
+    "74": "서비스·지주", "75": "서비스·지주", "76": "서비스·지주",
+    "85": "서비스·교육·레저", "86": "서비스·교육·레저", "87": "서비스·교육·레저",
+    "90": "서비스·교육·레저", "91": "서비스·교육·레저", "95": "서비스·교육·레저", "96": "서비스·교육·레저",
+}
+
+
+def map_ksic_to_krx_sector(induty_code: str | None, name: str | None = None) -> str:
+    """Map OpenDART KSIC `induty_code` (+ name hints for SPAC/REIT) to KRX sector taxonomy."""
+    nm = str(name or "")
+    code = str(induty_code or "").strip()
+    if "스팩" in nm or code == "64992":
+        return "스팩"
+    if "리츠" in nm:
+        return "부동산·리츠"
+    if code.startswith(("6612", "6611", "6619")) or code.startswith("661"):
+        return "증권"
+    if len(code) >= 2 and code[:2] in KSIC_TO_KRX_SECTOR:
+        return KSIC_TO_KRX_SECTOR[code[:2]]
+    if "지주" in nm or "홀딩스" in nm:
+        return "서비스·지주"
+    return "기타"
+
+
+def _preferred_inherit_sectors(conn: sqlite3.Connection) -> int:
+    """Inherit sector_code/sector_name/is_financial from common share (XXXXX0) to preferred shares."""
+    rows = conn.execute(
+        """SELECT symbol, name FROM symbols_meta
+           WHERE COALESCE(sector_name, '') = '' AND LENGTH(symbol) = 6 AND SUBSTR(symbol, 6, 1) != '0'"""
+    ).fetchall()
+    common_rows = conn.execute(
+        "SELECT symbol, sector_code, sector_name, is_financial FROM symbols_meta WHERE COALESCE(sector_name, '') != ''"
+    ).fetchall()
+    common_map = {str(r["symbol"]): (r["sector_code"], r["sector_name"], r["is_financial"]) for r in common_rows}
+    updates = []
+    now_iso = _now_kst()
+    for r in rows:
+        sym = str(r["symbol"])
+        base_sym = sym[:5] + "0"
+        if base_sym in common_map:
+            sc, sn, isf = common_map[base_sym]
+            updates.append((sc, sn, int(isf or 0), now_iso, sym))
+    if updates:
+        conn.executemany(
+            "UPDATE symbols_meta SET sector_code=?, sector_name=?, is_financial=?, updated_at=? WHERE symbol=?",
+            updates,
+        )
+        conn.commit()
+    return len(updates)
+
+
+def _sector_coverage_stats(conn: sqlite3.Connection) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for label, where_sql in (
+        ("delisted", "is_delisted = 1"),
+        ("active", "is_delisted = 0"),
+        ("overall", "1 = 1"),
+    ):
+        row = conn.execute(
+            f"""SELECT COUNT(*) AS tot,
+                       SUM(CASE WHEN COALESCE(sector_name, '') != '' THEN 1 ELSE 0 END) AS ok
+                FROM symbols_meta WHERE {where_sql}"""
+        ).fetchone()
+        tot = int(row["tot"] or 0)
+        ok = int(row["ok"] or 0)
+        out[f"{label}_total"] = tot
+        out[f"{label}_with_sector"] = ok
+        out[f"{label}_coverage_pct"] = round(ok / tot * 100.0, 2) if tot > 0 else 0.0
+    return out
+
+
+def backfill_sectors_from_opendart(
+    conn: sqlite3.Connection,
+    dart_key: str,
+    *,
+    max_workers: int = 6,
+    inputs_mod=None,
+) -> dict[str, Any]:
+    """Backfill missing `symbols_meta.sector_name` via SPAC/REIT tags, preferred inheritance & OpenDART `company.json`."""
+    mod = inputs_mod or mnf_inputs
+    now_iso = _now_kst()
+    before_stats = _sector_coverage_stats(conn)
+
+    # Pass 1a: SPAC / REIT tagging (zero API calls)
+    spac_n = conn.execute(
+        """UPDATE symbols_meta
+           SET sector_code = 'SPAC', sector_name = '스팩', is_financial = 0, updated_at = ?
+           WHERE COALESCE(sector_name, '') = '' AND name LIKE '%스팩%'""",
+        (now_iso,),
+    ).rowcount
+    reit_n = conn.execute(
+        """UPDATE symbols_meta
+           SET sector_code = 'REIT', sector_name = '부동산·리츠', is_financial = 0, updated_at = ?
+           WHERE COALESCE(sector_name, '') = '' AND name LIKE '%리츠%'""",
+        (now_iso,),
+    ).rowcount
+    conn.commit()
+
+    # Pass 1b: Preferred-share inheritance from already-filled common shares
+    pref_pass1 = _preferred_inherit_sectors(conn)
+
+    # Pass 2: OpenDART company.json for remaining missing symbols with corp_code
+    done_keys = {
+        str(r[0])
+        for r in conn.execute(
+            "SELECT task_key FROM ingest_checkpoints WHERE task_key LIKE 'dart:company:%' AND status IN ('ok', 'nodata')"
+        ).fetchall()
+    }
+    todo_rows = conn.execute(
+        """SELECT symbol, corp_code, name, sector_code
+           FROM symbols_meta
+           WHERE COALESCE(sector_name, '') = ''
+             AND corp_code IS NOT NULL AND corp_code != ''
+           ORDER BY is_delisted DESC, symbol"""
+    ).fetchall()
+    todo = [dict(r) for r in todo_rows if f"dart:company:{r['symbol']}" not in done_keys]
+    print(f"[sector-backfill] pass1 spac={spac_n} reit={reit_n} pref={pref_pass1} | dart_todo={len(todo)}", flush=True)
+
+    dart_updated = 0
+    dart_nodata = 0
+    errors: list[str] = []
+    quota_aborted = False
+    started = time.time()
+
+    if todo and dart_key:
+        def _fetch_one(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            return row, mod.dart_company_overview(str(row["corp_code"]), dart_key)
+
+        workers = max(1, min(int(max_workers), 6))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_fetch_one, row) for row in todo]
+            for idx, fut in enumerate(as_completed(futs), 1):
+                try:
+                    row, ov = fut.result()
+                except Exception as exc:
+                    msg = f"{type(exc).__name__}:{exc}"
+                    errors.append(msg)
+                    if "020" in msg or "quota" in msg.lower() or "한도" in msg:
+                        quota_aborted = True
+                        for rest in futs:
+                            rest.cancel()
+                        break
+                    continue
+
+                sym = str(row["symbol"])
+                ck = f"dart:company:{sym}"
+                ind_code = str(ov.get("induty_code") or "").strip()
+                if ov.get("status") == "013" or not ind_code:
+                    mapped = map_ksic_to_krx_sector(ind_code, row.get("name"))
+                    if mapped != "기타":
+                        conn.execute(
+                            "UPDATE symbols_meta SET sector_name=?, is_financial=?, updated_at=? WHERE symbol=?",
+                            (mapped, _is_financial_sector(mapped), _now_kst(), sym),
+                        )
+                        dart_updated += 1
+                        _set_checkpoint(conn, ck, "ok", 1, f"name_fallback:{mapped}")
+                    else:
+                        dart_nodata += 1
+                        _set_checkpoint(conn, ck, "nodata", 0, f"status={ov.get('status')}")
+                else:
+                    mapped = map_ksic_to_krx_sector(ind_code, row.get("name"))
+                    old_sc = str(row.get("sector_code") or "")
+                    new_sc = old_sc if (old_sc and old_sc != "0000") else f"KSIC:{ind_code}"
+                    conn.execute(
+                        "UPDATE symbols_meta SET sector_code=?, sector_name=?, is_financial=?, updated_at=? WHERE symbol=?",
+                        (new_sc, mapped, _is_financial_sector(mapped), _now_kst(), sym),
+                    )
+                    dart_updated += 1
+                    _set_checkpoint(conn, ck, "ok", 1, f"{ind_code}->{mapped}")
+
+                if idx % 50 == 0 or idx == len(todo):
+                    conn.commit()
+                    elapsed = time.time() - started
+                    print(
+                        f"[sector-backfill] {idx}/{len(todo)} ok={dart_updated} nodata={dart_nodata} err={len(errors)} elapsed={elapsed:.1f}s",
+                        flush=True,
+                    )
+        conn.commit()
+
+    # Pass 3: Re-run preferred inheritance after common stocks filled
+    pref_pass3 = _preferred_inherit_sectors(conn)
+    after_stats = _sector_coverage_stats(conn)
+
+    return {
+        "status": "quota_aborted" if quota_aborted else ("ok" if not errors else "partial"),
+        "quota_aborted": quota_aborted,
+        "spac_tagged": spac_n,
+        "reit_tagged": reit_n,
+        "preferred_inherited_pass1": pref_pass1,
+        "preferred_inherited_pass3": pref_pass3,
+        "dart_todo": len(todo),
+        "dart_updated": dart_updated,
+        "dart_nodata": dart_nodata,
+        "error_count": len(errors),
+        "errors_sample": errors[:10],
+        "before": before_stats,
+        "after": after_stats,
+        "order_authorized": False,
+    }
+
+
 def _load_keys(env_file: Path | None) -> tuple[str, str, str]:
     file_env = mnf_ingest.load_private_env_file(env_file) if env_file else {}
     krx_key = os.environ.get("KRX_API_KEY") or file_env.get("KRX_API_KEY", "")
@@ -1252,11 +1480,24 @@ def main(argv=None) -> int:
     ip.add_argument("--workers", type=int, default=6)
     ip.add_argument("--force", action="store_true")
 
+    bsp = sub.add_parser("backfill-sectors")
+    bsp.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    bsp.add_argument("--env-file", type=Path, default=mnf_ingest.DEFAULT_USER_ENV)
+    bsp.add_argument("--workers", type=int, default=6)
+
     args = parser.parse_args(argv)
     conn = init_db(args.db)
     try:
         if args.cmd == "stats":
             print(json.dumps(db_stats(conn), ensure_ascii=False, indent=2))
+            return 0
+        if args.cmd == "backfill-sectors":
+            _krx_key, dart_key, _ecos_key = _load_keys(args.env_file)
+            print(json.dumps(backfill_sectors_from_opendart(
+                conn,
+                dart_key,
+                max_workers=args.workers,
+            ), ensure_ascii=False, indent=2))
             return 0
         if args.cmd == "investor-flow":
             print(json.dumps(backfill_investor_flow(

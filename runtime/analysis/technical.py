@@ -13,8 +13,18 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from runtime.analysis.params import CALIBRATABLE_THRESHOLDS, is_feature_promoted, load_calibrated_registry
-from runtime.analysis.pit_reader import load_symbol_bars_as_of, open_readonly
+from runtime.analysis.params import (
+    CALIBRATABLE_THRESHOLDS,
+    get_promoted_strategy_policies,
+    is_feature_promoted,
+    load_calibrated_registry,
+)
+from runtime.analysis.pit_reader import (
+    load_earnings_events_as_of,
+    load_sector_rotation_context_as_of,
+    load_symbol_bars_as_of,
+    open_readonly,
+)
 from runtime.analysis.schema import AnalysisEnvelope, make_unknown_envelope
 
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -82,15 +92,26 @@ TECHNIQUE_CATALOG: dict[str, dict[str, Any]] = {
     "T31": _tech("T31", "추세 추종", "trend_structure", ("BULL_TREND",), "position_weekly", "trend_follow", "tr_follow", True, ("MNF-TEC-009", "MNF-TEC-031")),
     "T32": _tech("T32", "추세의 확인된 고저점(HH/HL)", "trend_structure", ("BULL_TREND",), "swing_daily", "pivot_structure", "tr_hh_hl", True, ("MNF-TEC-009",)),
     "T33": _tech("T33", "이동평균 정배열", "trend_structure", ("BULL_TREND",), "position_weekly", "ma_alignment", "tr_ma_align", True, ("MNF-TEC-013",)),
+    "T34": _tech("T34", "신고가 지속 추세추종", "trend_structure", ("BULL_TREND",), "swing_daily", "new_high_hold", "tr_new_high_hold", True, ("MNF-TEC-016", "MNF-TEC-031")),
+    "T35": _tech("T35", "추세 가속·과열 판별", "trend_structure", ("ALL",), "swing_daily", "veto", "tr_accel_overheat", False, ("MNF-TEC-020", "MNF-TEC-034")),
+    "T36": _tech("T36", "피라미딩 추가매수", "framework", ("BULL_TREND",), "swing_daily", "position_management", "pm_pyramiding", False, ("MNF-TEC-034", "MNF-TEC-041")),
+    "T37": _tech("T37", "추세 추종 손절 기준", "trend_structure", ("ALL",), "swing_daily", "stop_policy", "tr_stop_policy", False, ("MNF-TEC-038",)),
+    "T38": _tech("T38", "트레일링 스톱 청산", "trend_structure", ("ALL",), "swing_daily", "exit_policy", "tr_trailing_stop", False, ("MNF-TEC-039",)),
 }
 
 COMPLEMENT_SWING_CATALOG: dict[str, dict[str, Any]] = {
     "SWING_BOX_BOTTOM": _tech("SWING_BOX_BOTTOM", "박스 내부 하단 반응", "pullback", ("SIDEWAYS_RANGE",), "swing_daily", "range_bounce", "sw_box_bottom", True, ("MNF-TEC-014",)),
     "SWING_TREND_REVERSAL": _tech("SWING_TREND_REVERSAL", "추세 전환 초입", "trend_structure", ("SIDEWAYS_RANGE", "BEAR_DEFENSIVE"), "swing_daily", "reversal", "sw_reversal", True, ("MNF-TEC-009", "MNF-TEC-021")),
     "SWING_SQUEEZE_BREAKOUT": _tech("SWING_SQUEEZE_BREAKOUT", "수렴 후 추세 재개", "breakout", ("BULL_TREND", "SIDEWAYS_RANGE"), "swing_daily", "squeeze_breakout", "sw_squeeze_bo", True, ("MNF-TEC-021",)),
+    "SWING_EARNINGS_PULLBACK": _tech("SWING_EARNINGS_PULLBACK", "실적 공시 후 첫 조정(P05)", "pullback", ("BULL_TREND", "SIDEWAYS_RANGE"), "swing_daily", "earnings_pullback", "sw_earnings_pb", True, ("MNF-TEC-018", "MNF-FND-027")),
+    "SWING_SECTOR_ROTATION": _tech("SWING_SECTOR_ROTATION", "업종 순환 후발 강세(P06)", "trend_structure", ("BULL_TREND", "SIDEWAYS_RANGE"), "swing_daily", "sector_rotation", "sw_sector_rot", True, ("MNF-MKT-014", "MNF-TEC-027")),
+    "SWING_SMA60_SUPPORT": _tech("SWING_SMA60_SUPPORT", "60일선 지지형 진입", "pullback", ("BULL_TREND", "SIDEWAYS_RANGE"), "swing_daily", "ma60_pullback", "sw_sma60_sup", True, ("MNF-TEC-013", "MNF-TEC-019")),
+    "SWING_PBV_BREAKOUT": _tech("SWING_PBV_BREAKOUT", "장기 매물대 소화 돌파", "breakout", ("BULL_TREND", "SIDEWAYS_RANGE"), "swing_daily", "pbv_breakout", "sw_pbv_bo", True, ("MNF-TEC-011", "MNF-TEC-016")),
+    "SWING_VOLATILITY_BREAKOUT": _tech("SWING_VOLATILITY_BREAKOUT", "스윙 변동성 돌파", "breakout", ("BULL_TREND", "SIDEWAYS_RANGE"), "swing_daily", "volatility_breakout", "sw_vol_bo", True, ("MNF-TEC-016", "MNF-TEC-021")),
+    "SWING_IB2_PIVOT": _tech("SWING_IB2_PIVOT", "확장봉·2연속 인사이드바(IB2) HH/HL 확인", "trend_structure", ("BULL_TREND",), "swing_daily", "ib2_pivot_confirm", "sw_ib2_pivot", True, ("MNF-TEC-009", "MNF-TEC-021")),
 }
 
-ALL_TECHNIQUE_IDS: tuple[str, ...] = tuple(f"T{i:02d}" for i in range(1, 34))
+ALL_TECHNIQUE_IDS: tuple[str, ...] = tuple(f"T{i:02d}" for i in range(1, 39))
 EXECUTABLE_TECHNIQUE_IDS: tuple[str, ...] = tuple(
     k for k, v in {**TECHNIQUE_CATALOG, **COMPLEMENT_SWING_CATALOG}.items() if v["executable"]
 )
@@ -516,13 +537,49 @@ def evaluate_pullback_12_checklist(
     return {"verdict": verdict, "passed_count": passed, "total": 12, "items": items}
 
 
-def evaluate_all_33_techniques(
+def detect_trend_overheat(bars: list[dict[str, Any]], end: int | None = None) -> dict[str, Any]:
+    """T35: Classify trend acceleration vs. parabolic overheat causally on `bars[:end + 1]`."""
+    sl = _slice_bars(bars, end)
+    n = len(sl)
+    closes = [b["close"] for b in sl]
+    sma20 = _sma(closes, 20)
+    ext_sma20_pct = ((closes[-1] / sma20 - 1.0) * 100.0) if (sma20 is not None and sma20 > 0) else None
+    ret_5d_pct = ((closes[-1] / closes[-6] - 1.0) * 100.0) if (n >= 6 and closes[-6] > 0) else None
+    vol3 = classify_volume_3stage(sl, n - 1)
+    is_climax = vol3["stage"] == "EXHAUSTION_CLIMAX"
+
+    parabolic = bool(
+        (ext_sma20_pct is not None and ext_sma20_pct >= 25.0)
+        or (ret_5d_pct is not None and ret_5d_pct >= 25.0 and is_climax)
+    )
+    extended_warn = (not parabolic) and bool(
+        (ext_sma20_pct is not None and ext_sma20_pct >= 18.0)
+        or (ret_5d_pct is not None and ret_5d_pct >= 20.0)
+    )
+    if parabolic:
+        state = "PARABOLIC_OVERHEAT"
+    elif extended_warn:
+        state = "EXTENDED_WARN"
+    else:
+        state = "HEALTHY_ACCEL"
+
+    return {
+        "accel_state": state,
+        "parabolic_overheat": parabolic,
+        "extended_warn": extended_warn,
+        "ext_sma20_pct": round(ext_sma20_pct, 2) if ext_sma20_pct is not None else None,
+        "ret_5d_pct": round(ret_5d_pct, 2) if ret_5d_pct is not None else None,
+        "volume_climax": is_climax,
+    }
+
+
+def evaluate_all_techniques(
     bars: list[dict[str, Any]],
     end: int | None = None,
     *,
     context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate all 33 MNF techniques + 3 swing complements causally on `bars[:end + 1]`."""
+    """Evaluate all 38 MNF techniques + 8 swing complements causally on `bars[:end + 1]`."""
     sl = _slice_bars(bars, end)
     ctx = context if isinstance(context, dict) else {}
     n = len(sl)
@@ -539,6 +596,7 @@ def evaluate_all_33_techniques(
     piv = detect_confirmed_pivots(sl, n - 1)
     vol3 = classify_volume_3stage(sl, n - 1)
     pbv = compute_price_by_volume_zones(sl, n - 1)
+    overheat = detect_trend_overheat(sl, n - 1)
     market_weak = bool(ctx.get("market_weak", False))
     res20 = max(highs[-21:-1]) if n >= 21 else None
     fakeout = detect_7_fakeout_signals(sl, n - 1, resistance_level=res20, market_weak=market_weak)
@@ -601,15 +659,41 @@ def evaluate_all_33_techniques(
     t26 = bool(has_marubozu and cur["close"] > prev["high"] and up_close and c_pos >= 0.55)
     # T27: resume trigger (bullish bar breaking prior bar high after contraction)
     t27 = bool(n >= 22 and vol3["vol_5_20_ratio"] is not None and vol3["vol_5_20_ratio"] <= 0.90 and cur["close"] > prev["high"] and up_close)
-    # T31: trend following (above rising 20 & 60 SMA)
+    # T31: trend following (above rising 20 & 60 SMA) — exact parity with vectorized matrix (& up_close)
     sma20_prev = _sma(closes[:-5], 20) if n >= 25 else None
-    t31 = bool(sma20 is not None and sma60 is not None and sma20_prev is not None and cur["close"] > sma20 > sma60 and sma20 > sma20_prev)
-    # T32: confirmed HH/HL
-    t32 = piv["structure"] == "UPTREND_HH_HL"
-    # T33: MA alignment 5 > 20 > 60
-    t33 = bool(sma5 is not None and sma20 is not None and sma60 is not None and sma5 > sma20 > sma60)
+    t31 = bool(sma20 is not None and sma60 is not None and sma20_prev is not None and cur["close"] > sma20 > sma60 and sma20 > sma20_prev and up_close)
+    # T32: confirmed HH/HL (true continuous structure state matching MNF 32편)
+    t32 = bool(piv["structure"] == "UPTREND_HH_HL" and up_close)
+    # SWING_IB2_PIVOT: outside expansion bar at t-2 followed by 2 consecutive inside bars (t-1, t) confirming HH/HL
+    sw_ib2_pivot = bool(
+        len(piv["swing_highs"]) >= 2
+        and len(piv["swing_lows"]) >= 2
+        and piv["swing_highs"][-1]["idx"] == n - 3
+        and piv["swing_lows"][-1]["idx"] == n - 3
+        and piv["swing_highs"][-1]["price"] > piv["swing_highs"][-2]["price"]
+        and piv["swing_lows"][-1]["price"] > piv["swing_lows"][-2]["price"]
+        and up_close
+    )
+    # T33: MA alignment 5 > 20 > 60 — exact parity with vectorized matrix (& up_close)
+    t33 = bool(sma5 is not None and sma20 is not None and sma60 is not None and sma5 > sma20 > sma60 and up_close)
+    # T34: sustained 52-week near-high trend following (non-parabolic)
+    hi_250 = max(highs[max(0, n - 251):-1]) if n >= 120 else None
+    t34 = bool(
+        n >= 120
+        and hi_250 is not None
+        and sma20 is not None
+        and sma60 is not None
+        and sma20_prev is not None
+        and cur["close"] >= hi_250 * 0.95
+        and cur["close"] > sma20 > sma60
+        and sma20 > sma20_prev
+        and up_close
+        and vol3["rel_vol_20d"] is not None
+        and rel_vol >= 1.0
+        and not overheat["parabolic_overheat"]
+    )
 
-    # 3 swing complements
+    # 8 swing complements
     sw_box_bottom = bool(
         n >= 21 and box_pct <= 16.0 and box_lo > 0 and abs(cur["low"] - box_lo) / box_lo <= 0.03 and cur["close"] > cur["open"] and c_pos >= 0.55
     )
@@ -620,6 +704,93 @@ def evaluate_all_33_techniques(
     range5 = (max(highs[-6:-1]) - min(lows[-6:-1])) / closes[-2] if (n >= 21 and closes[-2] > 0) else 9.0
     range20 = (max(highs[-21:-1]) - min(lows[-21:-1])) / closes[-2] if (n >= 21 and closes[-2] > 0) else 1.0
     sw_squeeze = bool(n >= 21 and range20 > 0 and (range5 / range20) <= 0.50 and cur["close"] > max(highs[-6:-1]) and up_close)
+
+    # P05: Earnings post-filing first orderly pullback (strictly rcept_dt < bar_date)
+    ev_ctx = ctx.get("earnings_context")
+    sw_earnings_pb = False
+    if isinstance(ev_ctx, dict) and ev_ctx.get("available") and ev_ctx.get("earnings_positive"):
+        rdt = str(ev_ctx.get("rcept_dt") or "")
+        e_idx = next((i for i, b in enumerate(sl) if b["date"] > rdt), None)
+        if e_idx is not None and e_idx >= 1 and 2 <= (n - 1 - e_idx) <= 15:
+            pre_close = closes[e_idx - 1]
+            react_end = min(n - 1, e_idx + 3)
+            init_react_ok = pre_close > 0 and react_end > e_idx and max(closes[e_idx:react_end]) >= pre_close * 1.03
+            post_peak = max(highs[e_idx : n - 1])
+            pullback_low = min(lows[e_idx:n])
+            orderly = post_peak > 0 and ((post_peak - pullback_low) / post_peak) <= 0.12
+            support_floor = min(pre_close, sma20 * 0.97) if sma20 is not None else pre_close
+            support_held = cur["low"] >= support_floor
+            sw_earnings_pb = bool(
+                init_react_ok
+                and orderly
+                and support_held
+                and cur["close"] > prev["high"]
+                and up_close
+                and vol3["rel_vol_20d"] is not None
+                and rel_vol >= 1.15
+            )
+
+    # P06: Sector rotation laggard/follower strength
+    sec_ctx = ctx.get("sector_context")
+    sw_sector_rot = False
+    if isinstance(sec_ctx, dict) and sec_ctx.get("available"):
+        sw_sector_rot = bool(
+            sec_ctx.get("sector_turnover_rank", 99) <= 3
+            and float(sec_ctx.get("sector_ret_20d_pct", -999.0)) > 0.0
+            and bool(sec_ctx.get("leader_persists", False))
+            and float(sec_ctx.get("sector_breadth_above_sma20", 0.0)) >= 0.50
+            and float(sec_ctx.get("symbol_rs_vs_ks11_20d_pct", -999.0)) > 0.0
+            and sma20 is not None
+            and cur["close"] >= sma20
+            and (cur["close"] / sma20 - 1.0) <= 0.10
+            and up_close
+            and vol3["rel_vol_20d"] is not None
+            and rel_vol >= 1.10
+        )
+
+    # Office-worker swing 19-3: 60DMA support bounce
+    sma60_lag10 = _sma(closes[:-10], 60) if n >= 70 else None
+    sw_sma60_sup = bool(
+        n >= 70
+        and sma60 is not None
+        and sma60_lag10 is not None
+        and sma20 is not None
+        and sma60 > sma60_lag10
+        and sma20 >= sma60 * 0.97
+        and abs(cur["low"] - sma60) / sma60 <= 0.03
+        and cur["close"] >= sma60
+        and prev["close"] <= sma60 * 1.04
+        and up_close
+        and vol3["rel_vol_20d"] is not None
+        and rel_vol >= 1.0
+    )
+
+    # Position 21-3: Long-term PBV supply zone absorption breakout (strictly t-1 zones!)
+    sw_pbv_bo = False
+    if n >= 65 and sma20 is not None and cur["close"] > sma20 and vol3["rel_vol_20d"] is not None and rel_vol >= 1.35 and up_close:
+        prev_pbv = compute_price_by_volume_zones(sl, n - 2, lookback=120, bins=24)
+        res_zones = prev_pbv.get("resistance_zones") or []
+        ref_zone_hi = float(res_zones[0]["high"]) if res_zones else prev_pbv.get("poc_price")
+        if ref_zone_hi is not None and ref_zone_hi > 0:
+            sw_pbv_bo = bool(prev["close"] <= ref_zone_hi and cur["close"] > ref_zone_hi)
+
+    # System 20-3: Swing daily volatility contraction-expansion breakout
+    sw_vol_bo = False
+    if n >= 22 and sma20 is not None and cur["close"] > sma20 and vol3["rel_vol_20d"] is not None and rel_vol >= 1.30 and up_close:
+        trs_prev = [
+            max(sl[j]["high"] - sl[j]["low"], abs(sl[j]["high"] - sl[j - 1]["close"]), abs(sl[j]["low"] - sl[j - 1]["close"]))
+            for j in range(max(1, n - 21), n - 1)
+        ]
+        if len(trs_prev) >= 20:
+            atr5 = sum(trs_prev[-5:]) / 5.0
+            atr14 = sum(trs_prev[-14:]) / 14.0
+            atr20 = sum(trs_prev[-20:]) / 20.0
+            sw_vol_bo = bool(
+                atr20 > 0
+                and (atr5 / atr20) <= 0.80
+                and cur["close"] > prev["close"] + 1.0 * atr14
+                and cur["close"] > prev["high"]
+            )
 
     raw_signals = {
         "T12": t12,
@@ -636,9 +807,16 @@ def evaluate_all_33_techniques(
         "T31": t31,
         "T32": t32,
         "T33": t33,
+        "T34": t34,
         "SWING_BOX_BOTTOM": sw_box_bottom,
         "SWING_TREND_REVERSAL": sw_reversal,
         "SWING_SQUEEZE_BREAKOUT": sw_squeeze,
+        "SWING_EARNINGS_PULLBACK": sw_earnings_pb,
+        "SWING_SECTOR_ROTATION": sw_sector_rot,
+        "SWING_SMA60_SUPPORT": sw_sma60_sup,
+        "SWING_PBV_BREAKOUT": sw_pbv_bo,
+        "SWING_VOLATILITY_BREAKOUT": sw_vol_bo,
+        "SWING_IB2_PIVOT": sw_ib2_pivot,
     }
 
     combined_catalog = {**TECHNIQUE_CATALOG, **COMPLEMENT_SWING_CATALOG}
@@ -656,7 +834,10 @@ def evaluate_all_33_techniques(
         market_ok=market_ok,
         sector_ok=bool(ctx.get("sector_ok", True)),
         symbol_ok=bool(ctx.get("symbol_ok", True)),
-        structure_breakout=any(raw_signals[k] for k in ("T12", "T14", "T15", "T17", "SWING_SQUEEZE_BREAKOUT")),
+        structure_breakout=any(
+            raw_signals[k]
+            for k in ("T12", "T14", "T15", "T17", "T34", "SWING_SQUEEZE_BREAKOUT", "SWING_PBV_BREAKOUT", "SWING_VOLATILITY_BREAKOUT")
+        ),
         volume_confirmed=vol3["stage"] == "CONFIRMATION",
         no_fakeout_veto=not fakeout["hard_fakeout_veto"],
         entry_within_cap=bool(ctx.get("entry_within_cap", True)),
@@ -672,7 +853,7 @@ def evaluate_all_33_techniques(
         selling_volume_dried=vol3["stage"] == "CONTRACTION" or (vol3["vol_5_20_ratio"] is not None and vol3["vol_5_20_ratio"] <= 0.85),
         invalidation_defined=True,
         resume_trigger_defined=True,
-        resume_confirmed=any(raw_signals[k] for k in ("T22", "T23", "T24", "T26", "T27")),
+        resume_confirmed=any(raw_signals[k] for k in ("T22", "T23", "T24", "T26", "T27", "SWING_EARNINGS_PULLBACK", "SWING_SMA60_SUPPORT")),
         rr_acceptable=bool(ctx.get("rr_acceptable", True)),
         stop_structural=True,
         sizing_recomputed=bool(ctx.get("sizing_recomputed", True)),
@@ -689,12 +870,23 @@ def evaluate_all_33_techniques(
         "pivots": piv,
         "volume_3stage": vol3,
         "pbv_zones": pbv,
+        "trend_overheat": overheat,
         "fakeout_7": fakeout,
         "mtf_3role": mtf,
         "breakout_10s": bo10,
         "pullback_12": pb12,
         "order_authorized": False,
     }
+
+
+def evaluate_all_33_techniques(
+    bars: list[dict[str, Any]],
+    end: int | None = None,
+    *,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Backward-compatible alias for `evaluate_all_techniques`."""
+    return evaluate_all_techniques(bars, end=end, context=context)
 
 
 def analyze_symbol_technicals(
@@ -707,7 +899,7 @@ def analyze_symbol_technicals(
     as_of_kst: str | None = None,
     registry: dict[str, Any] | None = None,
 ) -> AnalysisEnvelope:
-    """Wrap causal 33-technique analysis into an immutable `AnalysisEnvelope`."""
+    """Wrap causal 38-technique + 8 swing complement analysis into an immutable `AnalysisEnvelope`."""
     ts = as_of_kst or _now_kst()
     reg = registry if isinstance(registry, dict) else load_calibrated_registry()
     cal_ver = str(reg.get("version") or "v0-uncalibrated")
@@ -723,25 +915,33 @@ def analyze_symbol_technicals(
             calibrated_version=cal_ver,
         )
 
-    res = evaluate_all_33_techniques(bars, end=end, context=context)
+    res = evaluate_all_techniques(bars, end=end, context=context)
     canonical = res["canonical_matched_ids"]
+    canonical_set = set(canonical)
     mtf_up_aligned = (
         res["mtf_3role"]["higher_tf_weekly"] == "UP"
         and res["mtf_3role"]["status"] == "ALIGNED"
     )
-    promoted_hits: list[str] = []
+    policies = get_promoted_strategy_policies(reg)
+    matched_strategy_policies: list[dict[str, Any]] = []
     routing_promoted_hits: list[str] = []
+    promoted_hits: list[str] = []
+    for pol in policies:
+        if pol["base_technique"] in canonical_set and (not pol["require_weekly_mtf_up"] or mtf_up_aligned):
+            matched_strategy_policies.append(pol)
+            routing_promoted_hits.append(pol["strategy_id"])
+            if pol["strategy_id"] not in promoted_hits:
+                promoted_hits.append(pol["strategy_id"])
+    # Preserve ranking-only technical.* promoted_matched_ids visibility
     for tid in canonical:
         base_key = f"technical.{tid}"
         mtf_key = f"technical.{tid}+weekly_mtf"
-        if is_feature_promoted(base_key, registry=reg):
+        if is_feature_promoted(base_key, registry=reg) and tid not in promoted_hits:
             promoted_hits.append(tid)
-            if (reg.get("features", {}).get(base_key) or {}).get("authority") == "routing_025r_10r":
-                routing_promoted_hits.append(tid)
         elif mtf_up_aligned and is_feature_promoted(mtf_key, registry=reg):
-            promoted_hits.append(f"{tid}+weekly_mtf")
-            if (reg.get("features", {}).get(mtf_key) or {}).get("authority") == "routing_025r_10r":
-                routing_promoted_hits.append(f"{tid}+weekly_mtf")
+            lbl = f"{tid}+weekly_mtf"
+            if lbl not in promoted_hits:
+                promoted_hits.append(lbl)
 
     hard_veto_reasons: list[str] = []
     if res["fakeout_7"]["hard_fakeout_veto"]:
@@ -760,7 +960,9 @@ def analyze_symbol_technicals(
     elif canonical:
         verdict = "PASS"
         if routing_promoted_hits:
-            routing_tier = "1.0R" if res["breakout_10s"]["verdict"] == "PASS" or res["pullback_12"]["verdict"] == "PASS" else "0.25R"
+            max_cap = max(float(p.get("routing_risk_cap_r", 0.25)) for p in matched_strategy_policies)
+            chk_ok = res["breakout_10s"]["verdict"] == "PASS" or res["pullback_12"]["verdict"] == "PASS"
+            routing_tier = "1.0R" if (max_cap >= 1.0 and chk_ok) else "0.25R"
         else:
             routing_tier = "REPORT_ONLY"
     else:
@@ -794,6 +996,7 @@ def analyze_symbol_technicals(
             "symbol": symbol,
             "promoted_matched_ids": promoted_hits,
             "routing_promoted_ids": routing_promoted_hits,
+            "matched_strategy_policies": matched_strategy_policies,
             **res,
         },
         calibrated_version=cal_ver,
@@ -808,8 +1011,11 @@ def analyze_symbol_technicals_from_pit(
     db_path: Path | None = None,
     as_of_kst: str | None = None,
     registry: dict[str, Any] | None = None,
+    precomputed_sector_map: dict[str, Any] | None = None,
+    earnings_context: dict[str, Any] | None = None,
+    sector_context: dict[str, Any] | None = None,
 ) -> AnalysisEnvelope:
-    """Read strictly PIT bars from SQLite read-only connection and evaluate 33 techniques."""
+    """Read strictly PIT bars & optional earnings/sector contexts from SQLite read-only."""
     ts = as_of_kst or _now_kst()
     reg = registry if isinstance(registry, dict) else load_calibrated_registry()
     cal_ver = str(reg.get("version") or "v0-uncalibrated")
@@ -826,6 +1032,18 @@ def analyze_symbol_technicals_from_pit(
         )
     try:
         loaded = load_symbol_bars_as_of(conn, symbol, data_cutoff, lookback=260)
+        eff_earnings = (
+            earnings_context
+            if earnings_context is not None
+            else load_earnings_events_as_of(conn, symbol, data_cutoff, lookback_days=45)
+        )
+        eff_sector = (
+            sector_context
+            if sector_context is not None
+            else load_sector_rotation_context_as_of(
+                conn, symbol, data_cutoff, lookback_days=25, precomputed_map=precomputed_sector_map
+            )
+        )
     finally:
         conn.close()
 
@@ -840,7 +1058,11 @@ def analyze_symbol_technicals_from_pit(
         symbol,
         loaded.get("bars") or [],
         data_cutoff=data_cutoff,
-        context={"market_weak": market_weak},
+        context={
+            "market_weak": market_weak,
+            "earnings_context": eff_earnings,
+            "sector_context": eff_sector,
+        },
         as_of_kst=ts,
         registry=reg,
     )
